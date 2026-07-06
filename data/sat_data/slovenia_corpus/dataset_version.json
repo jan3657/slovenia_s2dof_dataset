@@ -1,0 +1,60 @@
+{
+  "dataset_version": "5.1",
+  "schema_version": 5,
+  "release_date": "2026-06-19",
+  "name": "Slovenia Sentinel-2 -> DOF super-resolution corpus",
+  "summary": "v5.1: exact per-sheet DOF acquisition dates (TTN5 formula), opt-in DOF050IR/NIR branch (wired, source-blocked), real-S2 noise calibration (fixed default validated). Additive + non-destructive: lr_synth sidecars only; main NPZs untouched.",
+  "counts": {
+    "main_npz": 736,
+    "synth_sidecars": 730,
+    "hrnir_sidecars": 0,
+    "json_sidecars": 743,
+    "manifest_tiles": 730,
+    "exact_sheet_date": 718,
+    "year_fallback": 12,
+    "splits": {
+      "train": 470,
+      "val": 73,
+      "test": 187
+    }
+  },
+  "noise_model": {
+    "default": "fixed_gaussian",
+    "sigma_rgb": [
+      0.0015,
+      0.0015,
+      0.0015
+    ],
+    "calibration_artifact": "noise/s2_noise_calib_v1.json",
+    "calibration_version": "s2noise_immerkaer_v1"
+  },
+  "date_join": {
+    "method": "ttn5_formula",
+    "exact": 718,
+    "fallback": 12,
+    "qc": "metadata/dof_join_qc.json"
+  },
+  "nir": {
+    "enabled_default": false,
+    "product": "DOF050IR",
+    "band_order": "IR,R,G",
+    "status": "wired; no non-interactive GURS source (manual order / login app only)"
+  },
+  "artifacts": [
+    "manifest_v5.1.csv",
+    "manifest_v5.1.parquet",
+    "CHECKSUMS_v5.1.sha256",
+    "metadata/dof_metadata_percell.json",
+    "metadata/dof_join_qc.json",
+    "noise/s2_noise_calib_v1.json",
+    "harmonization/dof2s2_global_v1.json"
+  ],
+  "checksums_rollup_sha256": "09c2aaf0bdbf97774cd7bd5952576fd8128443238f7f9b08d400f07edcfd6125",
+  "non_destructive": true,
+  "main_npz_untouched": true,
+  "docs": [
+    "docs/plans/slovenia_synthetic_lr_v5.md",
+    "docs/CONSUMPTION_CONTRACT.md",
+    "DATASET_CARD.md"
+  ]
+}

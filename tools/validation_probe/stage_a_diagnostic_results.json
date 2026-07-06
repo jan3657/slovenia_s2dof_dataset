@@ -1,0 +1,26 @@
+{
+  "_note": "DIAGNOSTIC, not a benchmark. Tiny x4 SR refiner, few hundred steps, small subset, shared GPU node. Evidence that the schema-v5 corpus supports the intended learning; NOT a model result. Eval is on ALIGNED synth val controls (true SR fidelity). See docs/plans/slovenia_synthetic_lr_v5.md section 9.",
+  "setup": {
+    "model": "tiny CNN x4 SR refiner (~150K params)",
+    "steps": 400,
+    "train_tiles": 120,
+    "val_tiles": 72,
+    "eval": "aligned synth val controls (pixel-faithful) = true SR fidelity",
+    "source_loader": "satellite_upscaling_new Stage-A loader (real build_control)",
+    "reproduce_corpus_side": "tools/validation_probe/probe_synth_sr.py"
+  },
+  "results": {
+    "identity_upsampled_LR": {"val_synth_PSNR": 14.46, "val_synth_L1": 0.315},
+    "A_coreg":  {"train_source": "lr_coreg (real S2, mis-aligned)", "val_synth_PSNR": 14.85, "val_synth_L1": 0.283, "val_coreg_PSNR": 14.13},
+    "B_synth":  {"train_source": "lr_synth (pixel-faithful)",        "val_synth_PSNR": 22.23, "val_synth_L1": 0.103, "val_coreg_PSNR": 15.99},
+    "C_mixed":  {"train_source": "mixed 70/30, coreg loss weight 0",  "val_synth_PSNR": 22.16, "val_synth_L1": 0.105, "val_coreg_PSNR": 16.10}
+  },
+  "corpus_side_reproduction": {
+    "_note": "Decoupled reproduction via tools/validation_probe/probe_synth_sr.py (simpler control transform, no gamma -> harder task -> lower absolute PSNR, but SAME direction). Confirms the conclusion independently of the model repo.",
+    "identity_upsampled_LR": {"val_synth_PSNR": 7.90},
+    "A_coreg":  {"val_synth_PSNR": 10.39},
+    "B_synth":  {"val_synth_PSNR": 14.65},
+    "C_mixed":  {"val_synth_PSNR": 14.65}
+  },
+  "conclusion": "Stage-A diagnostic: coreg-only (14.85) barely beats identity (14.46); synth-only (22.23) and mixed (22.16) learn strongly. Corpus-side reproduction agrees in direction: synth/mixed (14.65) >> coreg (10.39) >> identity (7.90). Use lr_synth as pixel-faithful supervision; lr_coreg as real-domain branch only."
+}

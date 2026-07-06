@@ -1,0 +1,12 @@
+2026-06-19 14:00:16,047 INFO usable: 120 train, 72 val (device=cuda)
+2026-06-19 14:01:53,374 INFO arm A: val_synth L1=0.5110 PSNR=10.39 | val_coreg PSNR=10.24
+2026-06-19 14:02:40,781 INFO arm B: val_synth L1=0.3168 PSNR=14.65 | val_coreg PSNR=13.74
+2026-06-19 14:03:28,202 INFO arm C: val_synth L1=0.3168 PSNR=14.65 | val_coreg PSNR=13.74
+
+===== VALIDATION PROBE (eval on aligned synth val = true SR fidelity; NOT a benchmark) =====
+  identity (upsampled LR): L1=0.7557 PSNR=7.90
+  arm A: val_synth L1=0.5110 PSNR=10.39 | val_coreg PSNR=10.24
+  arm B: val_synth L1=0.3168 PSNR=14.65 | val_coreg PSNR=13.74
+  arm C: val_synth L1=0.3168 PSNR=14.65 | val_coreg PSNR=13.74
+
+wrote reports/probe_synth_sr.json  (VALIDATION artefact — see ../../docs/plans/slovenia_synthetic_lr_v5.md)

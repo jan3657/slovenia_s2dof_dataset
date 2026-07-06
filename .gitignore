@@ -1,0 +1,23 @@
+# The corpus and big geodata are build ARTIFACTS — git tracks the builder + provenance + evidence.
+__pycache__/
+*.pyc
+.claude/
+
+# corpus (163G): keep only the small docs/manifests that describe it
+data/sat_data/*
+!data/sat_data/slovenia_corpus/
+data/sat_data/slovenia_corpus/*
+!data/sat_data/slovenia_corpus/*.md
+!data/sat_data/slovenia_corpus/*.csv
+!data/sat_data/slovenia_corpus/*.json
+!data/sat_data/slovenia_corpus/*.geojson
+!data/sat_data/slovenia_corpus/VERSION
+!data/sat_data/slovenia_corpus/CHECKSUMS_v5.1.sha256
+
+# OSM/sea geodata (2.9G): keep only provenance + the hand-curated patch file
+data/osm/*
+!data/osm/local_water_patches.geojson
+!data/osm/sea_polygons_3794.provenance.json
+
+# large report assets; sv2 gate/audit JSONs and QC sheets ARE tracked
+reports/assets/

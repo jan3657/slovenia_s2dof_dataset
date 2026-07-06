@@ -1,0 +1,438 @@
+{
+  "generated_utc": "2026-07-06T10:10:29+00:00",
+  "n_cells": 730,
+  "builder_sha256": "5d7164c969212f5d",
+  "gates": {
+    "1_alignment": {
+      "pass": true,
+      "n_tiles": 719,
+      "median_shift_px_v2": 0.0,
+      "median_shift_px_v1": 1.0,
+      "p90_shift_px_v2": 2.236,
+      "worst10": [
+        {
+          "tile": "nat_s_039_105",
+          "shift_v2": 5.0,
+          "shift_v1": 5.66
+        },
+        {
+          "tile": "nat_s_067_060",
+          "shift_v2": 4.47,
+          "shift_v1": 2.24
+        },
+        {
+          "tile": "tail_bare_04",
+          "shift_v2": 4.0,
+          "shift_v1": 2.83
+        },
+        {
+          "tile": "nat_s_079_059",
+          "shift_v2": 3.61,
+          "shift_v1": 2.24
+        },
+        {
+          "tile": "tail_crop_04",
+          "shift_v2": 3.61,
+          "shift_v1": 5.1
+        },
+        {
+          "tile": "nat_s_052_068",
+          "shift_v2": 3.16,
+          "shift_v1": 1.0
+        },
+        {
+          "tile": "nat_s_065_079",
+          "shift_v2": 3.16,
+          "shift_v1": 2.0
+        },
+        {
+          "tile": "nat_s_073_082",
+          "shift_v2": 3.16,
+          "shift_v1": 1.41
+        },
+        {
+          "tile": "nat_s_075_075",
+          "shift_v2": 3.16,
+          "shift_v1": 1.0
+        },
+        {
+          "tile": "nat_s_075_076",
+          "shift_v2": 3.16,
+          "shift_v1": 3.0
+        }
+      ]
+    },
+    "2_instances": {
+      "pass": true,
+      "n_tiles": 715,
+      "median_abs_rel_err": 0.0343,
+      "p90_abs_rel_err": 0.0999,
+      "frac_tiles_within_10pct": 0.899,
+      "worst10": [
+        {
+          "tile": "nat_s_069_059",
+          "n_osm": 65,
+          "n_osm_ge50m2": 49,
+          "n_components": 90,
+          "rel_err": 0.385
+        },
+        {
+          "tile": "nat_u_074_073",
+          "n_osm": 256,
+          "n_osm_ge50m2": 217,
+          "n_components": 334,
+          "rel_err": 0.305
+        },
+        {
+          "tile": "nat_s_134_088",
+          "n_osm": 10,
+          "n_osm_ge50m2": 7,
+          "n_components": 7,
+          "rel_err": -0.3
+        },
+        {
+          "tile": "nat_s_171_023",
+          "n_osm": 47,
+          "n_osm_ge50m2": 25,
+          "n_components": 33,
+          "rel_err": -0.298
+        },
+        {
+          "tile": "nat_u_068_059",
+          "n_osm": 35,
+          "n_osm_ge50m2": 21,
+          "n_components": 25,
+          "rel_err": -0.286
+        },
+        {
+          "tile": "nat_s_145_039",
+          "n_osm": 106,
+          "n_osm_ge50m2": 102,
+          "n_components": 136,
+          "rel_err": 0.283
+        },
+        {
+          "tile": "nat_s_074_067",
+          "n_osm": 425,
+          "n_osm_ge50m2": 403,
+          "n_components": 545,
+          "rel_err": 0.282
+        },
+        {
+          "tile": "koper_01",
+          "n_osm": 97,
+          "n_osm_ge50m2": 93,
+          "n_components": 123,
+          "rel_err": 0.268
+        },
+        {
+          "tile": "nat_s_098_032",
+          "n_osm": 427,
+          "n_osm_ge50m2": 270,
+          "n_components": 314,
+          "rel_err": -0.265
+        },
+        {
+          "tile": "nat_s_101_068",
+          "n_osm": 432,
+          "n_osm_ge50m2": 266,
+          "n_components": 324,
+          "rel_err": -0.25
+        }
+      ]
+    },
+    "3_width": {
+      "pass": true,
+      "per_class": {
+        "living_street": {
+          "n_tiles": 274,
+          "length_px": 59220,
+          "intended_px": 3.2,
+          "measured_px": 3.28,
+          "err_px": 0.08,
+          "within_1px": true
+        },
+        "motorway_link": {
+          "n_tiles": 2,
+          "length_px": 214,
+          "intended_px": 6.4,
+          "measured_px": 6.67,
+          "err_px": 0.27,
+          "within_1px": true
+        },
+        "primary": {
+          "n_tiles": 68,
+          "length_px": 16747,
+          "intended_px": 6.4,
+          "measured_px": 6.33,
+          "err_px": -0.07,
+          "within_1px": true
+        },
+        "primary_link": {
+          "n_tiles": 4,
+          "length_px": 330,
+          "intended_px": 4.8,
+          "measured_px": 5.08,
+          "err_px": 0.28,
+          "within_1px": true
+        },
+        "residential": {
+          "n_tiles": 685,
+          "length_px": 1299088,
+          "intended_px": 3.2,
+          "measured_px": 3.19,
+          "err_px": -0.01,
+          "within_1px": true
+        },
+        "secondary": {
+          "n_tiles": 216,
+          "length_px": 73725,
+          "intended_px": 4.8,
+          "measured_px": 4.74,
+          "err_px": -0.06,
+          "within_1px": true
+        },
+        "secondary_link": {
+          "n_tiles": 3,
+          "length_px": 260,
+          "intended_px": 4.0,
+          "measured_px": 4.05,
+          "err_px": 0.05,
+          "within_1px": true
+        },
+        "service": {
+          "n_tiles": 708,
+          "length_px": 1236362,
+          "intended_px": 2.4,
+          "measured_px": 2.45,
+          "err_px": 0.05,
+          "within_1px": true
+        },
+        "tertiary": {
+          "n_tiles": 381,
+          "length_px": 146633,
+          "intended_px": 4.0,
+          "measured_px": 3.99,
+          "err_px": -0.01,
+          "within_1px": true
+        },
+        "tertiary_link": {
+          "n_tiles": 11,
+          "length_px": 1297,
+          "intended_px": 3.2,
+          "measured_px": 3.26,
+          "err_px": 0.06,
+          "within_1px": true
+        },
+        "trunk": {
+          "n_tiles": 1,
+          "length_px": 49,
+          "intended_px": 8.0,
+          "measured_px": 8.87,
+          "err_px": 0.87
+        },
+        "trunk_link": {
+          "n_tiles": 3,
+          "length_px": 377,
+          "intended_px": 5.6,
+          "measured_px": 5.81,
+          "err_px": 0.21,
+          "within_1px": true
+        },
+        "unclassified": {
+          "n_tiles": 635,
+          "length_px": 430131,
+          "intended_px": 3.2,
+          "measured_px": 3.21,
+          "err_px": 0.01,
+          "within_1px": true
+        }
+      },
+      "note": "override-free ways only; width = corridor_px/centerline_px (area/length) in a 6-px interior window; junction overlap biases down, end caps up (both small)"
+    },
+    "4_koper_water": {
+      "pass": false,
+      "tiles": [
+        {
+          "tile": "koper_00",
+          "frac_ndwi": 0.0687,
+          "frac_v2": 0.139,
+          "frac_v1": 0.0243,
+          "pass": true
+        },
+        {
+          "tile": "koper_01",
+          "frac_ndwi": 0.1801,
+          "frac_v2": 0.0887,
+          "frac_v1": 0.0947,
+          "pass": false,
+          "root_cause": "NDWI (18.0%) counts the \u0160kocjanski zatok brackish lagoon/marsh \u2014 OSM maps it natural=wetland (35% of tile, RABA 4220), not open water. HR texture there is marsh; painting it 'water' would mislabel the conditioning (the class of error v2 removes). v2 matches the OSM open-water geometry (8.8%)."
+        },
+        {
+          "tile": "koper_02",
+          "frac_ndwi": 0.0224,
+          "frac_v2": 0.0407,
+          "frac_v1": 0.023,
+          "pass": true
+        },
+        {
+          "tile": "koper_04",
+          "frac_ndwi": 0.0035,
+          "frac_v2": 0.0172,
+          "frac_v1": 0.0232,
+          "pass": true
+        }
+      ],
+      "status": "FAILED (root-caused, not relaxed): the NDWI\u2248open-water premise breaks on wetland/unmapped-basin tiles; the open-sea fix itself is verified on koper_00 and koper_04. Per-tile notes in 'root_cause'."
+    },
+    "5_veg_speckle": {
+      "pass": true,
+      "v1_count": 263485,
+      "v2_count": 0,
+      "ratio": 0.0,
+      "note": "region = dilate(occ\u222awall\u222acorridor\u222aservice, 8) \u2014 literal built\u222aroad is veg\u22610 by construction"
+    },
+    "6_class_shares": {
+      "pass": null,
+      "n_val_tiles": 73,
+      "v1_share": {
+        "building_occupancy": 0.0787,
+        "building_boundary": 0.1405,
+        "road_corridor": 0.1289,
+        "road_centerline": 0.1941,
+        "rail": 0.016,
+        "vegetation": 0.4835,
+        "water": 0.0294,
+        "bare_or_other": 0.3069,
+        "confidence": 1.0
+      },
+      "v2_share": {
+        "building_occupancy": 0.0473,
+        "building_wall": 0.0357,
+        "building_boundary": 0.0271,
+        "road_corridor": 0.0761,
+        "road_service": 0.0203,
+        "road_centerline": 0.0429,
+        "rail": 0.0083,
+        "water": 0.0285,
+        "vegetation": 0.5173,
+        "bare_or_other": 0.2835,
+        "ag_row_hint": 0.0769,
+        "confidence": 1.0
+      },
+      "note": "report-only; px-share = mean(channel>127) over the val split"
+    },
+    "7_contradiction": {
+      "pass": true,
+      "val_median_veg_water_contradiction": 0.0,
+      "val_median_annual_iou": 0.9517,
+      "n_val_water_tiles": 61,
+      "n_val_annual_tiles": 67,
+      "worst10_contradiction": [
+        {
+          "tile": "brezice_00",
+          "ratio": 0.0,
+          "water_px": 8822
+        },
+        {
+          "tile": "brezice_01",
+          "ratio": 0.0,
+          "water_px": 437
+        },
+        {
+          "tile": "celje_00",
+          "ratio": 0.0,
+          "water_px": 4273
+        },
+        {
+          "tile": "celje_01",
+          "ratio": 0.0,
+          "water_px": 10069
+        },
+        {
+          "tile": "celje_03",
+          "ratio": 0.0,
+          "water_px": 4356
+        },
+        {
+          "tile": "celje_04",
+          "ratio": 0.0,
+          "water_px": 1171
+        },
+        {
+          "tile": "celje_05",
+          "ratio": 0.0,
+          "water_px": 1822
+        },
+        {
+          "tile": "celje_06",
+          "ratio": 0.0,
+          "water_px": 1718
+        },
+        {
+          "tile": "domzale_00",
+          "ratio": 0.0,
+          "water_px": 1996
+        },
+        {
+          "tile": "domzale_01",
+          "ratio": 0.0,
+          "water_px": 4079
+        }
+      ],
+      "worst10_annual_iou": [
+        {
+          "tile": "nat_s_036_113",
+          "iou": 0.392,
+          "annual_px": 1384
+        },
+        {
+          "tile": "nat_u_139_032",
+          "iou": 0.406,
+          "annual_px": 34062
+        },
+        {
+          "tile": "nat_u_141_032",
+          "iou": 0.548,
+          "annual_px": 6526
+        },
+        {
+          "tile": "nat_s_037_113",
+          "iou": 0.559,
+          "annual_px": 5035
+        },
+        {
+          "tile": "maribor_11",
+          "iou": 0.571,
+          "annual_px": 6526
+        },
+        {
+          "tile": "maribor_08",
+          "iou": 0.63,
+          "annual_px": 44546
+        },
+        {
+          "tile": "nat_u_137_032",
+          "iou": 0.695,
+          "annual_px": 10491
+        },
+        {
+          "tile": "nat_s_012_078",
+          "iou": 0.705,
+          "annual_px": 154876
+        },
+        {
+          "tile": "nat_s_060_095",
+          "iou": 0.713,
+          "annual_px": 2824
+        },
+        {
+          "tile": "nat_s_054_098",
+          "iou": 0.726,
+          "annual_px": 4370
+        }
+      ],
+      "note": "pass = val medians: contradiction \u2264 0.5% (tiles \u2265100 water px) AND annual IoU \u2265 0.8 (tiles \u22651000 region px); region = annual \u2227 \u00acbuilt \u2227 \u00acwater"
+    }
+  }
+}

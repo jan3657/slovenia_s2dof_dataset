@@ -1,0 +1,351 @@
+{
+  "generated_utc": "2026-07-06T10:59:19+00:00",
+  "note": "READ-ONLY audit (decision 15); no rebuild, no threshold change",
+  "n_features_national": 235,
+  "n_features_on_tiles": 19,
+  "n_dry_subtype_on_train_val": 0,
+  "features": [
+    {
+      "osm_id": "1435994612",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 7595,
+      "tiles": [
+        {
+          "tile": "nat_s_138_029",
+          "split": "train",
+          "px": 11
+        }
+      ],
+      "n_px": 11,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "226444005",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 46,
+      "tiles": [
+        {
+          "tile": "nat_s_139_088",
+          "split": "val",
+          "px": 6
+        }
+      ],
+      "n_px": 6,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "226639063",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 174,
+      "tiles": [
+        {
+          "tile": "nat_s_139_088",
+          "split": "val",
+          "px": 26
+        }
+      ],
+      "n_px": 26,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "226312710",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 180,
+      "tiles": [
+        {
+          "tile": "nat_s_139_088",
+          "split": "val",
+          "px": 27
+        }
+      ],
+      "n_px": 27,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "170808426",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 852,
+      "tiles": [
+        {
+          "tile": "nat_s_141_037",
+          "split": "train",
+          "px": 131
+        }
+      ],
+      "n_px": 131,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "500039115",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 1987,
+      "tiles": [
+        {
+          "tile": "nat_s_053_099",
+          "split": "test",
+          "px": 316
+        }
+      ],
+      "n_px": 316,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "1173699584",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 314,
+      "tiles": [
+        {
+          "tile": "nat_s_072_070",
+          "split": "train",
+          "px": 50
+        }
+      ],
+      "n_px": 50,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "766113613",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 1079,
+      "tiles": [
+        {
+          "tile": "nat_s_172_033",
+          "split": "train",
+          "px": 172
+        }
+      ],
+      "n_px": 172,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "103182783",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 5632,
+      "tiles": [
+        {
+          "tile": "nat_u_137_032",
+          "split": "train",
+          "px": 898
+        }
+      ],
+      "n_px": 898,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "1168002927",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 211,
+      "tiles": [
+        {
+          "tile": "nat_s_182_028",
+          "split": "test",
+          "px": 34
+        }
+      ],
+      "n_px": 34,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "223371511",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 413,
+      "tiles": [
+        {
+          "tile": "nat_s_174_024",
+          "split": "train",
+          "px": 67
+        }
+      ],
+      "n_px": 67,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "227211540",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 758,
+      "tiles": [
+        {
+          "tile": "nat_s_134_088",
+          "split": "val",
+          "px": 123
+        }
+      ],
+      "n_px": 123,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "1173606167",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 720,
+      "tiles": [
+        {
+          "tile": "nat_s_076_075",
+          "split": "test",
+          "px": 117
+        }
+      ],
+      "n_px": 117,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "1396294109",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 109,
+      "tiles": [
+        {
+          "tile": "nat_s_072_070",
+          "split": "train",
+          "px": 18
+        }
+      ],
+      "n_px": 18,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "226444008",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 168,
+      "tiles": [
+        {
+          "tile": "nat_s_139_088",
+          "split": "val",
+          "px": 28
+        }
+      ],
+      "n_px": 28,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "1027372688",
+      "landuse": "basin",
+      "basin_subtag": "detention",
+      "name": null,
+      "area_m2": 36,
+      "tiles": [
+        {
+          "tile": "nat_u_069_075",
+          "split": "test",
+          "px": 6
+        }
+      ],
+      "n_px": 6,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": true
+    },
+    {
+      "osm_id": "1173606166",
+      "landuse": "reservoir",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 693,
+      "tiles": [
+        {
+          "tile": "nat_s_076_075",
+          "split": "test",
+          "px": 117
+        }
+      ],
+      "n_px": 117,
+      "n_wet_px": 0,
+      "ndwi_frac": 0.0,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "3008853",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 1848,
+      "tiles": [
+        {
+          "tile": "nat_s_139_088",
+          "split": "val",
+          "px": 295
+        }
+      ],
+      "n_px": 295,
+      "n_wet_px": 164,
+      "ndwi_frac": 0.556,
+      "dry_subtype": false
+    },
+    {
+      "osm_id": "227211539",
+      "landuse": "basin",
+      "basin_subtag": NaN,
+      "name": null,
+      "area_m2": 28996,
+      "tiles": [
+        {
+          "tile": "nat_s_134_088",
+          "split": "val",
+          "px": 4641
+        }
+      ],
+      "n_px": 4641,
+      "n_wet_px": 3200,
+      "ndwi_frac": 0.69,
+      "dry_subtype": false
+    }
+  ]
+}

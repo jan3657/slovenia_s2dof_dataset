@@ -1,0 +1,3 @@
+e6e7b5736cd0a9bdee0edca06dea73ac312257609279b65503b543ab4723475b  data/sat_data/slovenia_corpus/pairs/koper_00.npz
+b9785c1f3a7b841f09cfe72a04579cda2a8742e7b21d0998415ad4f4d1849879  data/sat_data/slovenia_corpus/pairs/celje_00.npz
+80b2f7d11ff6687f1fe8ed5204ec11f75fbee66011ebd24daa5a3c41b43260c0  data/sat_data/slovenia_corpus/pairs/nat_s_020_119.npz
