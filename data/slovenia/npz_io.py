@@ -18,8 +18,38 @@ from __future__ import annotations
 
 import os
 import tempfile
+from pathlib import Path
 
 import numpy as np
+
+# ── pair discovery ───────────────────────────────────────────────────────────────────────────────
+# pairs/ holds several npz SPECIES, not just pairs: the additive v5.1 sidecars (<cell>.sv2.npz with
+# only S_oracle_core_v2/channels/meta_v2, <cell>.synth.npz with only lr_synth/meta) and the legacy
+# <cell>__S_core_v0.npz. A naive `*.npz` (or `nat_*.npz`) glob matches all of them, which has now bitten
+# four call sites — coregister_pairs (KeyError on missing 'lr'), run_mopup (pending inflated 730→1255 and
+# bogus cell names fed to enrich_temporal), pack_S, and finalize_expansion. Discover pairs through
+# pair_paths()/pair_cells() instead of globbing, so the rule lives in exactly one place.
+SIDECAR_SUFFIXES = (".sv2.npz", ".synth.npz", "__S_core_v0.npz")
+
+
+def is_pair_npz(path) -> bool:
+    """True iff `path` is a main pair npz (not a sidecar species, not a temp file)."""
+    n = os.path.basename(str(path))
+    return n.endswith(".npz") and not n.endswith(SIDECAR_SUFFIXES) and ".tmp" not in n
+
+
+def pair_paths(pairs_dir, cells: str | list[str] | None = None) -> list[Path]:
+    """Main pair npz paths under `pairs_dir`, sorted. `cells` (comma-str or list) restricts + orders."""
+    pairs_dir = Path(pairs_dir)
+    if cells:
+        names = cells.split(",") if isinstance(cells, str) else list(cells)
+        return [pairs_dir / f"{n.strip()}.npz" for n in names if n.strip()]
+    return sorted(p for p in pairs_dir.glob("*.npz") if is_pair_npz(p))
+
+
+def pair_cells(pairs_dir) -> list[str]:
+    """Cell names of every main pair npz under `pairs_dir`, sorted."""
+    return [p.name[:-4] for p in pair_paths(pairs_dir)]
 
 
 def compress_default() -> bool:

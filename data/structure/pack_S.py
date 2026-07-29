@@ -101,8 +101,10 @@ def main():
     ap.add_argument("--cells", default=None)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
-    names = (a.cells.split(",") if a.cells else
-             sorted(p.stem for p in PAIRS.glob("*.npz") if "__" not in p.stem and not p.stem.endswith(".tmp")))
+    # via npz_io.pair_paths: the bare glob this replaced excluded `__S_core_v0` but still matched the
+    # v5.1 <cell>.sv2.npz / <cell>.synth.npz sidecars (their stems carry no "__").
+    from data.slovenia.npz_io import pair_paths
+    names = [p.name[:-4] for p in pair_paths(PAIRS, a.cells)]
     n_packed = n_skip = n_bad = 0
     for i, nm in enumerate(names):
         p = PAIRS / f"{nm}.npz"

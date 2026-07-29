@@ -43,7 +43,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
-from data.slovenia.npz_io import save_npz
+from data.slovenia.npz_io import pair_paths, save_npz
 
 log = logging.getLogger(__name__)
 K_FIDELITY = 1.5            # residual px (at a level's GSD) below which the level is fidelity-grade
@@ -653,7 +653,11 @@ def _match_cfog(ref, mov, max_px):
 def main(args):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     inp = Path(args.input)
-    paths = sorted(inp.glob("*.npz")) if inp.is_dir() else [inp]
+    # NOTE (2026-07-21 fix): *.npz also matches the additive v5.1 sidecars (<cell>.sv2.npz /
+    # <cell>.synth.npz). sv2 sidecars have no 'lr'/'meta' (KeyError in working_features) and
+    # synth sidecars must never be independently coregistered (they derive from HR post-coreg).
+    # Pairs only (rule centralized in npz_io.pair_paths):
+    paths = pair_paths(inp) if inp.is_dir() else [inp]
     if not paths:
         raise SystemExit(f"no .npz under {inp}")
     Path("reports/assets").mkdir(parents=True, exist_ok=True)
@@ -666,7 +670,12 @@ def main(args):
     if args.anchor_window:                                  # ANCHOR-SCENE design (§8e)
         granules = defaultdict(list)
         for p in paths:
-            _, meta = load_pair(p)
+            z, meta = load_pair(p)
+            # structural guard (2026-07-21): the pairs dir also holds sidecar npz species
+            # (legacy <cell>__S_core_v0.npz etc.) that carry no 'lr' — never coregistrable.
+            # load_pair returns a plain dict, so test membership directly.
+            if "lr" not in z:
+                log.info("skip (not a pair, no 'lr'): %s", p.name); continue
             if meta.get("coreg_mode") == "anchor" and not args.force:
                 log.info("skip (already anchor-coregistered): %s", p.name); continue
             granules[mgrs_tile(meta.get("s2_scene_id", p.stem))].append(p)

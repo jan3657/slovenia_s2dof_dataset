@@ -20,8 +20,13 @@ CT=${2:-300}
 
 recompute() {
   python - <<'PY'
-import glob, numpy as np, json
-miss=[p.split("/")[-1][:-4] for p in glob.glob("data/sat_data/slovenia_corpus/pairs/nat_*.npz")
+import numpy as np, json
+from data.slovenia.npz_io import pair_paths
+# NOTE (2026-07-21 fix): plain nat_*.npz also matched the additive v5.1 sidecars
+# (<cell>.sv2.npz / <cell>.synth.npz), which never contain lr_temporal — the old glob
+# inflated "pending" to ~1255 and fed bogus cell names to enrich_temporal. pair_paths()
+# centralizes the "main pair, not a sidecar species" rule.
+miss=[p.name[:-4] for p in pair_paths("data/sat_data/slovenia_corpus/pairs")
       if "lr_temporal" not in np.load(p, allow_pickle=True).files]
 json.dump(miss, open("data/sat_data/slovenia_corpus/overnight/temporal_pending.json", "w"))
 print(len(miss))

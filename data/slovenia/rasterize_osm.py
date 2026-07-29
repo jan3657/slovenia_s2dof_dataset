@@ -31,7 +31,7 @@ from rasterio.transform import from_bounds as affine_from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from data.slovenia.build_pair import MASTER_CRS  # noqa: E402
-from data.slovenia.npz_io import save_npz  # noqa: E402
+from data.slovenia.npz_io import pair_paths, save_npz  # noqa: E402
 
 log = logging.getLogger("rasterize_osm")
 
@@ -143,9 +143,9 @@ def main(args):
     for k, v in layers.items():
         log.info("  %s: %d features", k, len(v))
     pairs = Path(args.pairs)
-    names = args.cells.split(",") if args.cells else \
-        [p.stem for p in sorted(pairs.glob("*.npz"))
-         if not p.stem.startswith("anchor_") and not p.stem.endswith("__S_core_v0")]
+    # via npz_io.pair_paths: the bare glob this replaced skipped `__S_core_v0` but still matched the
+    # v5.1 <cell>.sv2.npz / <cell>.synth.npz sidecars, which carry no bbox_core meta → spurious FAILs.
+    names = [p.name[:-4] for p in pair_paths(pairs, args.cells)]
 
     def _process(nm):
         path = pairs / f"{nm}.npz"
