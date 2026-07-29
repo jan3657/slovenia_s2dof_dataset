@@ -28,9 +28,9 @@ size_categories: [n<1K]
 A nationally-sampled, tightly co-registered **Sentinel-2 (10 m surface reflectance) → GURS DOF5 aerial
 orthophoto (0.5 m)** paired corpus for Slovenia — **urban-focused but multi-class** — extended at **v4**
 with (a) a **multi-temporal Sentinel-2 stack** (6 near-date burst + 4 seasonal medoids per tile) and
-(b) an **OSM structural-prior raster**, then **expanded nationally** from 128 → **730 tiles** (+602
-urban/suburb/village cells, sampled from all ≥10 %-built 1.28 km cells in Slovenia). CRS **EPSG:3794**
-(D96/TM). **730 tiles, 7 MGRS granules.**
+(b) an **OSM structural-prior raster**, then **expanded nationally** from 128 → 730 (v5) → **903 tiles**
+(v6), sampled from all ≥10 %-built 1.28 km cells in Slovenia. CRS **EPSG:3794**
+(D96/TM). **903 tiles, 7 MGRS granules.**
 
 **v5 — synthetic Sentinel‑2 LR branch (additive).** Each tile also carries `lr_synth` `[3,128,128]`
 float32 S2 reflectance, built **only from HR** (SEN2NAIP‑faithful degradation: sRGB‑linearise → per‑band
@@ -62,13 +62,14 @@ date-matched — see §6). 0.5 m output is **generative**, not faithful.
 
 ## 2. Composition
 
-- **730 paired tiles** (128 v1 urban/tail + 602 v5 national expansion), each a **1.28 km** core footprint
-  (`bbox_core`) on the S2 grid (+4 S2-px read margin). Footprint **≈1,196 km²** (~0.6 % of Slovenia; the
-  built-up-dense slice — see README coverage analysis).
-- **Group counts:** **urban 196 · suburb/village 497 · tail (non-urban) 37** (tail = forest 17 · farmland 10 ·
-  water 5 · karst-rock 5; v5 added 105 urban + 497 suburb/village cells).
-- **7 MGRS granules:** 33TWM 255 · 33TVM 215 · 33TVL 164 · 33TWL 49 · 33TUL 24 · 33TXM 14 · 33TUM 9.
-- **On disk:** **≈160 GB** total. v1 128 pairs are **compressed** (≈76 MB/pair); v5 602 pairs are
+- **903 paired tiles** (128 v1 urban/tail + 602 v5 national expansion + 173 v6 expansion), each a
+  **1.28 km** core footprint (`bbox_core`) on the S2 grid (+4 S2-px read margin). Footprint **≈1,480 km²**
+  (~0.7 % of Slovenia; the built-up-dense slice — see README coverage analysis).
+- **Group counts:** **urban 266 · suburb/village 497 · tail (non-urban) 140** (tail = tree 78 · crop 32 ·
+  bare/karst 24 · water 6).
+- **Dominant WorldCover class:** tree 380 · crop 185 · bare 166 · built 123 · grass 41 · water 8.
+- **7 MGRS granules:** 33TWM 341 · 33TVM 265 · 33TVL 185 · 33TWL 52 · 33TUL 26 · 33TUM 17 · 33TXM 17.
+- **On disk:** **≈206 GB** total. The 128 v1 pairs are **compressed** (≈76 MB/pair); the 775 v5/v6 pairs are
   **uncompressed** `np.savez` (≈265 MB/pair — ~59× faster to write and faster to load; see §7). `np.load`
   reads both transparently; set `SLOVENIA_NPZ_COMPRESS=1` to write compressed.
 
@@ -87,7 +88,7 @@ JSON string; sidecar `<cell>.json` mirrors `meta`):
 | | `lr_main_v4`,`lr_main_coreg_v4` (+NIR) | `[3,136²]`,`[3,128²]` uint16 | date-anchored main (raw + co-registered) |
 | **OSM (v4)** | `osm_raster` | `[6,512,512]` uint8 | `road_centerline, road_corridor, building, water, rail, landuse` @2.5 m on `bbox_core` |
 
-**Manifest (`manifest.csv`/`.parquet`, 730 rows × 58 cols)** — one row per tile; key fields:
+**Manifest (`manifest.csv`/`.parquet`, 903 rows × 58 cols)** — one row per tile; key fields:
 `name, group, label, dom_class, mgrs_tile, center_e/n, wc_*, s2_scene_id, s2_datetime, cloud_pct,
 s2_coverage, coreg_mode, anchor_psr, residual_m, trusted_scales, scales_fidelity_earned,
 scales_provisional, grade, split, misreg_flag, quarantine, residual_m_hardened, trusted_scales_hardened,
@@ -157,14 +158,27 @@ rasterized in the master CRS it is **georeferenced-aligned by construction** (no
 **Geographic, leakage-safe — held out by whole MGRS granule** (random tiling would leak across the LR/HR
 pair). Seed `1234`.
 
-**Granule→split assignment is fixed across v1 and v5** (v5 cells inherit their granule's split — existing
-128 splits are byte-unchanged, so no leakage and v1 results stay reproducible).
+**Granule→split assignment is fixed across v1, v5 and v6** (cells inherit their granule's split — existing
+splits are byte-unchanged, so no leakage and earlier results stay reproducible).
 
 | split | granules | pairs | urban | suburb/village | tail |
 |---|---|---|---|---|---|
-| **train** | 33TVM, 33TWM | **470** | 129 | 320 | 21 |
+| **train** | 33TVM, 33TWM | **606** | 198 | 320 | 88 |
 | **val** | 33TWL, 33TUL | **73** | 29 | 41 | 3 |
 | **test** | 33TVL, 33TUM, 33TXM | **187** | 38 | 136 | 13 |
+| `excluded_expansion` | 33TVL, 33TUM, 33TUL, 33TWL, 33TXM | **37** | 1 | 0 | 36 |
+
+**`excluded_expansion` — read this before filtering.** 37 v6 cells fall in **held-out** granules. They are
+built and shipped but belong to **no** split: adding them to val/test would change what those splits mean
+(published v5 numbers would stop being comparable), and adding them to train would leak a held-out granule
+into training — the exact failure the granule-level split exists to prevent. **Consumers must select
+`split == "train"`, not `split != "test"`.** The rule is implemented in `data/slovenia/stamp_split.py`.
+
+A consequence worth stating plainly: **expansion grows train only.** v6 added 136 usable cells to train
+and 37 excluded; **val/test have been frozen at 73/187 since v5**, so v6 buys training data, not
+evaluation power. If you need a larger or better-balanced test set, the splits must be re-cut from
+scratch across all 903 cells (at which point `excluded_expansion` disappears and earlier numbers are no
+longer comparable) — that is a deliberate, breaking decision, not a maintenance step.
 
 > **Caveat:** still only 7 granules. The v5 expansion **rebalanced toward suburb/village** (now the
 > majority class) and pushed **test to ~26 %** because the test granule 33TVL is settlement-dense. `water`
@@ -230,21 +244,30 @@ pair). Seed `1234`.
 geographic split + QC → **v4** adds the multi-temporal S2 stack (`temporal_schema = "v4_temporal_fixed"`,
 `temporal_schema_version = 4`; the npz `schema_version` field stays `3` for v1–v3 compatibility) and the
 `osm_raster` prior → **v5** national expansion to 730 tiles (uncompressed atomic writes via
-`data/slovenia/npz_io.py`). **Coverage:** build+coreg+OSM+`S_oracle_core`+split **730/730**;
-**temporal 672/730** (58 tiles pending — the S2 STAC proxy degraded mid-build; recoverable, see below).
+`data/slovenia/npz_io.py`) → **v6** expansion to **903 tiles**, brought to full parity and frozen
+(`PROVENANCE_v6.0.md`). v6 adds **tiles, not keys** — the schema and the consumption contract are
+unchanged from v5.
+
+**Coverage (v6.0):** build+coreg+OSM+`S_oracle_core`+split+synth/sv2 sidecars **903/903**. Verify with
+`python -m data.slovenia.report_parity` — and note that `grade=fidelity` reflects the **coregistration
+lock only**: during v6 all 173 new cells were `grade=fidelity` while missing `osm_raster` and
+`S_oracle_core` entirely, so grade is not an enrichment-completeness signal.
 
 **Regenerate / extend** (CPU + network only; from project root after `source scripts/_env.sh`):
 `select_aois.py`/`select_national.py` → `drive_build.py` (hang-guarded `build_corpus`) →
-`coreg_reuse.py` → `enrich_temporal.py --drive` → `rasterize_osm.py` → `pack_S.py` → `make_manifest.py`.
-The temporal config (bands, T, ablation A–E, thresholds) lives in `data/slovenia/temporal_config.py`; v0
-uses bands B02/B03/B04/B08 (the 6 extra 20 m bands are wired as `BANDS_V1`, not yet enabled).
-**To finish the 58 pending temporal tiles when the S2 proxy is healthy:** `./scripts/run_mopup.sh`
-(bounded, proxy-fail-fast, re-runnable; pending list in `overnight/temporal_pending.json`). The 2 v1
-stragglers `kamnik_03,postojna_00` finish via `enrich_temporal --drive --cells kamnik_03,postojna_00`.
+`coreg_reuse.py` → `enrich_temporal.py --drive` → then **`./scripts/finalize_expansion.sh`**, which runs
+`rasterize_osm` → `pack_S` → `stamp_split` → `make_manifest` and reports parity before and after. Freeze
+the result with `python -m data.slovenia.freeze_release --version <V>`. The temporal config (bands, T,
+ablation A–E, thresholds) lives in `data/slovenia/temporal_config.py`; v0 uses bands B02/B03/B04/B08 (the
+6 extra 20 m bands are wired as `BANDS_V1`, not yet enabled).
+**If temporal tiles are pending** (the S2 proxy drops COG range-reads intermittently):
+`./scripts/run_mopup.sh [ROUNDS] [CELL_TIMEOUT]` — bounded, proxy-fail-fast, re-runnable; pending list in
+`overnight/temporal_pending.json`. It rewrites main npz in place, so it must **not** run concurrently with
+`finalize_expansion.sh`.
 
 **Known operational notes.** S2 COG reads go via a proxy that intermittently drops connections (hence the
 `--drive` per-cell hard-timeout, resumable mode); the storage backend can transiently misreport free
 inodes under parallel load (run one enrichment process at a time).
 
 **Maintainer / contact:** `jandrole2@gmail.com`. **Citation / DOI:** `UNKNOWN` (not yet assigned).
-**Funding:** `UNKNOWN`. Version **v4**, dated **2026-06-17**.
+**Funding:** `UNKNOWN`. Version **v6.0**, dated **2026-07-29**.

@@ -16,14 +16,26 @@ of `satellite_upscaling_new` so the modelling repo stays tidy. **CPU + network o
   `http://localhost:8000/temporal_viewer.html`. Regenerate copies: `python -m data.slovenia.export_temporal_viewer`.
 
 ## The corpus
-`data/sat_data/slovenia_corpus/` — **730 pairs** (128 v1 urban/tail + 602 v5 national
-urban/suburb/village), 7 MGRS granules, train 470 / val 73 / test 187, ≈1,196 km².
+`data/sat_data/slovenia_corpus/` — **903 pairs** (128 v1 urban/tail + 602 v5 national
+urban/suburb/village + 173 v6 expansion), 7 MGRS granules, ≈1,480 km².
 `manifest.{csv,parquet}` (58 cols), per‑pair `pairs/<cell>.npz` — co‑registered S2→DOF pyramid +
-v4 multi‑temporal stack + OSM raster + `S_oracle_core`. Temporal coverage **672/730** (58 tiles
-proxy‑pending → finish with `./scripts/run_mopup.sh` when the S2 proxy is healthy). v1 pairs are
-compressed (~76 MB), v5 uncompressed (~265 MB); **≈160 GB** total. Fidelity at 2.5 m & 5 m; 1.25 m
-provisional; 0.5 m generative. (109 incomplete fork-built cells parked in `pairs/_fork_incomplete/`.)
-Earlier validation artifacts: `slovenia_v0`, `slovenia_exp1`, `slovenia_prop`.
+v4 multi‑temporal stack + OSM raster + `S_oracle_core`. v1 pairs are compressed (~76 MB), v5/v6
+uncompressed (~265 MB); **≈206 GB** total. Fidelity at 2.5 m & 5 m; 1.25 m provisional; 0.5 m generative.
+
+**Splits: train 606 / val 73 / test 187 + 37 `excluded_expansion`.** The split is granule‑level (a whole
+MGRS granule belongs to one split), so expansion cells landing in a held‑out granule are kept but assigned
+to none of the three — they can go neither into val/test (that would change what the published splits mean)
+nor into train (their granule is held out). Rule and rationale: `data/slovenia/stamp_split.py`.
+**Expansion therefore grows train only**; val/test have been frozen at 73/187 since v5.
+
+`pairs/_fork_incomplete/` holds **109 further cells as raw stage‑1 builds** (`hr`/`lr`/`lr_nir` only —
+downloaded but never co‑registered), including 18 more Ljubljana and 12 more Maribor tiles. The expensive
+downloads are already paid for; bringing them to parity needs coreg → temporal → OSM → pack_S → synth →
+sv2. Not part of v6. Earlier validation artifacts: `slovenia_v0`, `slovenia_exp1`, `slovenia_prop`.
+
+Check corpus completeness at any time with `python -m data.slovenia.report_parity` (seconds, reads only
+npz zip directories) — `grade=fidelity` in the manifest describes the **coregistration lock only** and
+says nothing about whether enrichment keys are present.
 
 **Schema v5 — synthetic Sentinel‑2 LR branch (additive):** every tile also has `lr_synth`
 `[3,128,128]` S2 reflectance built **only from HR** (so it is pixel‑faithful to HR by construction),
@@ -39,10 +51,15 @@ Full design + how‑to: [`docs/plans/slovenia_synthetic_lr_v5.md`](docs/plans/sl
 > A small learnability diagnostic confirmed v5 (coreg‑only ≈ identity, synth‑only +~7 dB on aligned val
 > — see the v5 doc §9, marked *diagnostic, not a benchmark*).
 
-**Dataset version: v5.1** (`data/sat_data/slovenia_corpus/{VERSION,dataset_version.json}`) — adds exact
-per‑sheet DOF dates (718/730), an opt‑in DOF050IR/NIR branch, and a real‑S2 noise calibration. Additive
-and non‑destructive (sidecars only; main NPZs untouched). Release manifest `manifest_v5.1.csv`,
-integrity `CHECKSUMS_v5.1.sha256`, build log `PROVENANCE_v5.1.md`.
+**Dataset version: v6.0** (`data/sat_data/slovenia_corpus/{VERSION,dataset_version.json}`) — the national
+expansion to 903 tiles, brought to full parity (osm_raster + `S_oracle_core` + split + temporal) and frozen.
+Schema is unchanged from v5 (v6 adds tiles, not keys), so the v5 consumption contract holds verbatim.
+Release manifest `manifest_v6.0.csv`, integrity `CHECKSUMS_v6.0.sha256`, build log `PROVENANCE_v6.0.md`.
+Freeze a version with `python -m data.slovenia.freeze_release --version <V>` — through v5.1 the release
+artifacts were assembled by hand, which is how 903 tiles came to sit on disk while every doc said 730.
+
+v5.1 (superseded, artifacts retained) added exact per‑sheet DOF dates, the opt‑in DOF050IR/NIR branch,
+and the real‑S2 noise calibration.
 
 ### Recommended downstream usage (the important bit)
 Full contract: [`docs/CONSUMPTION_CONTRACT.md`](docs/CONSUMPTION_CONTRACT.md). In short:

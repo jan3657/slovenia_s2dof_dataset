@@ -248,3 +248,58 @@
 2026-07-06 12:12:37,723 INFO gate 7 → {"pass": true, "val_median_veg_water_contradiction": 0.0, "val_median_annual_iou": 0.9517, "n_val_water_tiles": 61, "n_val_annual_tiles": 67, "worst10_contradiction": [{"tile": "brezice_00", "ratio": 0.0, "water_px": 8822}, {"tile": "brezice_01", "ratio": 0.0, "water_px": 437}, {"tile": "celje_00", "ratio": 0.0, "water_px": 4273}, {"tile": "celje_01", "ratio": 0.0, "water_px": 10069}, {"tile": "ce
 2026-07-06 12:55:39,766 INFO basin-class features nationally: 235 (subtags: {nan: 231, 'detention': 4})
 2026-07-06 12:56:41,001 INFO basin-class features nationally: 235 (subtags: {nan: 231, 'detention': 4})
+2026-07-21 23:16:30,520 INFO sv2.cache v2 OSM cache complete: data/osm/slovenia_osm_3794_v2.gpkg (use --force to rebuild)
+2026-07-21 23:16:30,610 INFO sv2.sea sea polygons already staged (osmdata_water_polygons_split_3857); skipping
+2026-07-21 23:16:30,953 INFO sv2.build local water patches: 1 feature(s) from data/osm/local_water_patches.geojson
+2026-07-21 23:16:30,953 INFO sv2.build loading v2 OSM layers from data/osm/slovenia_osm_3794_v2.gpkg ...
+2026-07-21 23:16:46,731 INFO sv2.build   roads: 491203 features
+2026-07-21 23:16:46,731 INFO sv2.build   rail: 8121 features
+2026-07-21 23:16:46,731 INFO sv2.build   waterways: 34967 features
+2026-07-21 23:16:46,731 INFO sv2.build   buildings: 948360 features
+2026-07-21 23:16:46,732 INFO sv2.build   water: 4444 features
+2026-07-21 23:16:46,732 INFO sv2.build   landuse: 851130 features
+2026-07-21 23:16:46,732 INFO sv2.build   natural_veg: 298041 features
+2026-07-21 23:16:46,732 INFO sv2.build   water_basin: 235 features
+2026-07-21 23:16:49,640 INFO sv2.build BUILD_INFO: {"builder_sha256": "db759bbe708410ca", "pbf_mtime": "2026-06-17T12:35:42+00:00", "gpkg": "data/osm/slovenia_osm_3794_v2.gpkg", "gpkg_layers": ["buildings", "landuse", "natural_veg", "rail", "roads", "water", "water_basin", "waterways"], "sea": {"sea_source": "osmdata_water_polygons_split_3857", "url": "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip", "zip_size_mb": 926.8, "n_features": 1, "date": "2026-07-06T10:02:02+00:00"}, "local_water_patches": {"path": "data/osm/local_water_patches.geojson", "n": 1}}
+2026-07-21 23:16:49,640 INFO sv2.build building 1 sidecar(s), workers=1 force=False
+2026-07-21 23:16:50,317 INFO sv2.build   [1/1] exp_urban_000 coverage={'building_occupancy': 0.025, 'building_wall': 0.032, 'building_boundary': 0.022, 'road_corridor': 0.094, 'road_service': 0.012, 'road_centerline': 0.051, 'rail': 0.0, 'water': 0.044, 'vegetation': 0.661, 'bare_or_other': 0.138, 'ag_row_hint': 0.017, 'confidence': 1.0}
+2026-07-21 23:16:50,318 INFO sv2.build SV2 BUILD DONE: {'done': 1}
+2026-07-21 23:18:19,212 INFO sv2.cache v2 OSM cache complete: data/osm/slovenia_osm_3794_v2.gpkg (use --force to rebuild)
+2026-07-21 23:18:19,213 INFO sv2.sea sea polygons already staged (osmdata_water_polygons_split_3857); skipping
+2026-07-21 23:18:19,263 INFO sv2.build local water patches: 1 feature(s) from data/osm/local_water_patches.geojson
+2026-07-21 23:18:19,263 INFO sv2.build loading v2 OSM layers from data/osm/slovenia_osm_3794_v2.gpkg ...
+2026-07-21 23:18:28,659 INFO sv2.build   roads: 491203 features
+2026-07-21 23:18:28,660 INFO sv2.build   rail: 8121 features
+2026-07-21 23:18:28,660 INFO sv2.build   waterways: 34967 features
+2026-07-21 23:18:28,660 INFO sv2.build   buildings: 948360 features
+2026-07-21 23:18:28,660 INFO sv2.build   water: 4444 features
+2026-07-21 23:18:28,660 INFO sv2.build   landuse: 851130 features
+2026-07-21 23:18:28,660 INFO sv2.build   natural_veg: 298041 features
+2026-07-21 23:18:28,660 INFO sv2.build   water_basin: 235 features
+2026-07-21 23:18:28,660 INFO sv2.build BUILD_INFO: {"builder_sha256": "db759bbe708410ca", "pbf_mtime": "2026-06-17T12:35:42+00:00", "gpkg": "data/osm/slovenia_osm_3794_v2.gpkg", "gpkg_layers": ["buildings", "landuse", "natural_veg", "rail", "roads", "water", "water_basin", "waterways"], "sea": {"sea_source": "osmdata_water_polygons_split_3857", "url": "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip", "zip_size_mb": 926.8, "n_features": 1, "date": "2026-07-06T10:02:02+00:00"}, "local_water_patches": {"path": "data/osm/local_water_patches.geojson", "n": 1}}
+2026-07-21 23:18:28,660 INFO sv2.build building 1 sidecar(s), workers=1 force=False
+2026-07-21 23:18:29,082 INFO sv2.build   [1/1] celje_00 coverage={'building_occupancy': 0.213, 'building_wall': 0.067, 'building_boundary': 0.039, 'road_corridor': 0.1, 'road_service': 0.058, 'road_centerline': 0.076, 'rail': 0.011, 'water': 0.016, 'vegetation': 0.253, 'bare_or_other': 0.307, 'ag_row_hint': 0.001, 'confidence': 1.0}
+2026-07-21 23:18:29,082 INFO sv2.build SV2 BUILD DONE: {'done': 1}
+2026-07-21 23:18:46,150 INFO sv2.cache v2 OSM cache complete: data/osm/slovenia_osm_3794_v2.gpkg (use --force to rebuild)
+2026-07-21 23:18:46,150 INFO sv2.sea sea polygons already staged (osmdata_water_polygons_split_3857); skipping
+2026-07-21 23:18:46,202 INFO sv2.build local water patches: 1 feature(s) from data/osm/local_water_patches.geojson
+2026-07-21 23:18:46,202 INFO sv2.build loading v2 OSM layers from data/osm/slovenia_osm_3794_v2.gpkg ...
+2026-07-21 23:18:55,681 INFO sv2.build   roads: 491203 features
+2026-07-21 23:18:55,681 INFO sv2.build   rail: 8121 features
+2026-07-21 23:18:55,681 INFO sv2.build   waterways: 34967 features
+2026-07-21 23:18:55,681 INFO sv2.build   buildings: 948360 features
+2026-07-21 23:18:55,681 INFO sv2.build   water: 4444 features
+2026-07-21 23:18:55,681 INFO sv2.build   landuse: 851130 features
+2026-07-21 23:18:55,681 INFO sv2.build   natural_veg: 298041 features
+2026-07-21 23:18:55,681 INFO sv2.build   water_basin: 235 features
+2026-07-21 23:18:55,682 INFO sv2.build BUILD_INFO: {"builder_sha256": "db759bbe708410ca", "pbf_mtime": "2026-06-17T12:35:42+00:00", "gpkg": "data/osm/slovenia_osm_3794_v2.gpkg", "gpkg_layers": ["buildings", "landuse", "natural_veg", "rail", "roads", "water", "water_basin", "waterways"], "sea": {"sea_source": "osmdata_water_polygons_split_3857", "url": "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip", "zip_size_mb": 926.8, "n_features": 1, "date": "2026-07-06T10:02:02+00:00"}, "local_water_patches": {"path": "data/osm/local_water_patches.geojson", "n": 1}}
+2026-07-21 23:18:55,682 INFO sv2.build building 173 sidecar(s), workers=6 force=False
+2026-07-21 23:18:56,419 INFO sv2.build   [1/173] exp_tail_063 coverage={'building_occupancy': 0.0, 'building_wall': 0.0, 'building_boundary': 0.0, 'road_corridor': 0.019, 'road_service': 0.0, 'road_centerline': 0.01, 'rail': 0.0, 'water': 0.0, 'vegetation': 0.064, 'bare_or_other': 0.917, 'ag_row_hint': 0.0, 'confidence': 1.0}
+2026-07-21 23:18:56,582 INFO sv2.build   [2/173] exp_tail_066 coverage={'building_occupancy': 0.006, 'building_wall': 0.009, 'building_boundary': 0.009, 'road_corridor': 0.041, 'road_service': 0.001, 'road_centerline': 0.016, 'rail': 0.0, 'water': 0.0, 'vegetation': 0.862, 'bare_or_other': 0.084, 'ag_row_hint': 0.144, 'confidence': 1.0}
+2026-07-21 23:18:56,602 INFO sv2.build   [3/173] exp_tail_067 coverage={'building_occupancy': 0.003, 'building_wall': 0.005, 'building_boundary': 0.005, 'road_corridor': 0.022, 'road_service': 0.009, 'road_centerline': 0.013, 'rail': 0.0, 'water': 0.001, 'vegetation': 0.796, 'bare_or_other': 0.165, 'ag_row_hint': 0.152, 'confidence': 1.0}
+2026-07-21 23:18:56,716 INFO sv2.build   [4/173] exp_tail_064 coverage={'building_occupancy': 0.0, 'building_wall': 0.0, 'building_boundary': 0.0, 'road_corridor': 0.014, 'road_service': 0.0, 'road_centerline': 0.008, 'rail': 0.0, 'water': 0.0, 'vegetation': 0.131, 'bare_or_other': 0.855, 'ag_row_hint': 0.0, 'confidence': 1.0}
+2026-07-21 23:18:56,723 INFO sv2.build   [5/173] exp_tail_068 coverage={'building_occupancy': 0.006, 'building_wall': 0.009, 'building_boundary': 0.009, 'road_corridor': 0.053, 'road_service': 0.003, 'road_centerline': 0.026, 'rail': 0.0, 'water': 0.006, 'vegetation': 0.329, 'bare_or_other': 0.595, 'ag_row_hint': 0.664, 'confidence': 1.0}
+2026-07-21 23:19:03,553 INFO sv2.build   [50/173] exp_tail_111 coverage={'building_occupancy': 0.0, 'building_wall': 0.0, 'building_boundary': 0.0, 'road_corridor': 0.009, 'road_service': 0.0, 'road_centerline': 0.004, 'rail': 0.0, 'water': 0.004, 'vegetation': 0.986, 'bare_or_other': 0.001, 'ag_row_hint': 0.0, 'confidence': 1.0}
+2026-07-21 23:19:09,769 INFO sv2.build   [101/173] exp_tail_162 coverage={'building_occupancy': 0.002, 'building_wall': 0.003, 'building_boundary': 0.004, 'road_corridor': 0.018, 'road_service': 0.003, 'road_centerline': 0.01, 'rail': 0.0, 'water': 0.005, 'vegetation': 0.946, 'bare_or_other': 0.023, 'ag_row_hint': 0.008, 'confidence': 1.0}
+2026-07-21 23:19:18,660 INFO sv2.build   [151/173] exp_urban_051 coverage={'building_occupancy': 0.017, 'building_wall': 0.018, 'building_boundary': 0.014, 'road_corridor': 0.088, 'road_service': 0.014, 'road_centerline': 0.039, 'rail': 0.001, 'water': 0.0, 'vegetation': 0.403, 'bare_or_other': 0.464, 'ag_row_hint': 0.043, 'confidence': 1.0}
+2026-07-21 23:19:22,299 INFO sv2.build SV2 BUILD DONE: {'done': 172, 'skip': 1}

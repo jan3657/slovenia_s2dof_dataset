@@ -3,13 +3,26 @@
 Handoff for the **modelling repo** (`satellite_upscaling_new`). This corpus repo generates pairs; it
 does not train models. This document is the stable contract for how to consume schema-v5.
 
+**Applies to dataset v6.0 (903 tiles).** v6 added tiles, not keys — every key, shape, dtype and routing
+rule below is unchanged from v5.1, so no consumer change is required. Two things to know:
+
+- **Select `split == "train"`, not `split != "test"`.** v6 introduced a fourth split value,
+  **`excluded_expansion`** (37 tiles), for expansion cells that fall in held-out granules. They belong to
+  no split — see `DATASET_CARD.md` §5. A `!= "test"` filter silently pulls them into training and leaks a
+  held-out granule.
+- **35 of 903 tiles have no `lr_temporal`.** `temporal_schema` is blank for exactly those tiles and the
+  manifest agrees with the arrays, so gate multi-frame paths on `temporal_schema` (or on the key's
+  presence) rather than assuming it. train 606 / val 73 / test 187.
+
 ## Paths
 
 ```
 data/sat_data/slovenia_corpus/
-  manifest.csv                     # split (train/val/test), misreg_flag, quarantine, per-tile attrs
+  manifest.csv                     # split (train/val/test/excluded_expansion), misreg_flag, quarantine, …
+  manifest_v6.0.csv                # frozen release copy (+ CHECKSUMS_v6.0.sha256, dataset_version.json)
   pairs/<cell>.npz                 # main pair (real S2 + HR pyramid + temporal + OSM + S-core)
   pairs/<cell>.synth.npz           # schema-v5 SIDECAR: {meta, lr_synth}   ← synthetic LR + v5 metadata
+  pairs/<cell>.sv2.npz             # S_struct v2.1 SIDECAR: {S_oracle_core_v2, channels, meta_v2}
   harmonization/dof2s2_global_v1.json
   metadata/dof_dates_national.csv  # official GURS per-sheet acquisition dates (52k rows)
 ```
@@ -42,7 +55,7 @@ Sidecar `pairs/<cell>.synth.npz`:
 `hr_acquisition_date_quality`/`s2_cloud_fraction`/`coreg_residual_px`, `hr_source_product`,
 `source_sheet_id`.
 
-**Exact HR dates (v5.1).** `hr_acquisition_date_quality` is now **`exact_sheet_date`** for 718/730 tiles
+**Exact HR dates (v6.0).** `hr_acquisition_date_quality` is **`exact_sheet_date`** for 885/903 tiles
 (per-sheet GURS DOF date via the TTN5 formula in `metadata_dof.py`; `source_sheet_id` populated). The
 remaining 12 frontier tiles keep `year_fallback`. **`temporal_gap_days` is meaningful only when
 `hr_acquisition_date_quality == "exact_sheet_date"`** (it can be large or negative — real S2 and HR are

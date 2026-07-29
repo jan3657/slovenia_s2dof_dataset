@@ -1,22 +1,31 @@
 {
-  "dataset_version": "5.1",
+  "dataset_version": "6.0",
   "schema_version": 5,
-  "release_date": "2026-06-19",
+  "release_date": "2026-07-29",
   "name": "Slovenia Sentinel-2 -> DOF super-resolution corpus",
-  "summary": "v5.1: exact per-sheet DOF acquisition dates (TTN5 formula), opt-in DOF050IR/NIR branch (wired, source-blocked), real-S2 noise calibration (fixed default validated). Additive + non-destructive: lr_synth sidecars only; main NPZs untouched.",
+  "summary": "v6.0: national expansion to 903 tiles (+173 over v5.1), all brought to full parity \u2014 osm_raster, S_oracle_core, granule split, synth + sv2 sidecars 903/903. Exact per-sheet DOF dates re-joined across the whole corpus (885/903 exact_sheet_date, up from 718/730). Schema unchanged from v5: v6 adds tiles, not keys, so the v5 consumption contract holds verbatim. Known gap: 35 tiles lack lr_temporal (S2 proxy fails multi-MB COG range reads; recoverable via scripts/run_mopup.sh).",
   "counts": {
-    "main_npz": 736,
-    "synth_sidecars": 730,
-    "hrnir_sidecars": 0,
-    "json_sidecars": 743,
-    "manifest_tiles": 730,
-    "exact_sheet_date": 718,
-    "year_fallback": 12,
+    "main_npz": 903,
+    "synth_sidecars": 903,
+    "sv2_sidecars": 903,
+    "manifest_tiles": 903,
+    "exact_sheet_date": 885,
+    "year_fallback": 18,
     "splits": {
-      "train": 470,
       "val": 73,
+      "train": 606,
+      "excluded_expansion": 37,
       "test": 187
     }
+  },
+  "footprint_km2": 1479.5,
+  "coverage": {
+    "hr_2.5": 903,
+    "lr_coreg": 903,
+    "lr_temporal": 868,
+    "osm_raster": 903,
+    "S_oracle_core": 903,
+    "complete_cells": 868
   },
   "noise_model": {
     "default": "fixed_gaussian",
@@ -41,17 +50,17 @@
     "status": "wired; no non-interactive GURS source (manual order / login app only)"
   },
   "artifacts": [
-    "manifest_v5.1.csv",
-    "manifest_v5.1.parquet",
-    "CHECKSUMS_v5.1.sha256",
+    "manifest_v6.0.csv",
+    "manifest_v6.0.parquet",
+    "CHECKSUMS_v6.0.sha256",
     "metadata/dof_metadata_percell.json",
     "metadata/dof_join_qc.json",
+    "metadata/dof_dates_national.csv",
     "noise/s2_noise_calib_v1.json",
     "harmonization/dof2s2_global_v1.json"
   ],
-  "checksums_rollup_sha256": "09c2aaf0bdbf97774cd7bd5952576fd8128443238f7f9b08d400f07edcfd6125",
-  "non_destructive": true,
-  "main_npz_untouched": true,
+  "checksums_rollup_sha256": "33838d9c479326f7d0f47b74c44592b771e8dbf33191e3bf2f18f9984e293851",
+  "checksums_scope": "lr_synth sidecars + metadata artifacts (main npz excluded: rewritten in place by additive enrichment; sv2 baseline in logs/sv2_baseline_sha256.txt)",
   "docs": [
     "docs/plans/slovenia_synthetic_lr_v5.md",
     "docs/CONSUMPTION_CONTRACT.md",

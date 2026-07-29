@@ -33,8 +33,8 @@ de-speckled**; (d) rail width a blur artifact → **3.5 m half-width buffered tr
 
 ## Sidecar format
 
-One `pairs/<cell>.sv2.npz` per manifest cell (730/730), ~0.4–1 MB compressed, written atomically
-(`data/slovenia/npz_io.py`). Keys:
+One `pairs/<cell>.sv2.npz` per manifest cell (**903/903** as of v6.0), ~0.4–1 MB compressed, written
+atomically (`data/slovenia/npz_io.py`). Keys:
 
 | key | type | content |
 |---|---|---|
@@ -80,7 +80,15 @@ One `pairs/<cell>.sv2.npz` per manifest cell (730/730), ~0.4–1 MB compressed, 
 
 ## G0 gate results (full corpus)
 
-v2.1 run 2026-07-06 over all 730 cells (`python -m data.structure.v2.gates_sv2`):
+v2.1 run 2026-07-06 over all 730 cells then in the corpus (`python -m data.structure.v2.gates_sv2`).
+
+> **Scope of these numbers.** The gate results below are the **730-cell v2.1 run** and are reported
+> unchanged — they are the evidence the G2 approval rests on. The 173 v6 expansion sidecars were built
+> later (2026-07-21) by the **same frozen builder** (`builder_sha256 = db759bbe708410ca`, identical to the
+> approved v2.1 build) from the same OSM snapshot, so the contract and channel semantics carry over; but
+> **the gates have not been re-run over all 903 cells.** Re-running `gates_sv2` is the outstanding item
+> if you need corpus-wide gate figures for the expanded corpus. S_struct v2.1 itself remains **frozen**:
+> sidecars are never overwritten and any change to S requires a new version and a new plan.
 
 | gate | result | headline numbers |
 |---|---|---|
