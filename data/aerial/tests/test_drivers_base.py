@@ -49,7 +49,6 @@ def test_registry_returns_a_real_driver_for_implemented_raster_names():
     assert d.name == "cog"
 
 
-@pytest.mark.xfail(reason="StacDiscovery lands in Task 11", raises=ModuleNotFoundError)
 def test_registry_returns_a_real_driver_for_implemented_discovery_names():
     d = get_driver("discovery", "stac")
     assert d.name == "stac"
