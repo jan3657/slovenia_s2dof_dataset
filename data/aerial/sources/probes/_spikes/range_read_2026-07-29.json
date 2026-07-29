@@ -1,0 +1,83 @@
+{
+  "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+  "trials": [
+    {
+      "label": "64K",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 65536,
+      "status": 206,
+      "received": 65536,
+      "elapsed_s": 0.8912091450183652,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "256K",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 262144,
+      "status": 206,
+      "received": 262144,
+      "elapsed_s": 1.2590831340057775,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "1M",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 1048576,
+      "status": 206,
+      "received": 1048576,
+      "elapsed_s": 1.6690937180246692,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "4M",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 4194304,
+      "status": 206,
+      "received": 4194304,
+      "elapsed_s": 2.162513035000302,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "8M",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 8388608,
+      "status": 206,
+      "received": 8388608,
+      "elapsed_s": 2.6172070809989236,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "16M",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 16777216,
+      "status": 206,
+      "received": 16777216,
+      "elapsed_s": 3.7389478319964837,
+      "verdict": "ok",
+      "error": null
+    },
+    {
+      "label": "32M",
+      "url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif",
+      "size_bytes": 33554432,
+      "status": 206,
+      "received": 33554432,
+      "elapsed_s": 5.366264644020703,
+      "verdict": "ok",
+      "error": null
+    }
+  ],
+  "summary": {
+    "max_ok_bytes": 33554432,
+    "first_failure_bytes": null,
+    "verdicts": {
+      "ok": 7
+    },
+    "ranges_supported": true
+  }
+}

@@ -349,6 +349,41 @@ under sources/probes/_spikes/ and the architectural consequence is
 written into the plan."
 ```
 
+## Spike result
+
+Ran 2026-07-29: `data/aerial/sources/probes/_spikes/range_read_2026-07-29.json`.
+
+The first run of this spike used a `DEFAULT_URL` that pointed at a
+Sentinel-2 scene key which no longer exists in the bucket; every trial
+returned a genuine AWS S3 404 (`NoSuchKey`), which is not a measurement of
+range support one way or the other. `DEFAULT_URL` was corrected (this one
+deviation from the brief was controller-authorized; `SIZES`,
+`classify_range_result`, `RangeTrial`, `run_spike`, `summarise`, and `main`
+are unchanged) to a verified-live public COG:
+`https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/T/UM/2023/6/S2A_33TUM_20230602_0_L2A/B02.tif`
+— confirmed via HTTP HEAD before running the spike: `200`,
+`Content-Length: 224010838` (≥ the largest `SIZES` entry, 32 MiB),
+`Accept-Ranges: bytes`, `Server: AmazonS3`. The spike was re-run against
+this corrected URL; the evidence file below is that run's unedited output.
+
+- `max_ok_bytes`: `33554432`
+- `first_failure_bytes`: `null`
+- `ranges_supported`: `true`
+- `verdicts`: `{"ok": 7}` — all seven sizes (64K, 256K, 1M, 4M, 8M, 16M,
+  32M) returned `206 Partial Content` with the exact requested byte count,
+  no truncation, no proxy error, no ignored range, up to and including the
+  largest size tested (32 MiB).
+
+Outcome-table branch selected: **first branch** — `ranges_supported: true`,
+no failures. Consequence: no change. Task 10's COG driver can use ranged
+reads against HTTPS COG endpoints as originally designed; no
+`max_range_bytes` cap is needed and Task 4 does not need to add that field
+on the strength of this evidence. This spike only exercised a single AWS
+open-data bucket up to 32 MiB; it does not by itself certify every planned
+COG source (NAIP, PNOA, LINZ, swisstopo) or object sizes beyond 32 MiB —
+later per-source probes (Task 13 onward) still apply if any of those hosts
+or larger ranges behave differently.
+
 ---
 
 ### Task 2: Core types
