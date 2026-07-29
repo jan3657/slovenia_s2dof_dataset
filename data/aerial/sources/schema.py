@@ -1,0 +1,339 @@
+"""Pydantic models for registry.yaml (design §5, §6).
+
+The registry is hand-authored; this module is the machine half of that
+contract. It is deliberately strict: it is cheaper to fail validation than to
+discover at release time that a licence was assumed.
+"""
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+DISCOVERY_DRIVERS = ("stac", "tile_index", "s3_prefix_listing", "static_manifest",
+                     "http_catalogue", "ogc_wms_caps", "ogc_wmts_caps")
+TRANSPORT_DRIVERS = ("https", "s3")
+RASTER_DRIVERS = ("cog", "geotiff", "mrf", "jpeg2000", "ecw", "wms_getmap", "wmts_tile")
+AUTH_MODES = ("none", "requester_pays", "sigv4", "token")
+
+# Phase 0 scope (design §11 + plan ambiguity resolution 1).
+IMPLEMENTED_DRIVERS = {
+    "discovery": {"stac", "s3_prefix_listing", "ogc_wms_caps", "ogc_wmts_caps"},
+    "transport": {"https", "s3"},
+    "raster": {"cog", "wms_getmap", "wmts_tile"},
+}
+
+RIGHTS = ("train_research", "train_commercial", "redistribute_pixels_source",
+          "redistribute_pixels_crops", "redistribute_examples",
+          "redistribute_model_outputs", "redistribute_weights")
+NEVER_INFERRED = ("redistribute_model_outputs", "redistribute_weights")
+
+DECISIONS = ("allow", "conditional", "deny", "unknown")
+GEOMETRIES = ("ortho", "true_ortho", "rendered_mosaic", "frame")
+SUITABILITY_RATINGS = ("preferred", "good", "fallback", "unsuitable")
+ACQ_LEVELS = ("asset", "tile", "product")
+ACQ_PRECISIONS = ("day", "month", "season", "year", "range")
+# Names the two state *kinds* only, not the accepted field values: a
+# "verified" route is always written with a "verified_YYYY-MM-DD" suffix,
+# never bare "verified". VERIFICATION_RE below is the actual validator; do
+# not validate a route's `verification` field against this tuple directly.
+VERIFICATION_STATES = ("pending", "verified")
+
+LICENCE_REF_RE = re.compile(r"^[a-z0-9_]+@\d{4}-\d{2}-\d{2}$")
+VERIFICATION_RE = re.compile(r"^(pending|verified_\d{4}-\d{2}-\d{2})$")
+
+# Recognisable instrument tokens for the Creative Commons spdx ids Phase 0
+# actually encodes (design §6.5). Keyed by the spdx id as written in the
+# registry. An spdx id with no entry here falls back to requiring the
+# normalized spdx id itself to appear in the normalized instrument.
+_CC_INSTRUMENT_TOKENS: dict[str, tuple[str, ...]] = {
+    "CC-BY-4.0": ("cc by 4 0", "creative commons attribution 4 0"),
+    "CC0-1.0": ("cc0", "creative commons zero", "public domain dedication"),
+}
+
+
+def _normalize_for_matching(text: str) -> str:
+    """Lowercase and collapse every run of non-alphanumeric characters to a
+    single space, so 'Public-Domain', 'public domain', 'CC-BY 4.0' and
+    'CC BY 4.0' all match consistently (design §6.5)."""
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+_MIN_GSD, _MAX_GSD = 0.25, 1.0
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Evidence(_Strict):
+    """A single citation backing a rights decision (design §6.3).
+
+    Rights and licence fields reference evidence by opaque string id
+    (e.g. ``"ev_naip_pd_01"``); the id -> record mapping lives in the
+    evidence store (Task 5's ``EvidenceRecord``/``EvidenceStore``), not in
+    the registry document itself. This model documents that record's shape
+    for anything that constructs or validates evidence entries directly
+    against the schema, independent of the store's own dataclass.
+    """
+    evidence_id: str
+    url: str
+    quote: str
+    retrieved_on: str
+    sha256: str
+    archived_path: str | None = None
+
+
+class Right(_Strict):
+    decision: Literal[DECISIONS] = "unknown"  # type: ignore[valid-type]
+    condition: str | None = None
+    condition_satisfied: bool | None = None
+    derivation: Literal["reviewed_conclusion"] | None = None
+    reviewed_by: str | None = None
+    reviewed_on: str | None = None
+    evidence: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> "Right":
+        if self.decision == "conditional" and not (self.condition or "").strip():
+            raise ValueError("conditional decision requires a condition string")
+        if (self.decision in ("allow", "conditional")
+                and not any(e.strip() for e in self.evidence)):
+            raise ValueError(f"{self.decision} decision requires >=1 evidence ref")
+        return self
+
+
+class Attribution(_Strict):
+    required: bool
+    string: str | None = None
+
+
+class Licence(_Strict):
+    id: str
+    instrument: str
+    spdx: str | None = None
+    cc_compatible_claim: str | None = Field(
+        default=None,
+        description=(
+            "Where a non-verbatim compatibility assertion belongs (e.g. "
+            "'materially equivalent to CC-BY-4.0'). Do not reach for `spdx` "
+            "to express this - `spdx` must be the licence's own verbatim "
+            "identifier, or None for a bespoke instrument (design §6.5)."),
+    )
+    snapshot_id: str
+    source_url: str
+    text_sha256: str
+    attribution: Attribution
+    rights: dict[str, Right]
+
+    @field_validator("snapshot_id")
+    @classmethod
+    def _snapshot_id_format(cls, v: str) -> str:
+        if not LICENCE_REF_RE.match(v):
+            raise ValueError(
+                "snapshot_id must be '<licence_id>@<snapshot YYYY-MM-DD>' (design §6.5)")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> "Licence":
+        missing = set(RIGHTS) - set(self.rights)
+        if missing:
+            raise ValueError(f"missing rights: {sorted(missing)}")
+        unknown = set(self.rights) - set(RIGHTS)
+        if unknown:
+            raise ValueError(f"unknown rights: {sorted(unknown)}")
+
+        normalized_instrument = _normalize_for_matching(self.instrument)
+        is_public_domain_instrument = "public domain" in normalized_instrument
+        spdx_is_cc = bool(self.spdx) and self.spdx.upper().startswith("CC")
+
+        # A public-domain instrument may not be silently upgraded to any
+        # Creative Commons licence, not just CC0 (design §6.5). This is
+        # unconditional: it fires even if the spdx id's own spelled-out name
+        # happens to appear in the instrument text.
+        if is_public_domain_instrument and spdx_is_cc:
+            raise ValueError(
+                f"a public-domain instrument ({self.instrument!r}) must not carry a "
+                f"Creative Commons spdx id ({self.spdx!r}) - a public-domain "
+                f"instrument must not be silently upgraded (design §6.5)")
+
+        # Conversely, a declared CC spdx id must be recognisable in the
+        # instrument text itself - an instrument cannot claim a CC identity
+        # the text never states (design §6.5, e.g. PNOA's "Orden
+        # FOM/2807/2015" must not be labelled spdx: CC-BY-4.0).
+        if spdx_is_cc:
+            assert self.spdx is not None
+            tokens = _CC_INSTRUMENT_TOKENS.get(self.spdx.upper())
+            if tokens is None:
+                tokens = (_normalize_for_matching(self.spdx),)
+            if not any(token in normalized_instrument for token in tokens):
+                raise ValueError(
+                    f"instrument {self.instrument!r} does not recognisably match "
+                    f"spdx {self.spdx!r} (design §6.5)")
+
+        for name in NEVER_INFERRED:
+            r = self.rights[name]
+            if r.decision == "unknown":
+                continue
+            if r.derivation != "reviewed_conclusion":
+                raise ValueError(
+                    f"{name}: any decision other than 'unknown' requires "
+                    f"derivation: reviewed_conclusion (design §6.3)")
+            if not (r.reviewed_by or "").strip():
+                raise ValueError(f"{name}: reviewed_conclusion requires reviewed_by")
+            if not any(e.strip() for e in r.evidence):
+                raise ValueError(f"{name}: reviewed_conclusion requires >=1 evidence ref")
+        return self
+
+
+class GsdRange(_Strict):
+    min: float
+    max: float
+
+    @model_validator(mode="after")
+    def _check(self) -> "GsdRange":
+        if self.min > self.max:
+            raise ValueError("native_gsd_m.min must not exceed max")
+        if self.min < _MIN_GSD or self.max > _MAX_GSD:
+            raise ValueError(
+                f"native_gsd_m must lie within [{_MIN_GSD}, {_MAX_GSD}] (parent §4); "
+                f"got [{self.min}, {self.max}]")
+        return self
+
+
+class Compression(_Strict):
+    codec: str
+    quality: int | None = None
+    lossy: bool
+
+
+class Acquisition(_Strict):
+    level: Literal[ACQ_LEVELS]  # type: ignore[valid-type]
+    precision: Literal[ACQ_PRECISIONS]  # type: ignore[valid-type]
+    provenance: str
+    seam_source: str | None = None
+
+
+class TrainingSuitability(_Strict):
+    rating: Literal[SUITABILITY_RATINGS]  # type: ignore[valid-type]
+    reasons: list[str] = Field(default_factory=list)
+
+
+class Discovery(_Strict):
+    driver: Literal[DISCOVERY_DRIVERS]  # type: ignore[valid-type]
+    endpoint: str
+
+
+class Transport(_Strict):
+    driver: Literal[TRANSPORT_DRIVERS]  # type: ignore[valid-type]
+    auth: Literal[AUTH_MODES] = "none"  # type: ignore[valid-type]
+    host_pin: str | None = None
+
+
+class Raster(_Strict):
+    driver: Literal[RASTER_DRIVERS]  # type: ignore[valid-type]
+    level: int | None = None
+    overview_fidelity: Literal["safe", "lossy", "unusable", "unknown"] = "unknown"
+
+
+class AccessRoute(_Strict):
+    id: str
+    rendered: bool
+    verification: str
+    delivered_gsd_m: float
+    preference: int = 1
+    discovery: Discovery
+    transport: Transport
+    raster: Raster
+    route_quality: float | None = None
+
+    @field_validator("verification")
+    @classmethod
+    def _verification(cls, v: str) -> str:
+        if not VERIFICATION_RE.match(v):
+            raise ValueError("verification must be 'pending' or 'verified_YYYY-MM-DD'")
+        return v
+
+
+class Product(_Strict):
+    id: str
+    geometry: Literal[GEOMETRIES]  # type: ignore[valid-type]
+    native_gsd_m: GsdRange
+    bands: list[str]
+    bit_depth: int
+    compression: Compression
+    licence: str
+    acquisition: Acquisition
+    training_suitability: TrainingSuitability
+    access_routes: list[AccessRoute] = Field(min_length=1)
+    notes: str | None = None
+
+    @field_validator("licence")
+    @classmethod
+    def _licence_ref(cls, v: str) -> str:
+        if not LICENCE_REF_RE.match(v):
+            raise ValueError(
+                "licence must be '<licence_id>@<snapshot YYYY-MM-DD>' (design §6.5)")
+        return v
+
+    @model_validator(mode="after")
+    def _unique_routes(self) -> "Product":
+        ids = [r.id for r in self.access_routes]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"duplicate route ids in product {self.id}")
+        return self
+
+
+class Source(_Strict):
+    id: str
+    name: str
+    block: str
+    countries: list[str]
+    products: list[Product] = Field(min_length=1)
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _unique_products(self) -> "Source":
+        ids = [p.id for p in self.products]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"duplicate product ids in source {self.id}")
+        return self
+
+
+class StratificationSource(_Strict):
+    id: str
+    name: str
+    gsd_m: float
+    licence: str
+    endpoint: str
+    versions: list[str]
+    attribution_string: str
+
+
+class Registry(_Strict):
+    licences: dict[str, Licence]
+    sources: list[Source]
+    stratification_sources: list[StratificationSource] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> "Registry":
+        ids = [s.id for s in self.sources]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate source ids in registry")
+
+        # The legal gate resolves a product's licence by this dict key
+        # (registry.licences[product.licence.split("@", 1)[0]]); a key that
+        # disagrees with the Licence.id beneath it would make the gate read
+        # a different licence's rights matrix than the one a product names.
+        for key, lic in self.licences.items():
+            if key != lic.id:
+                raise ValueError(
+                    f"licences key {key!r} does not match Licence.id {lic.id!r} - "
+                    f"the gate resolves a licence by this dict key (design §6.5)")
+            snapshot_licence_id = lic.snapshot_id.split("@", 1)[0]
+            if snapshot_licence_id != lic.id:
+                raise ValueError(
+                    f"licence {lic.id!r} snapshot_id {lic.snapshot_id!r} does not "
+                    f"reference licence id {lic.id!r}")
+        return self
