@@ -1,0 +1,235 @@
+Podrobnosti
+
+MINISTRSTVO ZA NARAVNE VIRE IN PROSTOR, GEODETSKA UPRAVA REPUBLIKE SLOVENIJE
+
+Objavil:
+
+MINISTRSTVO ZA NARAVNE VIRE IN PROSTOR, GEODETSKA UPRAVA REPUBLIKE SLOVENIJE
+
+Pogoji uporabe:
+
+Licencirano
+pod
+
+“Priznanje avtorstva (CC BY 4.0)” .
+
+Več ...
+
+Ocena odprtosti podatkov:
+
+Razlog: Ta datoteka ob ocenjevanju ni bila prenešena. Končnice datoteke ni bilo mogoče razbrati iz naslova URL Polje formata WMS dobi oceno 3.
+
+★★★★★  Povezani podatki - vsebujejo URI in povezave na druge podatke (npr. RDF)
+
+★★★★☆  Povezljivi podatki - vsebujejo naslove URI (npr. RDF)
+
+★★★☆☆  Strukturirani podatki v odprtem formatu (npr. CSV)
+
+★★☆☆☆  Strukturirani podatki vendar v lastniškem formatu (npr. Excel)
+
+★☆☆☆☆  Nestrukturirani podatki (npr. PDF)
+
+Ocena posodobljena: 02/06/2026
+
+Kontakti:
+
+Organizacija:
+
+Geodetska uprava Republike Slovenije
+
+Elektronska pošta:
+poipssaironpas.igoup@sgioovp.ssiio
+
+Skrbnik
+zbirke podatkov :
+
+Geodetska uprava Republike Slovenije
+
+Elektronska pošta:
+gouprssi@oapsssiiospts.isoip
+
+Navajanje vira:
+
+Ortofoto,
+MINISTRSTVO ZA NARAVNE VIRE IN PROSTOR, GEODETSKA UPRAVA REPUBLIKE SLOVENIJE
+Dostopno na naslovu:
+https://podatki.gov.si/dataset/ortofoto
+29. 07. 2026
+
+Deli vsebino:
+
+-->
+LinkedIn
+
+-->
+Twitter
+
+-->
+Facebook
+
+Metapodatkovni API:
+
+Metapodatki JSON
+
+Dokumentacija metapodatkovnega API
+
+-->
+
+IME OBJAVITELJA:
+
+MINISTRSTVO ZA NARAVNE VIRE IN PROSTOR, GEODETSKA UPRAVA REPUBLIKE SLOVENIJE
+
+DATUM (sistemski):
+29. 07. 2026
+
+5263 ogledov
+
+Piši uredniku
+
+Objavi primer uporabe
+
+45
+Všečkaj
+
+Ortofoto
+
+Ortofoto je aerofotografija, ki je z upoštevanjem podatkov o reliefu in absolutne orientacije aerofotografij pretvorjena iz centralne v ortogonalno projekcijo. Pri tem so odstranjeni vplivi optike aerofotoaparata, njegovega nagiba in vpliv razgibanosti terena. Mersko so primerljivi z linijskimi kartami, razdelitev na liste je enaka kot pri TTN5. Vsi ortofoti so na voljo v formatu TIFF. Izdelujejo se različni ortofoti glede na ločljivost in barvni spekter:
+- DOF025
+- barvni (RGB) ortofoto z dolžino talnega intervala (DTI) 0,25 m
+- DOF050 - barvni (RGB) ortofoto z dolžino talnega intervala (DTI) 0,50 m
+- DOF050IR - barvni bližnje infrardeči (IR, R in G) ortofoto z dolžino talnega intervala (DTI) 0,50 m Nadaljujte z branjem ...
+
+Podatkovni viri (4)
+
+Prenesi vse
+
+html
+
+Portal Prostor x ogledov -->
+
+Povezava
+
+Več ...
+
+html
+
+Aplikacija JGP za prenos brezplačnih podatkov x ogledov -->
+
+Povezava
+
+Več ...
+
+html
+
+Aplikacija Javni vpogled x ogledov -->
+
+Povezava
+
+Več ...
+
+wms
+
+SI.GURS.ZPDZ:PREGLEDNI_DOF x ogledov -->
+
+Povezava
+na WMS
+
+Več ...
+
+Dodatne povezave (2)
+
+html
+
+Vir na portalu INSPIRE x ogledov -->
+
+Povezava
+
+Več ...
+
+XML
+
+Zapis zunanjega zajema x ogledov -->
+
+Povezava
+na XML
+
+Dodatne informacije
+
+Dodano na OPSI
+04. 01. 2019
+
+Posodobljeno na OPSI
+02. 06. 2026
+
+Ključne besede
+Nacionalno, Ortofoto, Podatki velike vrednosti, ortofoto podobe/osnovne karte/pokrovnost
+
+Področje
+Okolje in prostor
+
+Podatki velike vrednosti
+Da
+
+Zaščiteni podatki
+Ne
+
+Jezik podatkovne zbirke
+slv
+
+Dostopnost podatkov
+Podatki so javno dostopni in na voljo za dostop in ponovno uporabo
+
+Licenca, pod katero je objavljena zbirka odprtih podatkov
+Priznanje avtorstva (CC BY 4.0)
+
+Posebni pogoji glede ponovne uporabe podatkov
+Splošni pogoji uporabe geodetskih podatkov: https://www.e-prostor.gov.si/dostopi/javni-dostop/?acitem=1821-1822, Podatki so dostopni pod Creative Commons - Attribution 4.0 International (CC BY 4.0) licenco. ( https://creativecommons.org/licenses/by/4.0 )
+
+Posebni pogoji glede cene ponovne uporabe podatkov
+Ni podatka
+
+Pravna podlaga - brez SOP številke
+Ni podatka
+
+Pravna podlaga - SOP številka
+2014-01-0962
+
+Pravna podlaga - nazivi
+Zakon o državnem geodetskem referenčnem sistemu (ZDGRS)
+
+URL zunanjega zajema
+https://eprostor.gov.si/imps/srv/slv/csw-IJZ
+
+Datum zunanjega zajema
+02/06/2026 10:10
+
+Datum metapodatkov
+27. 5. 2026
+
+GUID zunanjega zajema
+1e0f54cf-9303-4140-8c20-352d5468c0b3
+
+Geografsko območje
+Slovenija
+
+Povezanost z drugimi javnimi evidencami
+Ni podatka
+
+Omejitve dostopa
+Ni omejitev
+
+Koordinate
+z.š.: 47.00° do 45.00° z.d.: 13.00° do 17.00°
+
+Datum referenciranja zbirke
+1. 1. 1994 (Datum nastanka)
+
+Tip vira po ISO19139
+Podatkovna zbirka
+
+Jezik metapodatkov
+slv
+
+Povezane storitve
+
+(ni povezav)

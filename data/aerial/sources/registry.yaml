@@ -1,0 +1,237 @@
+# Hand-authored source registry. NEVER machine-written (design §4).
+# Probe output lives under probes/; the release gate joins the two.
+licences:
+  us_naip_pd_attrib:
+    id: us_naip_pd_attrib
+    instrument: US Public Domain with Attribution   # NOT CC0 - design §6.5
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: us_naip_pd_attrib@2026-07-29
+    source_url: https://registry.opendata.aws/naip/
+    text_sha256: f5263289b9001b7d7a14375284f30f2f91a6d49d819fd10bf50d808b06142626
+    attribution: {required: true, string: "USDA-FSA-APFO National Agriculture Imagery Program"}
+    rights:
+      train_research:             {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  si_gurs_ccby40:
+    id: si_gurs_ccby40
+    instrument: Creative Commons Attribution 4.0 International
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: si_gurs_ccby40@2026-07-29
+    source_url: https://podatki.gov.si/dataset/ortofoto
+    text_sha256: c773c0fabc322081ee05c373ac1b117addc12d6975d8fee47ca8b616102e9415
+    attribution: {required: true, string: "© Geodetska uprava Republike Slovenije"}
+    rights:
+      train_research:             {decision: allow, evidence: [ev_si_ccby_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_si_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_si_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_si_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_si_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  at_ogd_ccby40:
+    id: at_ogd_ccby40
+    instrument: Open Government Data License Austria, CC-BY 4.0
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: at_ogd_ccby40@2026-07-29
+    source_url: https://basemap.at/en/
+    text_sha256: 4561c84b81dd0c17cab0cc06e0853d2cc677aac6fe00e391f6a7b89ce371da72
+    attribution: {required: true, string: "Datenquelle: basemap.at"}
+    rights:
+      train_research:             {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  esa_worldcover_ccby40:
+    id: esa_worldcover_ccby40
+    instrument: Creative Commons Attribution 4.0 International
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: esa_worldcover_ccby40@2026-07-29
+    source_url: https://esa-worldcover.org/en/data-access
+    text_sha256: 707bc0d1a68fa7a7ee6036c246e839f1b500a5b9bf78984ce1ed589fea9b5377
+    attribution:
+      required: true
+      string: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+    rights:
+      train_research:             {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+
+sources:
+  - id: us_naip
+    name: USDA National Agriculture Imagery Program
+    block: naip
+    countries: [US]
+    products:
+      - id: naip_visualization
+        geometry: ortho
+        native_gsd_m: {min: 0.6, max: 1.0}
+        bands: [R, G, B]
+        bit_depth: 8
+        compression: {codec: jpeg, quality: 85, lossy: true}
+        licence: us_naip_pd_attrib@2026-07-29
+        acquisition: {level: asset, precision: day, provenance: stac_datetime}
+        training_suitability:
+          rating: good
+          reasons: ["public domain", "bulk diversity", "leaf-on summer bias"]
+        access_routes:
+          - id: s3_cog
+            rendered: false
+            verification: pending          # awaits Task 15 probe
+            delivered_gsd_m: 0.6
+            preference: 1
+            discovery: {driver: stac, endpoint: "https://planetarycomputer.microsoft.com/api/stac/v1"}
+            transport: {driver: s3, auth: requester_pays, host_pin: "s3.us-west-2.amazonaws.com"}
+            raster: {driver: cog, overview_fidelity: unknown}
+      - id: naip_analytic
+        geometry: ortho
+        native_gsd_m: {min: 0.6, max: 1.0}
+        bands: [R, G, B, N]
+        bit_depth: 8
+        compression: {codec: deflate, lossy: false}
+        licence: us_naip_pd_attrib@2026-07-29
+        acquisition: {level: asset, precision: day, provenance: stac_datetime}
+        training_suitability:
+          rating: good
+          reasons: ["4-band; NIR out of V1 scope per parent §13"]
+        access_routes:
+          - id: s3_cog
+            rendered: false
+            verification: pending
+            delivered_gsd_m: 0.6
+            discovery: {driver: s3_prefix_listing, endpoint: "s3://naip-analytic/"}
+            transport: {driver: s3, auth: requester_pays}
+            raster: {driver: cog, overview_fidelity: unknown}
+      - id: naip_source
+        geometry: ortho
+        native_gsd_m: {min: 0.6, max: 1.0}
+        bands: [R, G, B, N]
+        bit_depth: 8
+        compression: {codec: none, lossy: false}
+        licence: us_naip_pd_attrib@2026-07-29
+        acquisition: {level: asset, precision: day, provenance: stac_datetime}
+        training_suitability:
+          rating: good
+          reasons: ["uncompressed reference for overview-fidelity comparison"]
+        access_routes:
+          - id: s3_geotiff
+            rendered: false
+            verification: pending
+            delivered_gsd_m: 0.6
+            discovery: {driver: s3_prefix_listing, endpoint: "s3://naip-source/"}
+            transport: {driver: s3, auth: requester_pays}
+            raster: {driver: geotiff}      # declared-only driver; warns, cannot be selected
+
+  - id: si_dof
+    name: Geodetska uprava Republike Slovenije - Državni ortofoto
+    block: si_neighbours
+    countries: [SI]
+    notes: >
+      DOF025 and DOF050IR exist as documented products but their availability,
+      area limits and formats are unverified (design §5.4). They are deliberately
+      NOT encoded here. NIR is additionally out of V1 scope per parent §13.
+    products:
+      - id: dof050
+        geometry: ortho
+        native_gsd_m: {min: 0.5, max: 0.5}
+        bands: [R, G, B]
+        bit_depth: 8
+        compression: {codec: jpeg, quality: 90, lossy: true}
+        licence: si_gurs_ccby40@2026-07-29
+        acquisition:
+          level: tile
+          precision: day
+          provenance: ttn5_formula        # verified sheet-name -> EPSG:3794 decode
+        training_suitability:
+          rating: preferred
+          reasons: ["target-domain anchor", "exact per-sheet dates via TTN5"]
+        access_routes:
+          - id: gurs_wms
+            rendered: true
+            verification: verified_2026-07-29
+            delivered_gsd_m: 0.5
+            preference: 1
+            discovery: {driver: ogc_wms_caps, endpoint: "https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows"}
+            transport: {driver: https, auth: none}
+            raster: {driver: wms_getmap}
+          - id: jgp_bulk
+            rendered: false
+            verification: pending          # hypothetical - design §5.4
+            delivered_gsd_m: 0.5
+            preference: 2
+            discovery: {driver: static_manifest, endpoint: "https://egp.gu.gov.si/egp/"}
+            transport: {driver: https, auth: token}
+            raster: {driver: geotiff}
+
+  - id: at_basemap
+    name: basemap.at (geoland.at / Austrian provinces)
+    block: si_neighbours
+    countries: [AT]
+    notes: >
+      Rendered EPSG:3857 tile cache. Watermark verified present at z17-z18 and
+      absent at z19-z20 (design §5.7). Fidelity is UNMEASURED - z19 is a
+      candidate route only, and route_quality stays null until Task 16.
+    products:
+      - id: bmaporthofoto30cm
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.29, max: 0.29}
+        bands: [R, G, B]
+        bit_depth: 8
+        compression: {codec: jpeg, lossy: true}
+        licence: at_ogd_ccby40@2026-07-29
+        acquisition:
+          level: product
+          precision: range                 # provider page is stale; see design §5.7
+          provenance: sidecar
+        training_suitability:
+          rating: fallback
+          reasons: ["rendered cache", "EPSG:3857 reprojection", "fidelity unmeasured"]
+        access_routes:
+          - id: wmts_z19
+            rendered: true
+            verification: pending           # awaits Task 16 measurement
+            delivered_gsd_m: 0.199
+            preference: 1
+            discovery: {driver: ogc_wmts_caps, endpoint: "https://mapsneu.wien.gv.at/basemap/1.0.0/WMTSCapabilities.xml"}
+            transport: {driver: https, auth: none, host_pin: "maps.wien.gv.at"}
+            raster: {driver: wmts_tile, level: 19}
+
+stratification_sources:
+  - id: esa_worldcover
+    name: ESA WorldCover
+    gsd_m: 10.0
+    licence: esa_worldcover_ccby40@2026-07-29
+    endpoint: "s3://esa-worldcover"
+    versions: ["v100-2020", "v200-2021"]
+    attribution_string: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+
+pending_candidates:
+  - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"
+  - "de_nrw: DOP20 believed dl-de/zero; instrument unconfirmed"
+  - "it_fvg: FVG + Veneto WMS endpoints exist; licence entirely unverified"
+  - "dk_sdfi: nothing verified"
+  - "fi_nls: nothing verified"
+  - "ee_maaamet: nothing verified"
+  - "lu_act: nothing verified"
+  - "es_icgc: Catalonia ICGC, nothing verified"
+  - "au_states: QLD/NSW/VIC fragmented; QLD believed CC-BY-4.0 only for imagery >3 years old"
+
+excluded:
+  hr_dgu: "DOF5 is cost-recovery purchase, not open data"
+  hu_lechner: "imagery under 10 years old restricted to 12.5 m downloads"
+  de_bkg_dop20: "third parties license via ZSGT under AdV fee schedules (ev_bkg_closed_01)"

@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_basemap_wm_01",
+  "url": "docs/superpowers/specs/2026-07-29-aerial-source-registry-design.md#57-austria--probe-result-2026-07-29",
+  "quote": "Probed: `bmaporthofoto30cm`, WMTS `google3857` (levels 0–20), JPEG, over Vienna centre\n(48.2082, 16.3738) and rural Burgenland (47.84, 16.53), 4×4 tile mosaics per level.\n\n| Level | Ground res @ lat 48.2 | Watermark | Median tile bytes |\n|---|---|---|---|\n| z17 | 0.796 m/px | **present** — \"2024\" repeated | 18,904 |\n| z18 | 0.398 m/px | **present** — \"2024\" repeated | 15,625 |\n| z19 | 0.199 m/px | **absent** | 14,301 |\n| z20 | 0.0995 m/px | **absent** | 10,156 |",
+  "retrieved_on": "2026-07-29",
+  "sha256": "d0d83eb085a62bc38b61526e8f6443bf7e6506ec67104815e099dc71d727513b",
+  "archived_path": null
+}

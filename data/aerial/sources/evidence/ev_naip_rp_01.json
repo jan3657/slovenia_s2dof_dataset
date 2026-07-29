@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_naip_rp_01",
+  "url": "https://registry.opendata.aws/naip/",
+  "quote": "Resource type\nS3 Bucket Requester Pays\nAmazon Resource Name (ARN)\narn:aws:s3:::naip-analytic\nAWS Region\nus-west-2\nAWS CLI Access\naws s3 ls --request-payer requester s3://naip-analytic/",
+  "retrieved_on": "2026-07-29",
+  "sha256": "541f4699ae6c20d1493d9e3aa7a6f80352040d3ac037ae1aaae7d06fea28a9a3",
+  "archived_path": null
+}

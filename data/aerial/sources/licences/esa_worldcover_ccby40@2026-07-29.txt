@@ -1,0 +1,14 @@
+License
+
+The ESA WorldCover product is provided free of charge, without restriction of use. For the full license information see the Creative Commons Attribution 4.0 International License .
+
+Publications, models and data products that make use of these datasets must include proper acknowledgement, including citing the datasets and the journal article as in the following citation.
+
+Citation
+
+A reference publication on the products is in progress.
+
+If you are using the data as a layer in a published map, please include the following attribution text:
+
+© ESA WorldCover project [year] / Contains modified Copernicus Sentinel data ([year]) processed by ESA WorldCover consortium
+With year either 2020 or 2021 for the WorldCover 2020 and 2021 map, respectively.

@@ -315,6 +315,8 @@ class Registry(_Strict):
     licences: dict[str, Licence]
     sources: list[Source]
     stratification_sources: list[StratificationSource] = Field(default_factory=list)
+    pending_candidates: list[str] = Field(default_factory=list)
+    excluded: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> "Registry":

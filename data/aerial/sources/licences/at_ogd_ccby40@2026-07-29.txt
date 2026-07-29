@@ -1,0 +1,21 @@
+Welcome to basemap.at
+Austrian OGD basemap
+
+Announcement: The new Vektor basemap.at will be released in Q3/2026. Information can be found here .
+
+100% official geodata of austrian administrations
+Update bi-monthly
+free use
+Open Government Data license of Austria
+Why you should use it: 100-KB-PDF
+
+basemap.at is the result of a cooperation of the nine Austrian provinces ( geoland.at ) and the partners Österreichischer Städtebund , ÖVDAT and BEV .
+
+Terms of Use
+According to the Open Government Data License Austria, CC-BY 4.0 ,
+basemap.at can be used for any purpose, even commercially.
+
+Naming has to be performed in the following way:
+„Data source: basemap.at “
+– including the hyperlink to basemap.at
+How to implement the terms of use in a correct way, see these examples: 1-MB-PDF
