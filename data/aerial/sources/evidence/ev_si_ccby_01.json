@@ -3,6 +3,6 @@
   "url": "https://podatki.gov.si/dataset/ortofoto",
   "quote": "Splošni pogoji uporabe geodetskih podatkov: https://www.e-prostor.gov.si/dostopi/javni-dostop/?acitem=1821-1822, Podatki so dostopni pod Creative Commons - Attribution 4.0 International (CC BY 4.0) licenco. ( https://creativecommons.org/licenses/by/4.0 )",
   "retrieved_on": "2026-07-29",
-  "sha256": "fe9883a1f50fc7d410e1e7ac3ab518983043e938b8b479ad7f6b7eedcc9201f9",
-  "archived_path": null
+  "sha256": "c773c0fabc322081ee05c373ac1b117addc12d6975d8fee47ca8b616102e9415",
+  "archived_path": "data/aerial/sources/licences/si_gurs_ccby40@2026-07-29.txt"
 }

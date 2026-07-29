@@ -3,6 +3,6 @@
   "url": "https://www.ign.fr/agenda/preparez-vous-exploiter-tout-le-potentiel-du-nouveau-site-cartesgouvfr",
   "quote": "Le site Géoservices ferme ses portes le 26 mars. Ses fonctionnalités et données sont désormais disponibles sur cartes.gouv.fr, le point d’accès unifié, clair et simplifié aux cartes et données géographiques publiques.",
   "retrieved_on": "2026-07-29",
-  "sha256": "37774af9331b9253de52aea44f65b5e675a3d087bcc7d8911d09f7979669142b",
-  "archived_path": null
+  "sha256": "64a0a410fb03bcfbe9329429e2068e8af48dbaef7940cf12d8eae05bdadfe0d4",
+  "archived_path": "data/aerial/sources/evidence/ev_ign_migration_01.txt"
 }

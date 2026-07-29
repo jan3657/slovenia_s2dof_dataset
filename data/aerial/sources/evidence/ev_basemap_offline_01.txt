@@ -1,0 +1,7 @@
+basemap.at Orthofoto Offline
+basemap.at orthofofo offline ORTHOFOTO 
+Resolution: 29cm (in generall), 15cm (in areas of detail)
+Useful in combination with OVERLAY
+Interface: ESRI Compact Cache and Mbtiles
+Coordinatesystem: EPSG:3857
+Update: annual

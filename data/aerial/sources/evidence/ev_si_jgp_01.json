@@ -3,6 +3,6 @@
   "url": "https://www.e-prostor.gov.si/dostopi/javni-dostop/",
   "quote": "Javne podatke iz evidenc geodetske uprave lahko prenesete preko aplikacije Javni geodetski podatki (JGP). Večja območja ortofotov in točke iz katastra nepremičnin lahko naročite preko aplikacije Naročilo nejavnih podatkov (NNP). Za vstop v aplikacijo potrebujete digitalno spletno potrdilo in registracijo v SI-PASS.",
   "retrieved_on": "2026-07-29",
-  "sha256": "8fe02183ff3d475bd4bb21a1533f79ed7622a1c2e6cbba2032ee08d716e87cd4",
-  "archived_path": null
+  "sha256": "ec2f42c506c0a39acab28b2d827de9169935e25ba0d2ad6c5c1f13f1d39cd1af",
+  "archived_path": "data/aerial/sources/evidence/ev_si_jgp_01.txt"
 }

@@ -1,0 +1,3 @@
+Fermeture du site Géoservices, rendez-vous sur cartes.gouv.fr
+
+Le site Géoservices ferme ses portes le 26 mars. Ses fonctionnalités et données sont désormais disponibles sur cartes.gouv.fr, le point d’accès unifié, clair et simplifié aux cartes et données géographiques publiques.

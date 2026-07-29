@@ -107,6 +107,13 @@ class Right(_Strict):
 class Attribution(_Strict):
     required: bool
     string: str | None = None
+    condition: str | None = Field(
+        default=None,
+        description=(
+            "An extra compliance condition the instrument attaches to the attribution "
+            "itself (e.g. a required hyperlink back to the source) that a bare `string` "
+            "cannot express. Free text, evidenced by the same licence snapshot."),
+    )
 
 
 class Licence(_Strict):
@@ -229,6 +236,13 @@ class Transport(_Strict):
     driver: Literal[TRANSPORT_DRIVERS]  # type: ignore[valid-type]
     auth: Literal[AUTH_MODES] = "none"  # type: ignore[valid-type]
     host_pin: str | None = None
+    evidence: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Evidence ids backing a non-default transport claim (e.g. that a bucket "
+            "really is requester-pays). Not cross-checked by schema_valid today - "
+            "recorded for audit, same id space as licence rights evidence."),
+    )
 
 
 class Raster(_Strict):

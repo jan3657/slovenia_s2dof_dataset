@@ -3,6 +3,8 @@
   "url": "docs/superpowers/specs/2026-07-29-aerial-source-registry-design.md#57-austria--probe-result-2026-07-29",
   "quote": "Probed: `bmaporthofoto30cm`, WMTS `google3857` (levels 0–20), JPEG, over Vienna centre\n(48.2082, 16.3738) and rural Burgenland (47.84, 16.53), 4×4 tile mosaics per level.\n\n| Level | Ground res @ lat 48.2 | Watermark | Median tile bytes |\n|---|---|---|---|\n| z17 | 0.796 m/px | **present** — \"2024\" repeated | 18,904 |\n| z18 | 0.398 m/px | **present** — \"2024\" repeated | 15,625 |\n| z19 | 0.199 m/px | **absent** | 14,301 |\n| z20 | 0.0995 m/px | **absent** | 10,156 |",
   "retrieved_on": "2026-07-29",
-  "sha256": "d0d83eb085a62bc38b61526e8f6443bf7e6506ec67104815e099dc71d727513b",
-  "archived_path": null
+  "sha256": "9ec994e7b07e9aca65ddb2b3dc5054e75034b7edfc777c1749e217b07304b3b7",
+  "archived_path": "docs/superpowers/specs/2026-07-29-aerial-source-registry-design.md",
+  "provisional": true,
+  "provisional_note": "Self-referential: this record's archive IS the design doc that states the claim, not an independent probe artifact. No probe-run output exists on disk yet (the probe harness is built in Tasks 13-16; Task 16 specifically re-measures Austria z19). Treat this evidence as provisional until Task 16 produces a real probe artifact under sources/probes/ and this record is repointed at it."
 }

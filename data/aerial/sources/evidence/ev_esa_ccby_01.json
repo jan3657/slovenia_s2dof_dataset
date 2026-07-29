@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_esa_ccby_01",
+  "url": "https://esa-worldcover.org/en/data-access",
+  "quote": "The ESA WorldCover product is provided free of charge, without restriction of use. For the full license information see the Creative Commons Attribution 4.0 International License .",
+  "retrieved_on": "2026-07-29",
+  "sha256": "707bc0d1a68fa7a7ee6036c246e839f1b500a5b9bf78984ce1ed589fea9b5377",
+  "archived_path": "data/aerial/sources/licences/esa_worldcover_ccby40@2026-07-29.txt"
+}

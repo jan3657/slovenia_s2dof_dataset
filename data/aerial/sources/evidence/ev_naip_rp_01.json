@@ -1,8 +1,8 @@
 {
   "evidence_id": "ev_naip_rp_01",
   "url": "https://registry.opendata.aws/naip/",
-  "quote": "Resource type\nS3 Bucket Requester Pays\nAmazon Resource Name (ARN)\narn:aws:s3:::naip-analytic\nAWS Region\nus-west-2\nAWS CLI Access\naws s3 ls --request-payer requester s3://naip-analytic/",
+  "quote": "Resource type\nS3 Bucket Requester Pays\nAmazon Resource Name (ARN)\narn:aws:s3:::naip-analytic\nAWS Region\nus-west-2\nAWS CLI Access\naws s3 ls --request-payer requester s3://naip-analytic/\n\nDescription\nThe data in this bucket is Original Imagery in Geotiff format 4-band (RGB + NIR) uncompressed no overviews and metadata in a Requester Pays bucket\nResource type\nS3 Bucket Requester Pays\nAmazon Resource Name (ARN)\narn:aws:s3:::naip-source\nAWS Region\nus-west-2\nAWS CLI Access\naws s3 ls --request-payer requester s3://naip-source/\n\nDescription\nThe data in this bucket is 3 band RGB in Geotiff format. It is converted and managed by Esri. This imagery is provided as Cloud Optimized GeoTIFFs, has been compressed using YCbCr JPEG with quality 85. It is provided as 512x512 tiles, with pyramids created using 2x sampling by averaging. The bucket is set as a Requester Pays bucket.\nResource type\nS3 Bucket Requester Pays\nAmazon Resource Name (ARN)\narn:aws:s3:::naip-visualization\nAWS Region\nus-west-2\nAWS CLI Access\naws s3 ls --request-payer requester s3://naip-visualization/",
   "retrieved_on": "2026-07-29",
-  "sha256": "541f4699ae6c20d1493d9e3aa7a6f80352040d3ac037ae1aaae7d06fea28a9a3",
-  "archived_path": null
+  "sha256": "f5263289b9001b7d7a14375284f30f2f91a6d49d819fd10bf50d808b06142626",
+  "archived_path": "data/aerial/sources/licences/us_naip_pd_attrib@2026-07-29.txt"
 }

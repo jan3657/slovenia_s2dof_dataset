@@ -9,7 +9,11 @@ licences:
     snapshot_id: us_naip_pd_attrib@2026-07-29
     source_url: https://registry.opendata.aws/naip/
     text_sha256: f5263289b9001b7d7a14375284f30f2f91a6d49d819fd10bf50d808b06142626
-    attribution: {required: true, string: "USDA-FSA-APFO National Agriculture Imagery Program"}
+    attribution:
+      required: true
+      # The archive's own "How to Cite" line - this is what the source page
+      # actually prescribes (ev_naip_pd_01 archive), not a paraphrase.
+      string: "NAIP on AWS was accessed on DATE from https://registry.opendata.aws/naip."
     rights:
       train_research:             {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
       train_commercial:           {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
@@ -43,13 +47,25 @@ licences:
     snapshot_id: at_ogd_ccby40@2026-07-29
     source_url: https://basemap.at/en/
     text_sha256: 4561c84b81dd0c17cab0cc06e0853d2cc677aac6fe00e391f6a7b89ce371da72
-    attribution: {required: true, string: "Datenquelle: basemap.at"}
+    attribution:
+      required: true
+      # English page prescribes "Data source: basemap.at", not the German
+      # "Datenquelle" - use what the archived instrument actually says
+      # (ev_at_ogd_ccby_01 archive).
+      string: "Data source: basemap.at"
+      condition: >
+        Naming must include the hyperlink to basemap.at, per the archived
+        instrument: "Naming has to be performed in the following way:
+        „Data source: basemap.at“ - including the hyperlink to
+        basemap.at" (ev_at_ogd_ccby_01).
     rights:
-      train_research:             {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
-      train_commercial:           {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
-      redistribute_pixels_source: {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
-      redistribute_pixels_crops:  {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
-      redistribute_examples:      {decision: allow, evidence: [ev_basemap_wm_01], reviewed_on: "2026-07-29"}
+      # CC-BY-4.0 licensing evidence, not the z17-z20 watermark probe
+      # (ev_basemap_wm_01 attests pixel content only, not licence terms).
+      train_research:             {decision: allow, evidence: [ev_at_ogd_ccby_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_at_ogd_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_at_ogd_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_at_ogd_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_at_ogd_ccby_01], reviewed_on: "2026-07-29"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
   esa_worldcover_ccby40:
@@ -62,13 +78,21 @@ licences:
     text_sha256: 707bc0d1a68fa7a7ee6036c246e839f1b500a5b9bf78984ce1ed589fea9b5377
     attribution:
       required: true
-      string: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+      # Verbatim template from the archive (ev_esa_ccby_01): "With year
+      # either 2020 or 2021 for the WorldCover 2020 and 2021 map,
+      # respectively." Pinning to a single year would misattribute
+      # whichever `versions` entry it does not match - substitute
+      # [year] with 2020 for v100-2020 and 2021 for v200-2021.
+      string: "© ESA WorldCover project [year] / Contains modified Copernicus Sentinel data ([year]) processed by ESA WorldCover consortium"
     rights:
-      train_research:             {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
-      train_commercial:           {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
-      redistribute_pixels_source: {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
-      redistribute_pixels_crops:  {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
-      redistribute_examples:      {decision: allow, evidence: [ev_naip_pd_01], reviewed_on: "2026-07-29"}
+      # CC-BY-4.0 licensing evidence for THIS licence, not NAIP's US
+      # public-domain notice (a US public-domain instrument cannot
+      # evidence a European CC-BY grant).
+      train_research:             {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
+      train_commercial:           {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
+      redistribute_examples:      {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
 
@@ -96,7 +120,7 @@ sources:
             delivered_gsd_m: 0.6
             preference: 1
             discovery: {driver: stac, endpoint: "https://planetarycomputer.microsoft.com/api/stac/v1"}
-            transport: {driver: s3, auth: requester_pays, host_pin: "s3.us-west-2.amazonaws.com"}
+            transport: {driver: s3, auth: requester_pays, host_pin: "s3.us-west-2.amazonaws.com", evidence: [ev_naip_rp_01]}
             raster: {driver: cog, overview_fidelity: unknown}
       - id: naip_analytic
         geometry: ortho
@@ -115,7 +139,7 @@ sources:
             verification: pending
             delivered_gsd_m: 0.6
             discovery: {driver: s3_prefix_listing, endpoint: "s3://naip-analytic/"}
-            transport: {driver: s3, auth: requester_pays}
+            transport: {driver: s3, auth: requester_pays, evidence: [ev_naip_rp_01]}
             raster: {driver: cog, overview_fidelity: unknown}
       - id: naip_source
         geometry: ortho
@@ -134,7 +158,7 @@ sources:
             verification: pending
             delivered_gsd_m: 0.6
             discovery: {driver: s3_prefix_listing, endpoint: "s3://naip-source/"}
-            transport: {driver: s3, auth: requester_pays}
+            transport: {driver: s3, auth: requester_pays, evidence: [ev_naip_rp_01]}
             raster: {driver: geotiff}      # declared-only driver; warns, cannot be selected
 
   - id: si_dof
@@ -218,7 +242,9 @@ stratification_sources:
     licence: esa_worldcover_ccby40@2026-07-29
     endpoint: "s3://esa-worldcover"
     versions: ["v100-2020", "v200-2021"]
-    attribution_string: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+    # Same verbatim [year] template as the licence's attribution.string -
+    # substitute per version used (2020 for v100-2020, 2021 for v200-2021).
+    attribution_string: "© ESA WorldCover project [year] / Contains modified Copernicus Sentinel data ([year]) processed by ESA WorldCover consortium"
 
 pending_candidates:
   - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"

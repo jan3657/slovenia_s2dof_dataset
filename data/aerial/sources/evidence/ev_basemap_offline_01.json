@@ -1,8 +1,8 @@
 {
   "evidence_id": "ev_basemap_offline_01",
   "url": "https://basemap.at/en/",
-  "quote": "basemap.at Orthofoto Offline\nbasemap.at orthofofo offline ORTHOFOTO\nResolution: 29cm (in generall), 15cm (in areas of detail)\nUseful in combination with OVERLAY\nInterface: ESRI Compact Cache and Mbtiles",
+  "quote": "basemap.at Orthofoto Offline\nbasemap.at orthofofo offline ORTHOFOTO \nResolution: 29cm (in generall), 15cm (in areas of detail)\nUseful in combination with OVERLAY\nInterface: ESRI Compact Cache and Mbtiles",
   "retrieved_on": "2026-07-29",
-  "sha256": "e5077e3ccd28716aae6db74d1c95cdef9abcd046e9d5212e4f3647310748c10a",
-  "archived_path": null
+  "sha256": "804c7d964837c308a1ed3caadaeae7ac273fb22f02c757150e9df37032d4ed4b",
+  "archived_path": "data/aerial/sources/evidence/ev_basemap_offline_01.txt"
 }

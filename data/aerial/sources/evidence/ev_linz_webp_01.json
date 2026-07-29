@@ -3,6 +3,6 @@
   "url": "https://registry.opendata.aws/nz-imagery/",
   "quote": "All of the imagery files are Cloud Optimised GeoTIFFs using lossless WEBP compression for the main image and lossy WEBP compression for the overviews. These image files are accompanied by STAC metadata . The imagery is organised by region and survey.",
   "retrieved_on": "2026-07-29",
-  "sha256": "9d87c9966203285268d2e956a7ecfb4fdd52b0c7253f3f5efcc3db27f02ce261",
-  "archived_path": null
+  "sha256": "6b67ce6610c9e4677f673709f1681b79a70fb4c56b790743d982d49e98648aa7",
+  "archived_path": "data/aerial/sources/evidence/ev_linz_webp_01.txt"
 }
