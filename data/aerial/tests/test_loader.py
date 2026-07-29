@@ -87,9 +87,18 @@ def test_unresolvable_licence_ref_is_an_error(env):
     tmp_path, lic, ev = env
     d = _registry_dict()
     d["sources"][0]["products"][0]["licence"] = "ghost_lic@2026-07-29"
+    src_id = d["sources"][0]["id"]
+    prod_id = d["sources"][0]["products"][0]["id"]
+    route_id = d["sources"][0]["products"][0]["access_routes"][0]["id"]
     reg = load_registry(_write(tmp_path, d))
     issues = schema_valid(reg, licence_store=lic, evidence_store=ev)
     assert any(i.level == "error" and "ghost_lic" in i.message for i in issues)
+    # This check runs inside iter_routes, so its locator must be the
+    # route's own src/prod/route path - not a licence: locator - and it
+    # must be *this* route, not any other, in a registry with only one.
+    expected_where = f"{src_id}/{prod_id}/{route_id}"
+    assert any(i.where == expected_where and i.level == "error"
+               and "ghost_lic" in i.message for i in issues)
 
 
 def test_licence_checksum_mismatch_is_an_error(env):
@@ -98,6 +107,32 @@ def test_licence_checksum_mismatch_is_an_error(env):
     reg = load_registry(_write(tmp_path, _registry_dict()))
     issues = schema_valid(reg, licence_store=lic, evidence_store=ev)
     assert any(i.level == "error" and "sha256" in i.message for i in issues)
+
+
+def test_missing_licence_snapshot_is_an_error(env):
+    """loader.py catches MissingSnapshotError as a sibling of
+    ChecksumMismatchError (design §4) and turns it into an error-level
+    issue naming the missing snapshot id, without letting the exception
+    escape schema_valid. Every existing fixture always writes the snapshot
+    files, so this branch was previously never exercised."""
+    tmp_path, lic, ev = env
+    d = _registry_dict()
+    lic_id = next(iter(d["licences"]))
+    assert lic_id == "test_lic"
+    (lic.root / f"{SNAP}.txt").unlink()
+    (lic.root / f"{SNAP}.json").unlink()
+    reg = load_registry(_write(tmp_path, d))
+
+    issues = schema_valid(reg, licence_store=lic, evidence_store=ev)
+
+    # schema_valid must return normally (a list), not propagate
+    # MissingSnapshotError out to the caller.
+    assert isinstance(issues, list)
+    errors = [i for i in issues if i.level == "error" and SNAP in i.message]
+    assert errors, f"expected an error-level issue naming {SNAP!r}; got {issues!r}"
+    assert errors[0].where == f"licence:{lic_id}"
+    # And it must not have been downgraded to a warning.
+    assert not any(i.level == "warning" and SNAP in i.message for i in issues)
 
 
 def test_missing_evidence_ref_is_an_error(env):
@@ -113,16 +148,29 @@ def test_declared_but_unimplemented_driver_is_a_warning_not_an_error(env):
     """Design §4: declaring a pending route must stay schema_valid."""
     tmp_path, lic, ev = env
     d = _registry_dict()
-    d["sources"][0]["products"][0]["access_routes"].append({
+    bulk_route = {
         "id": "bulk", "rendered": False, "verification": "pending", "delivered_gsd_m": 0.5,
         "discovery": {"driver": "static_manifest", "endpoint": "https://x"},
         "transport": {"driver": "https", "auth": "token"},
         "raster": {"driver": "geotiff"},
-    })
+    }
+    d["sources"][0]["products"][0]["access_routes"].append(bulk_route)
+    src_id = d["sources"][0]["id"]
+    prod_id = d["sources"][0]["products"][0]["id"]
     reg = load_registry(_write(tmp_path, d))
     issues = schema_valid(reg, licence_store=lic, evidence_store=ev)
     assert [i for i in issues if i.level == "warning"]
     assert [i for i in issues if i.level == "error"] == []
+    # The unimplemented drivers (discovery: static_manifest, raster:
+    # geotiff) live on the "bulk" route specifically, not on the "wms"
+    # route or on the licence - pin the exact route locator so a bug that
+    # swapped `where` between the licence-ref check and this check (both
+    # emit issues from the same loop) would be caught.
+    warnings = [i for i in issues if i.level == "warning"]
+    expected_where = f"{src_id}/{prod_id}/{bulk_route['id']}"
+    assert warnings, "expected at least one warning for the unimplemented drivers"
+    assert all(i.where == expected_where for i in warnings)
+    assert not any(i.where.startswith("licence:") for i in warnings)
 
 
 def test_iter_routes_yields_every_route_with_its_parents(env):
