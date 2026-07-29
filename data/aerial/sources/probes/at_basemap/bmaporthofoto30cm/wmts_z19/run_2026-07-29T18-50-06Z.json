@@ -1,6 +1,12 @@
 {
   "checks": [
     {
+      "detail": "HTTPS GET to https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/19/181796/285990.jpeg succeeded",
+      "metrics": {},
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
       "detail": "1 distinct byte-payload(s) across 3 fetches of the same URL",
       "metrics": {
         "bytes_per_fetch": [
@@ -10,9 +16,9 @@
         ],
         "distinct_hashes": 1,
         "elapsed_s": [
-          0.28259626901126467,
-          0.09745569500955753,
-          0.11880077500245534
+          0.24160103499889374,
+          0.12374598497990519,
+          0.15345978800905868
         ],
         "hashes": [
           "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
@@ -25,14 +31,23 @@
       "status": "pass"
     },
     {
-      "detail": "",
+      "detail": "Single URL refetched 3x: 0.242 s cold, then 0.124, 0.153 s warm (cache-warm, not distinct fetches). mb_per_s reflects real bytes transferred over the wire across all fetches. km2_per_hour uses ONE tile's ground area (0.002595 km^2, cos(lat)-corrected) because this batch covers exactly one tile's worth of distinct ground, not several - it is NOT a multi-tile ingest rate, which a single-window cache probe cannot measure.",
       "metrics": {
         "bytes": 40407,
-        "km2_per_hour": 126.49081267688304,
-        "mb_per_s": 0.08099985594769787,
-        "seconds": 0.49885273902327754
+        "km2_per_hour": 18.00561632873238,
+        "mb_per_s": 0.07788448296720445,
+        "seconds": 0.5188068079878576
       },
       "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "WMTS capabilities parsed from https://mapsneu.wien.gv.at/basemap/1.0.0/WMTSCapabilities.xml; 21 levels declared for tile matrix set google3857",
+      "metrics": {
+        "endpoint": "https://mapsneu.wien.gv.at/basemap/1.0.0/WMTSCapabilities.xml",
+        "n_levels": 21
+      },
+      "name": "discovery",
       "status": "pass"
     },
     {
@@ -73,7 +88,15 @@
       "status": "pass"
     },
     {
-      "detail": "mean PSNR 30.19 dB, mean SSIM 0.9711 over 3/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
+      "detail": "",
+      "metrics": {
+        "max_corner_delta_m": 2.3283064365386963e-10
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "worst AOI alpine_innsbruck at 23.91 dB -> unusable (Task 13 thresholds: safe >= 45.0 dB, lossy >= 30.0 dB, else unusable); mean PSNR 30.19 dB, mean SSIM 0.9711 over 3/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
       "metrics": {
         "by_aoi": {
           "alpine_innsbruck": {
@@ -122,19 +145,26 @@
             "z_fine": 19
           }
         },
+        "classification": "unusable",
         "mean_psnr_db": 30.185918882816043,
-        "mean_ssim": 0.9710850390242652
+        "mean_ssim": 0.9710850390242652,
+        "per_aoi_classification": {
+          "alpine_innsbruck": "unusable",
+          "rural_burgenland": "lossy",
+          "urban_vienna": "lossy"
+        }
       },
       "name": "fidelity_z19_vs_z17",
-      "status": "pass"
+      "status": "fail"
     },
     {
-      "detail": "mean PSNR 48.97 dB, mean SSIM 0.9996 over 1/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
+      "detail": "worst AOI urban_vienna at 48.97 dB -> safe (Task 13 thresholds: safe >= 45.0 dB, lossy >= 30.0 dB, else unusable); mean PSNR 48.97 dB, mean SSIM 0.9996 over 1/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
       "metrics": {
         "by_aoi": {
           "alpine_innsbruck": {
             "aoi": "alpine_innsbruck",
             "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/367698/557463.jpeg",
+            "error_kind": "transport",
             "ok": false,
             "target_gsd_m": 1.0,
             "z_coarse": 19,
@@ -143,6 +173,7 @@
           "rural_burgenland": {
             "aoi": "rural_burgenland",
             "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/365195/572435.jpeg",
+            "error_kind": "transport",
             "ok": false,
             "target_gsd_m": 1.0,
             "z_coarse": 19,
@@ -164,14 +195,18 @@
             "z_fine": 20
           }
         },
+        "classification": "safe",
         "mean_psnr_db": 48.971718616358174,
-        "mean_ssim": 0.9996043084793491
+        "mean_ssim": 0.9996043084793491,
+        "per_aoi_classification": {
+          "urban_vienna": "safe"
+        }
       },
       "name": "fidelity_z19_vs_z20",
       "status": "pass"
     },
     {
-      "detail": "every sampled level carries a watermark",
+      "detail": "VOID: this run's raw scores (0.209 at 17:rural to 0.683 at 17:urban, n=5) establish nothing about watermarks in either direction. The shipped detector (commit ef363ca) is known, by independent review, to fail open on a legible watermark (0.000000 on a 24 px flight-year label) and fail closed on ordinary texture (0.19-0.50 on a clean scene at realistic detail) - every score here sits inside that known false-positive band. The highest, 0.683 at 17:urban, would mean 68% of that frame is watermark stroke, which is not physically plausible for a flight-year overlay. This verdict MUST NOT be cited as registry evidence in either direction until a corrected detector (branch sdd/t14fix, itself still under repair) lands and this probe is rerun.",
       "metrics": {
         "by_level": {
           "17": true,
@@ -187,10 +222,10 @@
         }
       },
       "name": "watermark_by_level",
-      "status": "fail"
+      "status": "skip"
     },
     {
-      "detail": "PROVISIONAL: detect_watermark's lattice statistic is known, by independent review, not to reliably separate a genuine flight-year watermark from ordinary periodic aerial ground content. A corrected statistic and threshold are being developed in a concurrent, unmerged rework (branch sdd/t14fix) and were not available for this run. A 'fail' on a rural or built-up AOI here may reflect terrain rather than a watermark; a 'pass' alone does not certify z19 clean. Raw per-level, per-AOI scores (see the sibling watermark_by_level check's 'scores' metric) are recorded so this verdict can be re-evaluated against a corrected detector or threshold without re-running the probe.",
+      "detail": "VOID: raw watermark scores recorded below establish nothing about watermarks on this route, in either direction. The shipped detector (commit ef363ca) is known, by independent review, to fail open on a legible watermark (0.000000 on a 24 px flight-year label) and fail closed on ordinary texture (0.19-0.50 on a clean scene at realistic detail) - see task-14-report.md. A corrected statistic and threshold are being developed in a concurrent, unmerged rework (branch sdd/t14fix), which is itself still under repair, and were not available for this run. This verdict MUST NOT be cited as registry evidence that z19 is - or is not - watermark-clean, in either direction, until a corrected detector lands and this probe is rerun. Raw per-level, per-AOI scores (see the sibling watermark_by_level check's 'scores' metric) are recorded so the verdict can be re-evaluated then, without re-probing.",
       "metrics": {
         "scores": {
           "17:rural": 0.20925140380859375,
@@ -205,6 +240,15 @@
       "status": "skip"
     },
     {
+      "detail": "registry.yaml's at_basemap notes (and design doc Sec 5.7) assert 'Watermark verified present at z17-z18 and absent at z19-z20', sourced to the design document itself (evidence ev_basemap_wm_01, already flagged self-referential/provisional pending this task). This measurement was intended to replace that claim with an independent probe result. It did NOT: the watermark verdict recorded in this run is VOID (see watermark_by_level / watermark_provisional_note) because the shipped detector is known to fail open on legible watermarks and fail closed on ordinary texture. The design-doc claim therefore remains uncorroborated by any real measurement, in either direction, and should still be treated as provisional until a corrected detector (branch sdd/t14fix) lands and this probe is rerun.",
+      "metrics": {
+        "design_doc_ref": "design \u00a75.7",
+        "evidence_ref": "ev_basemap_wm_01"
+      },
+      "name": "design_doc_claim_status",
+      "status": "skip"
+    },
+    {
       "detail": "first run for this route",
       "metrics": {
         "changed_since": null,
@@ -214,10 +258,10 @@
       "status": "pass"
     },
     {
-      "detail": "Route left at verification: pending in registry.yaml (unedited by this run); route_quality remains unset. Reasons: watermark_by_level does not report z19 clean; the watermark verdict is provisional (see watermark_provisional_note) and must not, on its own, certify z19 clean - promotion is withheld regardless of the other conditions until the detector is corrected",
+      "detail": "Route left at verification: pending in registry.yaml (unedited by this run); route_quality remains unset. Reasons: the watermark verdict is VOID (see watermark_provisional_note), not merely unfavourable, so it cannot certify z19 clean in either direction - promotion is withheld until a corrected detector lands and this probe is rerun",
       "metrics": {
         "cache_stable": true,
-        "watermark_clean_z19": false
+        "watermark_verdict": "void"
       },
       "name": "promotion_decision",
       "status": "skip"
@@ -233,9 +277,9 @@
           ],
           "distinct_hashes": 1,
           "elapsed_s": [
-            0.28259626901126467,
-            0.09745569500955753,
-            0.11880077500245534
+            0.24160103499889374,
+            0.12374598497990519,
+            0.15345978800905868
           ],
           "hashes": [
             "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
@@ -269,6 +313,7 @@
             "z19_vs_z20": {
               "aoi": "alpine_innsbruck",
               "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/367698/557463.jpeg",
+              "error_kind": "transport",
               "ok": false,
               "target_gsd_m": 1.0,
               "z_coarse": 19,
@@ -294,6 +339,7 @@
             "z19_vs_z20": {
               "aoi": "rural_burgenland",
               "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/365195/572435.jpeg",
+              "error_kind": "transport",
               "ok": false,
               "target_gsd_m": 1.0,
               "z_coarse": 19,
@@ -341,7 +387,7 @@
   "product_id": "bmaporthofoto30cm",
   "route_id": "wmts_z19",
   "route_probed": false,
-  "run_id": "run_2026-07-29T18-26-34Z",
+  "run_id": "run_2026-07-29T18-50-06Z",
   "source_id": "at_basemap",
-  "started_utc": "2026-07-29T18:26:42Z"
+  "started_utc": "2026-07-29T18:50:14Z"
 }
