@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .claude/
+.pytest_cache/
 
 # corpus (163G): keep only the small docs/manifests that describe it
 data/sat_data/*
@@ -12,7 +13,7 @@ data/sat_data/slovenia_corpus/*
 !data/sat_data/slovenia_corpus/*.json
 !data/sat_data/slovenia_corpus/*.geojson
 !data/sat_data/slovenia_corpus/VERSION
-!data/sat_data/slovenia_corpus/CHECKSUMS_v5.1.sha256
+!data/sat_data/slovenia_corpus/CHECKSUMS_v*.sha256
 
 # OSM/sea geodata (2.9G): keep only provenance + the hand-curated patch file
 data/osm/*
@@ -21,3 +22,12 @@ data/osm/*
 
 # large report assets; sv2 gate/audit JSONs and QC sheets ARE tracked
 reports/assets/
+
+# Run logs are transient per-machine build noise (one per shard per attempt) — ignore by default.
+# The exception is the S_struct v2.1 gate EVIDENCE, which is what the G2 approval rests on: those are
+# force-added below. Before this rule the policy was accidental — sv2_build.log was tracked while 12
+# sibling run logs sat untracked, with nothing in .gitignore either way.
+logs/*
+!logs/sv2_build.log
+!logs/sv2_baseline_sha256.txt
+!logs/sv2_marker_prebuild
