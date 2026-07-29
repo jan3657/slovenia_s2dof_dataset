@@ -350,6 +350,22 @@ def test_bare_verified_without_date_is_rejected():
         _route(verification="verified")
 
 
+def test_verification_pending_with_trailing_newline_is_rejected():
+    """Fix round 1 (Task 17 review), CRITICAL: with a bare `.match`, `$`
+    matches just before a trailing newline, so "pending\\n" - producible via
+    ordinary YAML spellings like `verification: |` or `verification: >` -
+    would validate here while `compute_route_probed` (which already uses
+    `.fullmatch`) would correctly treat it as not "pending". `.fullmatch`
+    closes that gap at load time."""
+    with pytest.raises(ValidationError, match="verification"):
+        _route(verification="pending\n")
+
+
+def test_verification_dated_form_with_trailing_newline_is_rejected():
+    with pytest.raises(ValidationError, match="verification"):
+        _route(verification="verified_2026-07-29\n")
+
+
 # ── registry ──────────────────────────────────────────────────────────────────
 def test_registry_rejects_duplicate_source_ids():
     src = Source(id="us_naip", name="NAIP", block="naip", countries=["US"],

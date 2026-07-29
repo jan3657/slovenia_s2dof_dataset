@@ -265,7 +265,15 @@ class AccessRoute(_Strict):
     @field_validator("verification")
     @classmethod
     def _verification(cls, v: str) -> str:
-        if not VERIFICATION_RE.match(v):
+        # .fullmatch, not .match: with .match, `$` is permitted to match just
+        # before a trailing newline, so a value like "pending\n" (producible
+        # via the ordinary YAML block-scalar spellings `verification: |` or
+        # `verification: >`, or a quoted "pending\n") would validate here
+        # while diverging from data.aerial.probe.runner.compute_route_probed,
+        # which already uses .fullmatch and would correctly refuse it. Fix
+        # round 1 (Task 17 review), CRITICAL: reject the same values at load
+        # time that the release gate would refuse downstream.
+        if not VERIFICATION_RE.fullmatch(v):
             raise ValueError("verification must be 'pending' or 'verified_YYYY-MM-DD'")
         return v
 

@@ -8,37 +8,68 @@ Every function here accumulates REASONS TO REFUSE and returns
 ``ok = not reasons``. This is deliberate: a check that fails to run, an empty
 loop, or a collection with nothing in it must never be mistaken for a
 satisfied requirement. If nothing had a reason to object, the empty
-`reasons` list is itself the (correct) permissive signal - it is never a
-default that starts `True` and waits to be falsified.
+`reasons` tuple is itself the (correct) permissive signal - it is never a
+default that starts `True` and waits to be falsified. `GateResult.reasons`
+is a tuple, not a list: the dataclass is frozen, and a mutable list field
+would let a caller quietly empty out a refusal after the fact.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Sequence
 
-from data.aerial.probe.runner import ProbeStore
+from data.aerial.probe.runner import ProbeStore, compute_route_probed
 from data.aerial.sources.schema import (
-    IMPLEMENTED_DRIVERS, AccessRoute, Product, Registry, Source,
+    IMPLEMENTED_DRIVERS, VERIFICATION_RE, AccessRoute, Product, Registry, Source,
 )
 
 DEFAULT_USES = ("train_research", "redistribute_pixels_crops")
+
+# Never upsample into the corpus (parent §4). A route may deliver pixels
+# finer than the admission floor only when the product's own native
+# resolution is itself already finer than the floor - see _upsample_reason.
+_MAX_ADMITTED_NATIVE_GSD_M = 1.0
 
 
 @dataclass(frozen=True)
 class GateResult:
     ok: bool
-    reasons: list[str] = field(default_factory=list)
+    reasons: tuple[str, ...] = field(default_factory=tuple)
 
 
 def legal_gate(registry: Registry, product: Product, uses: Sequence[str]) -> GateResult:
     """Rights default to `unknown`. Only an explicit `allow`, or a
     `conditional` whose `condition_satisfied` is `true`, passes - `deny` and
     `unknown` (including a right the licence never declared) both block.
-    Absence of evidence is not permission."""
+    Absence of evidence is not permission.
+
+    An empty `uses` is refused outright rather than treated as "nothing to
+    check, so nothing objects": the same "empty collection is not a
+    satisfied requirement" hazard as an empty `access_routes` list, just on
+    the caller's input instead of the registry's data - asking for no
+    rights must not be a way to bypass the rights check.
+
+    `product.licence` must match the resolved licence's *current*
+    `snapshot_id` exactly, not merely share the licence id: a product
+    pinned to a stale snapshot cannot be assumed to carry today's rights
+    matrix. `loader.schema_valid` also catches this, but the gate is the
+    release authority and must not depend on a separate tool having been
+    run first.
+    """
+    if not uses:
+        return GateResult(False, (
+            "no uses given: an empty `uses` sequence would bypass the rights "
+            "check entirely - refusing rather than vacuously passing",))
+
     licence_id = product.licence.split("@", 1)[0]
     lic = registry.licences.get(licence_id)
     if lic is None:
-        return GateResult(False, [f"licence {product.licence} does not resolve"])
+        return GateResult(False, (f"licence {product.licence} does not resolve",))
+    if product.licence != lic.snapshot_id:
+        return GateResult(False, (
+            f"licence {product.licence} does not match licence {licence_id!r}'s "
+            f"current snapshot {lic.snapshot_id} - a stale snapshot reference "
+            f"cannot be assumed to carry today's rights matrix",))
 
     reasons: list[str] = []
     for use in uses:
@@ -57,21 +88,29 @@ def legal_gate(registry: Registry, product: Product, uses: Sequence[str]) -> Gat
         # "deny" or "unknown" (default) - both block. Absence of evidence is
         # not permission.
         reasons.append(f"{use}: {right.decision}")
-    return GateResult(not reasons, reasons)
+    return GateResult(not reasons, tuple(reasons))
 
 
 def route_usable(route: AccessRoute, probe_store: ProbeStore,
                  source_id: str, product_id: str) -> GateResult:
     """A route is usable only when it is not merely declared but actually
-    measured: verified (never `pending`, regardless of any probe record on
-    disk - Task 15's `compute_route_probed` enforces that, and this function
-    must not route around it), implemented on every axis (a driver a source
-    may legally declare but Phase 0 does not implement cannot be selected),
-    and backed by a probe record that itself passed gating. No probe record
-    at all is not a pass - absence of a fidelity measurement is not usable."""
+    measured: implemented on every axis (a driver a source may legally
+    declare but Phase 0 does not implement cannot be selected), and backed
+    by a probe record whose checks, RE-DERIVED here rather than trusted,
+    actually pass gating for this route's own `verification`.
+
+    `compute_route_probed` (Task 15) - not a local `route.verification ==
+    "pending"` string comparison, and not the stored record's own
+    `route_probed` boolean - is the single source of truth for that last
+    part. Both of the shortcuts it replaces were real gaps: a
+    schema-accepted-but-unusual verification string (e.g. a trailing
+    newline) can diverge from a naive `== "pending"` check, and a
+    `ProbeRecord` is revived from plain, unvalidated JSON on disk, so its
+    `route_probed` flag is only ever as trustworthy as whoever wrote the
+    file - a forged or stale `route_probed: true` with no passing checks
+    behind it must not open the gate.
+    """
     reasons: list[str] = []
-    if route.verification == "pending":
-        reasons.append(f"route {route.id}: verification is pending and can never be probed")
 
     for axis, name in (("discovery", route.discovery.driver),
                        ("transport", route.transport.driver),
@@ -80,35 +119,64 @@ def route_usable(route: AccessRoute, probe_store: ProbeStore,
             reasons.append(f"route {route.id}: {axis} driver {name!r} is not implemented")
 
     record = probe_store.latest(source_id, product_id, route.id)
-    if record is None:
-        reasons.append(f"route {route.id}: no probe record")
-    elif not record.route_probed:
-        reasons.append(f"route {route.id}: probe record {record.run_id} did not pass gating")
+    checks = record.checks if record is not None else []
 
-    return GateResult(not reasons, reasons)
+    if not compute_route_probed(checks, verification=route.verification):
+        if route.verification == "pending" or not VERIFICATION_RE.fullmatch(route.verification):
+            reasons.append(f"route {route.id}: verification is pending and can never be probed")
+        elif record is None:
+            reasons.append(f"route {route.id}: no probe record")
+        else:
+            reasons.append(f"route {route.id}: probe record {record.run_id} did not pass gating")
+
+    return GateResult(not reasons, tuple(reasons))
+
+
+def _upsample_reason(route: AccessRoute, product: Product) -> str | None:
+    """Never upsample into the corpus (parent §4). A route may deliver
+    pixels finer than the product's own native resolution only when that
+    native resolution is itself already finer than the 1.0 m admission
+    floor - at exactly 1.0 m native (the coarsest admissible value),
+    delivering anything finer is fabricated resolution, not measured
+    detail, so it is refused even though the delivered value alone would
+    satisfy the [0.25, 1.0] admission range."""
+    native_min = product.native_gsd_m.min
+    if route.delivered_gsd_m < native_min and not (native_min < _MAX_ADMITTED_NATIVE_GSD_M):
+        return (f"route {route.id}: delivered_gsd_m {route.delivered_gsd_m} is finer than "
+               f"native_gsd_m {native_min}, and native is not itself finer than the "
+               f"{_MAX_ADMITTED_NATIVE_GSD_M} m admission floor - upsampling into the "
+               f"corpus is not permitted")
+    return None
 
 
 def release_ready(registry: Registry, source: Source, product: Product,
                   probe_store: ProbeStore, uses: Sequence[str]) -> GateResult:
     """A product is release-ready only when the legal gate passes for every
-    intended use AND at least one of its declared routes is usable. A
-    product declaring zero access routes has nothing to be usable through -
-    an empty collection is not a satisfied requirement, so it is refused
-    with an explicit reason rather than vacuously passing because no route
-    ever objected."""
+    intended use AND at least one of its declared routes is both usable
+    (`route_usable`) and not an upsample (`_upsample_reason`). A product
+    declaring zero access routes has nothing to be usable through - an
+    empty collection is not a satisfied requirement, so it is refused with
+    an explicit reason rather than vacuously passing because no route ever
+    objected."""
     legal = legal_gate(registry, product, uses)
 
-    route_results = [route_usable(r, probe_store, source.id, product.id)
-                     for r in product.access_routes]
+    route_results: list[GateResult] = []
+    for r in product.access_routes:
+        res = route_usable(r, probe_store, source.id, product.id)
+        upsample_reason = _upsample_reason(r, product)
+        if upsample_reason is not None:
+            res = GateResult(False, res.reasons + (upsample_reason,))
+        route_results.append(res)
+
     if not route_results:
-        route_reasons = [f"product {product.id}: no access routes declared"]
+        route_reasons: list[str] = [f"product {product.id}: no access routes declared"]
     elif any(r.ok for r in route_results):
         route_reasons = []
     else:
         route_reasons = [reason for r in route_results for reason in r.reasons]
 
-    reasons = legal.reasons + route_reasons
-    return GateResult(not reasons, reasons)
+    reasons = list(legal.reasons) + route_reasons
+    return GateResult(not reasons, tuple(reasons))
 
 
 def usable_products(registry: Registry, probe_store: ProbeStore,

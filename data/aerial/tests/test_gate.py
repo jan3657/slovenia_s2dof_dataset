@@ -45,8 +45,9 @@ def _route(rid="wms", verification="verified_2026-07-29", raster="wms_getmap",
                        raster={"driver": raster})
 
 
-def _product(routes=None, licence="lic@2026-07-29"):
-    return Product(id="prod", geometry="ortho", native_gsd_m={"min": 0.5, "max": 0.5},
+def _product(routes=None, licence="lic@2026-07-29", native_gsd_m=None):
+    return Product(id="prod", geometry="ortho",
+                   native_gsd_m=native_gsd_m or {"min": 0.5, "max": 0.5},
                    bands=["R", "G", "B"], bit_depth=8,
                    compression={"codec": "jpeg", "quality": 90, "lossy": True},
                    licence=licence,
@@ -261,3 +262,124 @@ def test_real_registry_only_the_verified_and_probed_route_is_usable(tmp_path):
 
     got = usable_products(reg, store, DEFAULT_USES)
     assert [(s.id, p.id) for s, p in got] == [("si_dof", "dof050")]
+
+
+# ── fix round 1 (Task 17 review): probe re-derivation ──────────────────────────
+def test_a_forged_route_probed_flag_with_no_checks_is_refused(tmp_path):
+    """`ProbeRecord.route_probed` is writer-supplied, unvalidated JSON on
+    disk - the gate must re-derive it via `compute_route_probed`, never
+    trust the stored flag. CRITICAL 2 in the round-1 review."""
+    store = ProbeStore(tmp_path)
+    store.write(ProbeRecord(run_id="forged", source_id="src", product_id="prod",
+                            route_id="wms", started_utc="2026-07-29T00:00:00Z",
+                            checks=[], route_probed=True))
+    r = route_usable(_route(), store, "src", "prod")
+    assert r.ok is False
+    assert "did not pass gating" in " ".join(r.reasons).lower()
+
+
+def test_a_forged_route_probed_flag_with_failing_checks_is_refused(tmp_path):
+    store = ProbeStore(tmp_path)
+    store.write(ProbeRecord(
+        run_id="forged2", source_id="src", product_id="prod", route_id="wms",
+        started_utc="2026-07-29T00:00:00Z",
+        checks=[CheckResult(name=n, status="fail") for n in GATING_CHECKS],
+        route_probed=True))
+    r = route_usable(_route(), store, "src", "prod")
+    assert r.ok is False
+    assert "did not pass gating" in " ".join(r.reasons).lower()
+
+
+def test_route_usable_does_not_reimplement_pending_as_a_string_comparison(probed_store):
+    """A verification value the schema now rejects at load time (a trailing
+    newline - see test_schema.py) must still be refused here even if
+    something ever hands the gate an unvalidated route object directly:
+    route_usable must derive "not usable" via compute_route_probed, not via
+    `route.verification == "pending"`, which diverges on this exact edge
+    case. CRITICAL 1 in the round-1 review."""
+    route = _route().model_copy(update={"verification": "pending\n"})
+    r = route_usable(route, probed_store, "src", "prod")
+    assert r.ok is False
+
+
+# ── fix round 1: legal_gate hardening ───────────────────────────────────────────
+def test_legal_gate_refuses_an_empty_uses_sequence():
+    """An empty `uses` must not be a way to bypass the rights check - the
+    same 'empty collection is not a satisfied requirement' hazard as an
+    empty access_routes list. IMPORTANT 3 in the round-1 review."""
+    reg = _registry()
+    r = legal_gate(reg, reg.sources[0].products[0], ())
+    assert r.ok is False
+    assert r.reasons
+
+
+def test_usable_products_refuses_everything_when_uses_is_empty(probed_store):
+    reg = _registry()
+    assert usable_products(reg, probed_store, ()) == []
+
+
+def test_legal_gate_blocks_a_stale_licence_snapshot_reference():
+    """`_registry()`'s licence `lic` has snapshot_id "lic@2026-07-29"; a
+    product pinned to an older snapshot of the same licence id must not
+    silently use today's rights matrix. IMPORTANT 4 in the round-1 review."""
+    reg = _registry()
+    stale_prod = _product(licence="lic@1999-01-01")
+    r = legal_gate(reg, stale_prod, DEFAULT_USES)
+    assert r.ok is False
+    assert "snapshot" in " ".join(r.reasons).lower()
+
+
+# ── fix round 1: never-upsample (IMPORTANT 5) ───────────────────────────────────
+def test_release_ready_refuses_upsampling_at_the_1m_admission_floor(probed_store):
+    """Never upsample into the corpus: at exactly native_gsd_m = 1.0 m (the
+    coarsest admissible native resolution), a route may not deliver pixels
+    finer than that - there is no genuine detail behind the extra
+    resolution. `_route()`'s delivered_gsd_m is 0.5, finer than 1.0."""
+    prod = _product(native_gsd_m={"min": 1.0, "max": 1.0},
+                    routes=[_route(verification="verified_2026-07-29")])
+    reg = _registry(product=prod)
+    src = reg.sources[0]
+    r = release_ready(reg, src, prod, probed_store, DEFAULT_USES)
+    assert r.ok is False
+    assert "upsampl" in " ".join(r.reasons).lower()
+
+
+def test_release_ready_permits_a_finer_delivered_gsd_when_native_is_already_sub_metre(
+        probed_store):
+    """When the product's own native resolution is already finer than the
+    1.0 m admission floor, a route delivering pixels finer than that native
+    value is a tolerated oversampled intermediate, not fabricated detail.
+    `_route()`'s delivered_gsd_m (0.5) is finer than native (0.6) here, but
+    native itself is already sub-metre."""
+    prod = _product(native_gsd_m={"min": 0.6, "max": 0.6},
+                    routes=[_route(verification="verified_2026-07-29")])
+    reg = _registry(product=prod)
+    src = reg.sources[0]
+    r = release_ready(reg, src, prod, probed_store, DEFAULT_USES)
+    assert r.ok is True
+
+
+# ── fix round 1: previously-untested refusal paths (IMPORTANT 6) ───────────────
+def test_legal_gate_reason_for_a_use_not_in_rights():
+    reg = _registry()
+    r = legal_gate(reg, reg.sources[0].products[0], ("some_future_use",))
+    assert r.ok is False
+    joined = " ".join(r.reasons)
+    assert "some_future_use" in joined and "not declared" in joined
+
+
+def test_legal_gate_blocks_an_unresolvable_licence_reference():
+    reg = _registry()
+    ghost_prod = _product(licence="ghost@2026-07-29")
+    r = legal_gate(reg, ghost_prod, DEFAULT_USES)
+    assert r.ok is False
+    assert "does not resolve" in " ".join(r.reasons).lower()
+
+
+def test_legal_gate_blocks_conditional_with_condition_satisfied_explicitly_false():
+    reg = _registry(rights=_rights(train_research={
+        "decision": "conditional", "condition": "attribution in-product",
+        "condition_satisfied": False, "evidence": ["ev_x"]}))
+    r = legal_gate(reg, reg.sources[0].products[0], ("train_research",))
+    assert r.ok is False
+    assert "condition" in " ".join(r.reasons).lower()
