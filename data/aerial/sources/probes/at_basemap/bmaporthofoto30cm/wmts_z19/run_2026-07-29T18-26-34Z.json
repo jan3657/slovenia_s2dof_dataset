@@ -1,0 +1,347 @@
+{
+  "checks": [
+    {
+      "detail": "1 distinct byte-payload(s) across 3 fetches of the same URL",
+      "metrics": {
+        "bytes_per_fetch": [
+          13469,
+          13469,
+          13469
+        ],
+        "distinct_hashes": 1,
+        "elapsed_s": [
+          0.28259626901126467,
+          0.09745569500955753,
+          0.11880077500245534
+        ],
+        "hashes": [
+          "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
+          "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
+          "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0"
+        ],
+        "identical_bytes": true
+      },
+      "name": "cache_behaviour",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "bytes": 40407,
+        "km2_per_hour": 126.49081267688304,
+        "mb_per_s": 0.08099985594769787,
+        "seconds": 0.49885273902327754
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "band_std": [
+          42.26349449479386,
+          34.55501848780281,
+          29.760360040258696
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "dark_fraction": 0.0,
+        "mean": 93.84392929077148,
+        "saturated_fraction": 5.086263020833333e-06,
+        "std": 36.23123232147591
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "mean PSNR 30.19 dB, mean SSIM 0.9711 over 3/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
+      "metrics": {
+        "by_aoi": {
+          "alpine_innsbruck": {
+            "aoi": "alpine_innsbruck",
+            "ok": true,
+            "psnr_db": 23.90702878431787,
+            "shape": [
+              53,
+              54,
+              3
+            ],
+            "ssim": 0.9323214991396436,
+            "target_crs": "EPSG:32632",
+            "target_gsd_m": 1.0,
+            "z_coarse": 17,
+            "z_fine": 19
+          },
+          "rural_burgenland": {
+            "aoi": "rural_burgenland",
+            "ok": true,
+            "psnr_db": 33.67842437980765,
+            "shape": [
+              52,
+              52,
+              3
+            ],
+            "ssim": 0.9929267131460917,
+            "target_crs": "EPSG:32633",
+            "target_gsd_m": 1.0,
+            "z_coarse": 17,
+            "z_fine": 19
+          },
+          "urban_vienna": {
+            "aoi": "urban_vienna",
+            "ok": true,
+            "psnr_db": 32.9723034843226,
+            "shape": [
+              52,
+              52,
+              3
+            ],
+            "ssim": 0.9880069047870605,
+            "target_crs": "EPSG:32633",
+            "target_gsd_m": 1.0,
+            "z_coarse": 17,
+            "z_fine": 19
+          }
+        },
+        "mean_psnr_db": 30.185918882816043,
+        "mean_ssim": 0.9710850390242652
+      },
+      "name": "fidelity_z19_vs_z17",
+      "status": "pass"
+    },
+    {
+      "detail": "mean PSNR 48.97 dB, mean SSIM 0.9996 over 1/3 AOI(s) - relationship between two rendered levels only, see fidelity_caveat",
+      "metrics": {
+        "by_aoi": {
+          "alpine_innsbruck": {
+            "aoi": "alpine_innsbruck",
+            "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/367698/557463.jpeg",
+            "ok": false,
+            "target_gsd_m": 1.0,
+            "z_coarse": 19,
+            "z_fine": 20
+          },
+          "rural_burgenland": {
+            "aoi": "rural_burgenland",
+            "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/365195/572435.jpeg",
+            "ok": false,
+            "target_gsd_m": 1.0,
+            "z_coarse": 19,
+            "z_fine": 20
+          },
+          "urban_vienna": {
+            "aoi": "urban_vienna",
+            "ok": true,
+            "psnr_db": 48.971718616358174,
+            "shape": [
+              26,
+              26,
+              3
+            ],
+            "ssim": 0.9996043084793491,
+            "target_crs": "EPSG:32633",
+            "target_gsd_m": 1.0,
+            "z_coarse": 19,
+            "z_fine": 20
+          }
+        },
+        "mean_psnr_db": 48.971718616358174,
+        "mean_ssim": 0.9996043084793491
+      },
+      "name": "fidelity_z19_vs_z20",
+      "status": "pass"
+    },
+    {
+      "detail": "every sampled level carries a watermark",
+      "metrics": {
+        "by_level": {
+          "17": true,
+          "19": true
+        },
+        "clean_levels": [],
+        "scores": {
+          "17:rural": 0.20925140380859375,
+          "17:urban": 0.6829109191894531,
+          "19:alpine": 0.24853897094726562,
+          "19:rural": 0.2510871887207031,
+          "19:urban": 0.2749137878417969
+        }
+      },
+      "name": "watermark_by_level",
+      "status": "fail"
+    },
+    {
+      "detail": "PROVISIONAL: detect_watermark's lattice statistic is known, by independent review, not to reliably separate a genuine flight-year watermark from ordinary periodic aerial ground content. A corrected statistic and threshold are being developed in a concurrent, unmerged rework (branch sdd/t14fix) and were not available for this run. A 'fail' on a rural or built-up AOI here may reflect terrain rather than a watermark; a 'pass' alone does not certify z19 clean. Raw per-level, per-AOI scores (see the sibling watermark_by_level check's 'scores' metric) are recorded so this verdict can be re-evaluated against a corrected detector or threshold without re-running the probe.",
+      "metrics": {
+        "scores": {
+          "17:rural": 0.20925140380859375,
+          "17:urban": 0.6829109191894531,
+          "19:alpine": 0.24853897094726562,
+          "19:rural": 0.2510871887207031,
+          "19:urban": 0.2749137878417969
+        },
+        "threshold": 0.012
+      },
+      "name": "watermark_provisional_note",
+      "status": "skip"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "Route left at verification: pending in registry.yaml (unedited by this run); route_quality remains unset. Reasons: watermark_by_level does not report z19 clean; the watermark verdict is provisional (see watermark_provisional_note) and must not, on its own, certify z19 clean - promotion is withheld regardless of the other conditions until the detector is corrected",
+      "metrics": {
+        "cache_stable": true,
+        "watermark_clean_z19": false
+      },
+      "name": "promotion_decision",
+      "status": "skip"
+    },
+    {
+      "detail": "z19 and z17 are both rendered JPEG pyramid levels derived from the same 0.29 m source. Comparing them establishes their relationship to each other, not to the original imagery, which basemap.at does not publish. No claim that z19 downsampling improves fidelity is supported by this measurement.",
+      "metrics": {
+        "cache": {
+          "bytes_per_fetch": [
+            13469,
+            13469,
+            13469
+          ],
+          "distinct_hashes": 1,
+          "elapsed_s": [
+            0.28259626901126467,
+            0.09745569500955753,
+            0.11880077500245534
+          ],
+          "hashes": [
+            "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
+            "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0",
+            "b40b983211e05b9e852f97b17bae156ac00f7133947fda840715641a21cc2fb0"
+          ],
+          "identical_bytes": true
+        },
+        "ground_res_z19_m": {
+          "alpine_innsbruck": 0.20263951000940114,
+          "rural_burgenland": 0.20040930288152528,
+          "urban_vienna": 0.19898283465301028
+        },
+        "level_compare": {
+          "alpine_innsbruck": {
+            "z19_vs_z17": {
+              "aoi": "alpine_innsbruck",
+              "ok": true,
+              "psnr_db": 23.90702878431787,
+              "shape": [
+                53,
+                54,
+                3
+              ],
+              "ssim": 0.9323214991396436,
+              "target_crs": "EPSG:32632",
+              "target_gsd_m": 1.0,
+              "z_coarse": 17,
+              "z_fine": 19
+            },
+            "z19_vs_z20": {
+              "aoi": "alpine_innsbruck",
+              "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/367698/557463.jpeg",
+              "ok": false,
+              "target_gsd_m": 1.0,
+              "z_coarse": 19,
+              "z_fine": 20
+            }
+          },
+          "rural_burgenland": {
+            "z19_vs_z17": {
+              "aoi": "rural_burgenland",
+              "ok": true,
+              "psnr_db": 33.67842437980765,
+              "shape": [
+                52,
+                52,
+                3
+              ],
+              "ssim": 0.9929267131460917,
+              "target_crs": "EPSG:32633",
+              "target_gsd_m": 1.0,
+              "z_coarse": 17,
+              "z_fine": 19
+            },
+            "z19_vs_z20": {
+              "aoi": "rural_burgenland",
+              "error": "HTTPError: 404 Client Error: Not Found for url: https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/20/365195/572435.jpeg",
+              "ok": false,
+              "target_gsd_m": 1.0,
+              "z_coarse": 19,
+              "z_fine": 20
+            }
+          },
+          "urban_vienna": {
+            "z19_vs_z17": {
+              "aoi": "urban_vienna",
+              "ok": true,
+              "psnr_db": 32.9723034843226,
+              "shape": [
+                52,
+                52,
+                3
+              ],
+              "ssim": 0.9880069047870605,
+              "target_crs": "EPSG:32633",
+              "target_gsd_m": 1.0,
+              "z_coarse": 17,
+              "z_fine": 19
+            },
+            "z19_vs_z20": {
+              "aoi": "urban_vienna",
+              "ok": true,
+              "psnr_db": 48.971718616358174,
+              "shape": [
+                26,
+                26,
+                3
+              ],
+              "ssim": 0.9996043084793491,
+              "target_crs": "EPSG:32633",
+              "target_gsd_m": 1.0,
+              "z_coarse": 19,
+              "z_fine": 20
+            }
+          }
+        }
+      },
+      "name": "fidelity_caveat",
+      "status": "skip"
+    }
+  ],
+  "product_id": "bmaporthofoto30cm",
+  "route_id": "wmts_z19",
+  "route_probed": false,
+  "run_id": "run_2026-07-29T18-26-34Z",
+  "source_id": "at_basemap",
+  "started_utc": "2026-07-29T18:26:42Z"
+}
