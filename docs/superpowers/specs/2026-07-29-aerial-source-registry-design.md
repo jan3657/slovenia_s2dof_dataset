@@ -35,8 +35,13 @@ Two decisions in this design deviate from `Sd35l_aerial_dataset_v1.1.md` and req
   record is stored instead (§7.3), so a future 0.25 m cut is cheaper than a full
   re-ingest but is not free.
 - **§3's "morphological neighbours" block cannot be composed as written.** Croatia and
-  Hungary are excluded on licence grounds (§5.3). The block is re-composed from
-  Slovenia, Austria, Switzerland and NE Italy. See §5.4.
+  Hungary are excluded on licence grounds (§5.5). The block is re-composed from
+  Slovenia, Austria, Switzerland and NE Italy. See §5.6.
+
+**Status: reconciled.** Both changes are now carried in `Sd35l_aerial_dataset_v1.2.md`,
+alongside two further changes this design implies — the native/delivered GSD distinction
+(§5.1) and the route-and-level restatement of the §9 watermark rule (§5.7). The two
+specifications no longer conflict.
 
 ---
 
@@ -115,12 +120,18 @@ Product-level required fields:
 | Field | Notes |
 |---|---|
 | `geometry` | `ortho` \| `true_ortho` \| `rendered_mosaic` \| `frame` |
-| `gsd_m` | `{min, max}` — a range, because real products vary by terrain |
+| `native_gsd_m` | `{min, max}` — true GSD of the source imagery. A range, because real products vary by terrain. **Admission to the 0.25–1.0 m rule binds on this.** |
 | `bands`, `bit_depth` | declared, and verified by probe |
 | `compression` | `{codec, quality, lossy}` — at source, not in transit |
 | `licence` | ref of the form `<licence_id>@<snapshot_date>` |
 | `training_suitability` | `{rating, reasons[]}` — `preferred` \| `good` \| `fallback` \| `unsuitable` |
 | `acquisition` | see §9 |
+
+Route-level required field:
+
+| Field | Notes |
+|---|---|
+| `delivered_gsd_m` | the grid this route actually delivers on. May be **finer** than `native_gsd_m` (tile pyramid oversampling) or coarser. Recorded per crop; never used for admission. A route delivering an upsampled intermediate is permitted only when `native_gsd_m` is still finer than 1.0 m, so the 1 m output remains a genuine downsample of real information. |
 
 ### 5.2 Composable drivers
 
@@ -149,11 +160,11 @@ evidence record.
 | LINZ `nz-imagery` | 0.05–0.5 m | CC-BY-4.0 | `stac` + `s3(none)` + `cog` | ap-southeast-2, no-sign-request; **lossy WEBP overviews** |
 | swisstopo SWISSIMAGE 10cm | 0.10 / 0.25 m | custom swisstopo OGD | `stac` + `https` + `cog` | JPEG95 at source; some vintages carry Planet attribution |
 | ES PNOA (6 products) | 0.10–0.50 m | Orden FOM/2807/2015 | `http_catalogue` + `https` + `cog` | MTN25 and MTN50-8×8 sheet cuts |
-| SI DOF `DOF025`/`DOF050` | 0.25 / 0.5 m | CC-BY-4.0 | `ogc_wms_caps` + `https` + `wms_getmap` | D96/TM (EPSG:3794); WMS route already proven in `data/slovenia/build_pair.py` |
+| SI DOF `DOF050` | 0.5 m | CC-BY-4.0 | `ogc_wms_caps` + `https` + `wms_getmap` | D96/TM (EPSG:3794); WMS route already proven in `data/slovenia/build_pair.py`. Individual JGP downloads confirmed for this product; larger areas via NNP (requires SI-PASS + certificate) |
 | NL PDOK luchtfoto RGB | 0.08 winter / 0.25 summer | CC-BY-4.0 | `ogc_wmts_caps` + `https` + `wmts_tile` | PDOK offers **no bulk download**; bulk only via opendata.beeldmateriaal.nl |
 | DE Hessen DOP20 | 0.2 m | `dl-de/zero-2.0` | `http_catalogue` + `https` + `geotiff` | |
 | DE Bayern DOP20 | 0.2 m | CC-BY-4.0 | `http_catalogue` + `https` + `geotiff` | true-ortho since 2018 |
-| AT basemap.at ORTHOFOTO | 0.29 / 0.15 m | CC-BY-4.0 (OGD Austria) | `ogc_wmts_caps` + `https` + `wmts_tile` | EPSG:3857 rendered cache; **year-of-flight watermark** — conflicts with §9 of the parent spec |
+| AT basemap.at `bmaporthofoto30cm` | 0.29 / 0.15 m native | CC-BY-4.0 (OGD Austria) | `ogc_wmts_caps` + `https` + `wmts_tile`, **level 19 only** | EPSG:3857 rendered cache. Watermark at z17–z18, **clean at z19–z20** — probed, see §5.7 |
 | ESA WorldCover (stratification) | 10 m | CC-BY-4.0 | `s3_prefix_listing` + `s3(none)` + `cog` | v100 (2020), v200 (2021); separate `stratification_sources` block |
 
 ### 5.4 Pending — recorded, not usable
@@ -163,7 +174,10 @@ Claims below are **unverified**. They are registry entries with
 
 | Candidate | What is unverified |
 |---|---|
-| SI DOF `jgp_bulk` route | Whether JGP exposes any non-interactive endpoint; area limits; automation feasibility. Known: no registration, TIFF, D96/TM. **Hypothetical route — must not be encoded as usable.** |
+| SI DOF `DOF025` (0.25 m) | Product exists and is documented; **its own JGP availability, area limits and format are not confirmed**. Do not assume it follows `DOF050`. |
+| SI DOF `DOF050IR` (NIR) | Documented product. Out of V1 scope (parent §13 excludes NIR) and separately blocked — see `dof050ir-nir-source-blocker`. Recorded, not planned. |
+| SI DOF non-interactive access | Whether JGP or NNP exposes **any** scriptable endpoint. Confirmed: JGP serves individual `DOF050` downloads without registration; NNP handles larger orders but requires SI-PASS and a digital certificate. **Whether either can be automated is unverified.** |
+| SI DOF `jgp_bulk` route | **Hypothetical.** Encoded with `verification: pending` and cannot reach `route_probed`. The verified WMS route is the only usable SI route today. |
 | FR IGN BD ORTHO | Licence is Etalab 2.0, but geoservices.ign.fr closed 2026-03-26; the cartes.gouv.fr replacement endpoint and its download API are unverified |
 | DE NRW DOP | Licence instrument believed dl-de/zero; not confirmed against NRW documentation |
 | IT FVG / Veneto | WMS endpoints exist; licence entirely unverified |
@@ -185,6 +199,61 @@ from Slovenia (~20k km²), Austria (~84k), Switzerland (~41k) and NE Italy (~26k
 licence verification) — about 171k km² of candidate area, so roughly 30% sampling
 density. Alpine, Pannonian-fringe and N-Adriatic/Karst morphologies all remain
 reachable; the named countries change, the morphological target does not.
+
+### 5.7 Austria — probe result, 2026-07-29
+
+Austria was provisionally excluded on a watermark claim taken from provider prose. That
+claim was tested against real pixels and is **wrong as stated**; Austria is admissible.
+
+Probed: `bmaporthofoto30cm`, WMTS `google3857` (levels 0–20), JPEG, over Vienna centre
+(48.2082, 16.3738) and rural Burgenland (47.84, 16.53), 4×4 tile mosaics per level.
+
+| Level | Ground res @ lat 48.2 | Watermark | Median tile bytes |
+|---|---|---|---|
+| z17 | 0.796 m/px | **present** — "2024" repeated | 18,904 |
+| z18 | 0.398 m/px | **present** — "2024" repeated | 15,625 |
+| z19 | 0.199 m/px | **absent** | 14,301 |
+| z20 | 0.0995 m/px | **absent** | 10,156 |
+
+Rural Burgenland at z19 is also watermark-free, so the property is not urban-only.
+Alpine coverage at z19 confirmed present (Grossglockner, Innsbruck).
+
+**Consequence for route selection.** The level whose ground resolution naturally suits a
+1 m output is z17 (0.796 m) — and z17 is watermarked. The usable route is therefore
+**z19**, area-downsampled ~5.07× to 1.0 m. This is both compliant and *higher quality*
+than z17 would have been, because it averages more samples per output pixel.
+
+Cost: ~441 tiles per 1024²@1 m crop, ≈6.2 MB per crop. For a plausible ~25,000 km²
+Austrian contribution that is ≈143 GB of transfer — acceptable.
+
+Note `native_gsd_m` is 0.29 m (0.15 m in detail areas) while z19 delivers 0.199 m/px, so
+the route delivers an **oversampled** intermediate. Permitted, because native GSD remains
+finer than 1.0 m and the final product is still a genuine downsample (§5.1).
+
+Two caveats recorded against the route:
+
+- The provider page states an update cycle of "annual, last update 15.09.2021", but the
+  probed imagery is watermarked 2024. **Provider prose is unreliable; the probe is
+  authoritative.** Acquisition date must come from §9 machinery, not this page.
+- The offline product (`ESRI Compact Cache`, `MBTiles`) is the **same rendered pyramid**,
+  not original imagery. It offers no fidelity advantage over the online route — only
+  different packaging. It is recorded as an alternative transport, not a better source.
+
+### 5.8 Environment findings from probing
+
+Two facts about this environment, discovered while probing, that the harness must handle:
+
+- **Python's SSL trust store differs from curl's here.** `urllib` failed every request
+  with `CERTIFICATE_VERIFY_FAILED` while `curl` succeeded against the same hosts. The
+  harness must configure an explicit CA bundle (`certifi` / `REQUESTS_CA_BUNDLE`) rather
+  than rely on defaults.
+- **Backend rotation is not uniformly reachable.** `maps.wien.gv.at` succeeded;
+  `maps2.wien.gv.at` returned `503` *from the proxy*. Routes advertising multiple backend
+  hosts must pin one and treat sibling-host failures as an environment property, not a
+  source failure.
+
+Neither affects the `s2-proxy-cog-blocker` question, which concerns multi-MB range
+requests and remains untested. Small-object HTTPS through the proxy works.
 
 ---
 
@@ -329,7 +398,8 @@ One probe run per `(product, route)`. Each check emits pass / fail / skip with e
 | `reproducibility` | see §8.4 |
 | `metadata_completeness` | acquisition date retrievable at the level §9 requires |
 | `throughput` | bytes and wall time → km²/hour, feeds feasibility |
-| `qc_smoke` | parent §9 rejection checks on the probe crop — borders, watermark, seam |
+| `watermark_by_level` | for pyramid routes: sample **every** candidate level, in **both** urban and rural AOIs, and record watermark presence per level. Watermarks are a route-and-level property (§5.7), so a source is rejected only if the level actually used fails |
+| `qc_smoke` | remaining parent §9 rejection checks on the probe crop — borders, seams, haze |
 
 ### 8.2 Overview fidelity gates the bandwidth optimisation
 
@@ -413,7 +483,9 @@ verbatim `quote`, `retrieved_on`, `sha256` and an archived snapshot. Required at
 | `ev_naip_pd_01` | NAIP licence is "Public Domain with Attribution", not CC0 |
 | `ev_naip_rp_01` | all three NAIP buckets are requester-pays, us-west-2 |
 | `ev_bkg_closed_01` | BKG DOP20 licensed to third parties via ZSGT/AdV fee schedules |
-| `ev_basemap_wm_01` | basemap.at ORTHOFOTO carries a year-of-flight watermark |
+| `ev_basemap_wm_01` | basemap.at `bmaporthofoto30cm` watermark present z17–z18, absent z19–z20 — **probe evidence** (stitched mosaics, urban + rural), supersedes provider prose |
+| `ev_basemap_offline_01` | basemap.at offline product is ESRI Compact Cache / MBTiles — same rendered pyramid, not original imagery |
+| `ev_si_jgp_01` | JGP serves individual DOF050 downloads without registration; NNP requires SI-PASS + digital certificate |
 | `ev_swisstopo_planet_01` | swisstopo attribution exception for Planet-derived material |
 | `ev_pdok_nobulk_01` | PDOK serves web services only; bulk via opendata.beeldmateriaal.nl |
 | `ev_si_ccby_01` | SI orthophoto published CC-BY-4.0 per podatki.gov.si |
@@ -465,10 +537,24 @@ terabytes move rather than after.
 
 ## 13. Open questions
 
-1. Does JGP expose any non-interactive download endpoint for SI DOF, or is the WMS route
-   the only automatable one? (§5.4)
-2. What replaces geoservices.ign.fr for programmatic BD ORTHO download on cartes.gouv.fr?
-3. Does the basemap.at watermark appear in the ORTHOFOTO raster itself or only in a
-   separate overlay layer? Determines whether Austria is usable at all under parent §9.
-4. Are `redistribute_weights` and `redistribute_model_outputs` to be resolved per-source
-   by review, or set to a single conservative project-wide policy?
+No question below can block Phase 0: each is either closed, or deferred behind a default
+that cannot reach `release_ready`.
+
+### Closed
+
+| # | Question | Resolution |
+|---|---|---|
+| 3 | Is the basemap.at watermark in the raster or a separate overlay? | **Closed.** In the raster, at levels z17–z18 only; z19–z20 are clean in both urban and rural samples (§5.7). Austria is admissible via the z19 route. Original claim that it spanned z17–z20 was provider prose and is wrong. |
+| 5 | Does the parent spec conflict with this design? | **Closed.** Reconciled in `Sd35l_aerial_dataset_v1.2.md` — native archive withdrawn, neighbour block re-composed, route provenance required, watermark rule restated as route-and-level. |
+
+### Deferred, with a safe default
+
+| # | Question | Default until answered |
+|---|---|---|
+| 1 | Can SI DOF `DOF050` be fetched non-interactively via JGP, and does `DOF025` behave the same? | `jgp_bulk` stays `verification: pending` and cannot be selected. The **verified WMS route** is the only usable SI route. `DOF025` and `DOF050IR` are recorded but not planned. Corpus impact: none — SI is reachable today at 0.5 m, which is within the 0.25–1.0 m admission band. |
+| 2 | What replaces geoservices.ign.fr for programmatic BD ORTHO download? | France stays `verification: pending` and contributes **zero** km² to the plan. Impact: the "rest of Europe" 30% block loses its single largest candidate (~552k km²), but ES PNOA (~506k), DE Hessen/Bayern and NL PDOK cover the 78,600 km² needed without it. Not load-bearing. |
+| 4 | Are weights/output rights resolved per-source or by one project-wide policy? | Both stay `unknown` for every source, which **blocks those two uses only** (§6.3–6.4). Training and internal use are unaffected. No corpus decision depends on this until release, so it is deferred to a licence review rather than guessed now. |
+| 6 | Does the proxy handle multi-MB COG range requests? (`s2-proxy-cog-blocker`) | **Untested — small-object HTTPS works, ranges do not imply.** No source is assumed COG-fetchable. The first Phase 0 probe is NAIP over S3 precisely to settle this. If it fails, NAIP, PNOA, LINZ and swisstopo all need a fallback transport, and the feasibility report must say so before any bulk fetching starts. |
+
+Question 6 is the only one whose answer could materially reshape the plan, which is why
+it is the first probe run rather than a background concern.
