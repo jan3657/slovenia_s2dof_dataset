@@ -3,7 +3,10 @@
 Two environment facts are baked in (design §5.8): the CA bundle is always
 certifi's, because this environment's Python default trust store fails where
 curl succeeds; and a route may pin a single backend host, because sibling
-hosts can 503 at the proxy while the canonical host works.
+hosts can 503 at the proxy while the canonical host works. ``gdal_env``
+carries the certifi CA bundle into GDAL's own HTTP stack too (``/vsicurl/``
+reads do not go through ``requests``, so ``verify=`` alone does not cover
+them) - the same environment fact, applied on the GDAL side.
 """
 from __future__ import annotations
 
@@ -24,6 +27,10 @@ class HttpsTransport:
             return href
         parts = urlsplit(href)
         return urlunsplit((parts.scheme, self.host_pin, parts.path, parts.query, parts.fragment))
+
+    def gdal_env(self) -> dict[str, str]:
+        bundle = certifi.where()
+        return {"GDAL_HTTP_CAINFO": bundle, "CURL_CA_BUNDLE": bundle}
 
     def get(self, href: str, *, byte_range: tuple[int, int] | None = None,
             timeout: float = 60.0) -> bytes:

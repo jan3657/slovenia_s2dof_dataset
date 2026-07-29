@@ -81,6 +81,15 @@ def test_https_open_path_applies_the_host_pin():
         "/vsicurl/https://maps.wien.gv.at/y.tif"
 
 
+def test_https_gdal_env_uses_the_certifi_ca_bundle():
+    """GDAL's own HTTP stack (used for /vsicurl/ reads) does not go through
+    ``requests``, so ``verify=certifi.where()`` alone does not cover it -
+    this is the GDAL-side equivalent of test_https_uses_certifi_ca_bundle."""
+    env = HttpsTransport().gdal_env()
+    assert env["GDAL_HTTP_CAINFO"] == certifi.where()
+    assert env["CURL_CA_BUNDLE"] == certifi.where()
+
+
 def test_s3_open_path_is_a_vsis3_path():
     assert S3Transport().open_path("s3://naip-visualization/x/y.tif") == \
         "/vsis3/naip-visualization/x/y.tif"

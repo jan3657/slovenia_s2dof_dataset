@@ -44,7 +44,6 @@ def test_registry_passes_kwargs_through():
     assert d.auth == "requester_pays"
 
 
-@pytest.mark.xfail(reason="CogRaster lands in Task 10", raises=ModuleNotFoundError)
 def test_registry_returns_a_real_driver_for_implemented_raster_names():
     d = get_driver("raster", "cog")
     assert d.name == "cog"
