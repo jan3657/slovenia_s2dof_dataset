@@ -1,0 +1,337 @@
+{
+  "checks": [
+    {
+      "detail": "HTTPS GET to https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0 succeeded, 11017 bytes, parsed as WMS_Capabilities",
+      "metrics": {
+        "bytes": 11017,
+        "endpoint": "https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "WMS capabilities parsed from https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows; layer 'DOF5' declared with CRS ['EPSG:3794', 'CRS:84']",
+      "metrics": {
+        "crs_declared_for_layer": [
+          "EPSG:3794",
+          "CRS:84"
+        ],
+        "endpoint": "https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows",
+        "layers": [
+          "DOF5"
+        ]
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: ",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          256,
+          256,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: band_std [61.100284673949, 55.6469559774678, 48.3258165550251]",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "band_std": [
+          61.100284673949,
+          55.6469559774678,
+          48.3258165550251
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: mean 121.64385477701823",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "dark_fraction": 0.0,
+        "mean": 121.64385477701823,
+        "saturated_fraction": 0.001251220703125,
+        "std": 55.29220600057389
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_prekmurje: ",
+      "metrics": {
+        "aoi": "rural_prekmurje",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          256,
+          256,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_prekmurje: band_std [40.91996877823538, 24.960283226625638, 21.62151492396951]",
+      "metrics": {
+        "aoi": "rural_prekmurje",
+        "band_std": [
+          40.91996877823538,
+          24.960283226625638,
+          21.62151492396951
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_prekmurje: mean 117.21951293945312",
+      "metrics": {
+        "aoi": "rural_prekmurje",
+        "dark_fraction": 0.0,
+        "mean": 117.21951293945312,
+        "saturated_fraction": 0.0,
+        "std": 30.616373999469666
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_kranjska_gora: ",
+      "metrics": {
+        "aoi": "alpine_kranjska_gora",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          256,
+          256,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_kranjska_gora: band_std [45.38228235314338, 38.96235542260775, 35.82429317161209]",
+      "metrics": {
+        "aoi": "alpine_kranjska_gora",
+        "band_std": [
+          45.38228235314338,
+          38.96235542260775,
+          35.82429317161209
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_kranjska_gora: mean 167.37378946940103",
+      "metrics": {
+        "aoi": "alpine_kranjska_gora",
+        "dark_fraction": 0.0,
+        "mean": 167.37378946940103,
+        "saturated_fraction": 0.0017801920572916667,
+        "std": 40.43839002880824
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: response corners matched the requested bbox within tolerance; response CRS EPSG:3794 (matches requested EPSG:3794)",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "band4_mean": 255.0,
+        "band4_std": 0.0,
+        "crs_honoured": true,
+        "max_corner_delta_m": 2.894666977226734e-07,
+        "measured_gsd_m": 0.5,
+        "nodata": 0.0,
+        "requested_crs": "EPSG:3794",
+        "response_crs": "EPSG:3794",
+        "shape": [
+          256,
+          256,
+          4
+        ],
+        "transform": [
+          0.5,
+          0.0,
+          461696.738745,
+          0.0,
+          -0.5,
+          102082.971867
+        ]
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_prekmurje: response corners matched the requested bbox within tolerance; response CRS EPSG:3794 (matches requested EPSG:3794)",
+      "metrics": {
+        "aoi": "rural_prekmurje",
+        "band4_mean": 255.0,
+        "band4_std": 0.0,
+        "crs_honoured": true,
+        "max_corner_delta_m": 1.8009450286626816e-07,
+        "measured_gsd_m": 0.5,
+        "nodata": 0.0,
+        "requested_crs": "EPSG:3794",
+        "response_crs": "EPSG:3794",
+        "shape": [
+          256,
+          256,
+          4
+        ],
+        "transform": [
+          0.5,
+          0.0,
+          589313.773584,
+          0.0,
+          -0.5,
+          168670.18791
+        ]
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_kranjska_gora: response corners matched the requested bbox within tolerance; response CRS EPSG:3794 (matches requested EPSG:3794)",
+      "metrics": {
+        "aoi": "alpine_kranjska_gora",
+        "band4_mean": 255.0,
+        "band4_std": 0.0,
+        "crs_honoured": true,
+        "max_corner_delta_m": 4.291650839149952e-07,
+        "measured_gsd_m": 0.5,
+        "nodata": 0.0,
+        "requested_crs": "EPSG:3794",
+        "response_crs": "EPSG:3794",
+        "shape": [
+          256,
+          256,
+          4
+        ],
+        "transform": [
+          0.5,
+          0.0,
+          406704.494465,
+          0.0,
+          -0.5,
+          150084.264866
+        ]
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "requested CRS=EPSG:3794 for every AOI; server-embedded response CRS observed: {'urban_ljubljana': 'EPSG:3794', 'rural_prekmurje': 'EPSG:3794', 'alpine_kranjska_gora': 'EPSG:3794'}. Capabilities separately advertise layer 'DOF5''s own CRS list as ['EPSG:3794', 'CRS:84'] - note this does NOT include EPSG:4326, even though the parent WMS service-level CRS list does.",
+      "metrics": {
+        "by_aoi": {
+          "alpine_kranjska_gora": "EPSG:3794",
+          "rural_prekmurje": "EPSG:3794",
+          "urban_ljubljana": "EPSG:3794"
+        },
+        "layer_declared_crs": [
+          "EPSG:3794",
+          "CRS:84"
+        ]
+      },
+      "name": "crs_honoured",
+      "status": "pass"
+    },
+    {
+      "detail": "measured pixel size from server-embedded GeoTIFF transform, per AOI: [0.5, 0.5, 0.5] m, vs registry native_gsd_m=0.5 m and route delivered_gsd_m=0.5 m - server delivers at native resolution; no oversampling observed.",
+      "metrics": {
+        "by_aoi": [
+          {
+            "aoi": "urban_ljubljana",
+            "measured_gsd_m": 0.5
+          },
+          {
+            "aoi": "rural_prekmurje",
+            "measured_gsd_m": 0.5
+          },
+          {
+            "aoi": "alpine_kranjska_gora",
+            "measured_gsd_m": 0.5
+          }
+        ],
+        "delivered_gsd_m": 0.5,
+        "native_gsd_m": 0.5
+      },
+      "name": "delivered_vs_native_gsd",
+      "status": "pass"
+    },
+    {
+      "detail": "Single URL (urban_ljubljana, image/jpeg) refetched 3x: 0.053 s cold, then 0.053, 0.055 s warm (cache-warm, not distinct fetches). km2_per_hour uses ONE window's ground area (0.016384 km^2) - it is NOT a multi-window ingest rate, which a single-window cache probe cannot measure.",
+      "metrics": {
+        "bytes": 46263,
+        "km2_per_hour": 366.27956400459374,
+        "mb_per_s": 0.2872923358416158,
+        "seconds": 0.1610310969990678
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "60ac51abf778189e7c782848a3c6dd2ee3a65c9295db9a677b489a8fc5478220"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "service carries no usable date; external date table supplies it The DOF5 WMS itself carries no time dimension and no per-tile acquisition date (confirmed directly: GetCapabilities declares no temporal dimension for layer DOF5). Per-tile dates for this product are supplied entirely offline, external to this route, by the TTN5 sheet-name -> D96/TM grid formula in data/slovenia/metadata_dof.py, verified end-to-end against the GURS national date table (718/730 corpus tiles decode to existing dated sheets; the remainder correctly fall back to the CAS-cycle year). This check therefore passes on external_date_table=True, not on anything this WMS response itself declares.",
+      "metrics": {
+        "external_table": true,
+        "precision": "day"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "Measured directly, this WMS server's image/tiff and image/geotiff GetMap responses carry a 4th band even with TRANSPARENT=FALSE requested: band 4 is a constant, fully-opaque alpha channel (value 255, zero variance) in every AOI probed, not real sensor data. WmsGetMapRaster's fixed band-name tuple ('R', 'G', 'B', 'N') would label that band 'N' (near-infrared) purely because there are 4 bands - that would be a fabricated NIR claim, not a measurement: the registry declares bands: [R, G, B] for this product, and DOF050 is documented elsewhere in this repo (data/slovenia/metadata_dof.py) as RGB-only, with a separate 3-band false-colour product (DOF050IR, IR/R/G) existing but out of scope and not what this route serves. This harness therefore uses image/jpeg (the registry's declared codec) for the 3-band native_read/pixel_semantics/radiometry gating and measurement, and image/geotiff only where genuine server-embedded georeferencing is required (the georeferencing gating check and the crs_honoured / delivered_vs_native_gsd measurements below); per-AOI band-4 statistics from those geotiff fetches are recorded in this check's metrics.",
+      "metrics": {
+        "alpine_kranjska_gora": {
+          "band4_mean": 255.0,
+          "band4_std": 0.0,
+          "n_bands": 4
+        },
+        "rural_prekmurje": {
+          "band4_mean": 255.0,
+          "band4_std": 0.0,
+          "n_bands": 4
+        },
+        "urban_ljubljana": {
+          "band4_mean": 255.0,
+          "band4_std": 0.0,
+          "n_bands": 4
+        }
+      },
+      "name": "geotiff_band_count_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Watermark detection was deliberately NOT run for this route, for two independent reasons. First, the shipped detector is under repair and independently reviewed as unable to discriminate a watermark from ordinary terrain texture (see measure_austria.py's WATERMARK_PROVISIONAL_NOTE) - any verdict it produced would be void regardless of source. Second, and specific to this route: SI DOF is served as a WMS GetMap rendered on request straight from the national ortho mosaic (registry: geometry: ortho), not a pre-rendered slippy-tile pyramid with distinct cached zoom levels - basemap.at's z17-vs-z19 case, where the design doc records a watermark baked into some cached levels and not others, has no analogue here: there is no 'which rendered level' axis for a single WMS route to vary over. This is a statement that the question this detector targets does not arise the same way for this route, not a claim that the imagery is verified watermark-free in either direction.",
+      "metrics": {},
+      "name": "watermark_not_applicable",
+      "status": "skip"
+    }
+  ],
+  "product_id": "dof050",
+  "route_id": "gurs_wms",
+  "route_probed": true,
+  "run_id": "run_2026-07-29T21-24-36Z",
+  "source_id": "si_dof",
+  "started_utc": "2026-07-29T21:24:37Z"
+}
