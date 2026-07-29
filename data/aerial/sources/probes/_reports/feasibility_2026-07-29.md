@@ -16,13 +16,26 @@ Tier 1 target: **250,000 crops = 262,144 km²** of unique ground (1.048576 km² 
 
 Allow-only counts products whose every evaluated use is unconditionally `allow`. Total additionally counts products relying on a satisfied `conditional`. A block is UNMET when no gated product can supply its target.
 
+## Per-route throughput (design §12)
+
+Measured km²/hour comes from the latest probe record's passing `throughput` check. A route with no probe record, or none that measured throughput, reads **not measured** - never a bare 0, which would read as a real (if bad) measurement rather than the absence of one.
+
+| Route | Measured km²/hour | Hours to move the Tier 1 target |
+|---|---:|---:|
+| us_naip/naip_visualization/s3_cog | not measured | not measured |
+| us_naip/naip_analytic/s3_cog | not measured | not measured |
+| us_naip/naip_source/s3_geotiff | not measured | not measured |
+| si_dof/dof050/gurs_wms | not measured | not measured |
+| si_dof/dof050/jgp_bulk | not measured | not measured |
+| at_basemap/bmaporthofoto30cm/wmts_z19 | not measured | not measured |
+
 ## Products not yet release_ready
 
-- `us_naip/naip_visualization` — route s3_cog: verification is pending and can never be probed; route s3_cog: no probe record
-- `us_naip/naip_analytic` — route s3_cog: verification is pending and can never be probed; route s3_cog: no probe record
-- `us_naip/naip_source` — route s3_geotiff: verification is pending and can never be probed; route s3_geotiff: raster driver 'geotiff' is not implemented; route s3_geotiff: no probe record
-- `si_dof/dof050` — route gurs_wms: no probe record; route jgp_bulk: verification is pending and can never be probed; route jgp_bulk: discovery driver 'static_manifest' is not implemented; route jgp_bulk: raster driver 'geotiff' is not implemented; route jgp_bulk: no probe record
-- `at_basemap/bmaporthofoto30cm` — route wmts_z19: verification is pending and can never be probed; route wmts_z19: no probe record
+- `us_naip/naip_visualization` — route s3_cog: verification is pending and can never be probed
+- `us_naip/naip_analytic` — route s3_cog: verification is pending and can never be probed
+- `us_naip/naip_source` — route s3_geotiff: raster driver 'geotiff' is not implemented; route s3_geotiff: verification is pending and can never be probed
+- `si_dof/dof050` — route gurs_wms: no probe record; route jgp_bulk: discovery driver 'static_manifest' is not implemented; route jgp_bulk: raster driver 'geotiff' is not implemented; route jgp_bulk: verification is pending and can never be probed
+- `at_basemap/bmaporthofoto30cm` — route wmts_z19: verification is pending and can never be probed
 
 ## Pending candidates (recorded, not usable)
 
