@@ -19,6 +19,19 @@ GATING_CHECKS = ("reachability", "discovery", "native_read",
 FIDELITY_SAFE_PSNR_DB = 45.0
 FIDELITY_LOSSY_PSNR_DB = 30.0
 
+# Not specified by the brief - introduced in fix round 1 (review findings
+# IMPORTANT 2) so that check_radiometry's saturation/darkness measurement
+# actually gates the check, per design §8.1 ("radiometry: ... saturation
+# fraction; histogram sanity"). Chosen conservatively so that legitimate
+# high-contrast aerial imagery - a snow-covered AOI pushing much of the
+# frame toward white, or a deep shadowed valley pushing much of it toward
+# black - is not rejected; only a frame that is *majority* saturated or
+# crushed fails, which is the signature of a blank/error tile, a WMS
+# returning a solid-colour placeholder, or genuine severe over/under
+# exposure rather than of legitimate terrain content.
+MAX_SATURATED_FRACTION = 0.6
+MAX_DARK_FRACTION = 0.6
+
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -28,18 +41,18 @@ class CheckResult:
     metrics: dict = field(default_factory=dict)
 
 
-def psnr(a: np.ndarray, b: np.ndarray) -> float:
+def psnr(a: np.ndarray, b: np.ndarray, max_value: float = 255.0) -> float:
     a64, b64 = a.astype(np.float64), b.astype(np.float64)
     mse = float(np.mean((a64 - b64) ** 2))
     if mse == 0.0:
         return float("inf")
-    return 10.0 * float(np.log10((255.0 ** 2) / mse))
+    return 10.0 * float(np.log10((max_value ** 2) / mse))
 
 
-def ssim(a: np.ndarray, b: np.ndarray) -> float:
+def ssim(a: np.ndarray, b: np.ndarray, max_value: float = 255.0) -> float:
     """Global SSIM (single window). Sufficient for a route-level verdict."""
     a64, b64 = a.astype(np.float64).ravel(), b.astype(np.float64).ravel()
-    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    c1, c2 = (0.01 * max_value) ** 2, (0.03 * max_value) ** 2
     mu_a, mu_b = a64.mean(), b64.mean()
     va, vb = a64.var(), b64.var()
     cov = float(((a64 - mu_a) * (b64 - mu_b)).mean())
@@ -56,6 +69,10 @@ def check_native_read(read: NativeRead, *, expect_bands: int, expect_dtype: str,
     if str(read.pixels.dtype) != expect_dtype:
         return CheckResult("native_read", "fail",
                            f"declared dtype {expect_dtype}, decoded {read.pixels.dtype}")
+    if read.radiometry.nodata != expect_nodata:
+        return CheckResult("native_read", "fail",
+                           f"declared nodata {expect_nodata!r}, "
+                           f"decoded {read.radiometry.nodata!r}")
     return CheckResult("native_read", "pass",
                        metrics={"shape": list(read.pixels.shape),
                                 "dtype": str(read.pixels.dtype),
@@ -97,6 +114,14 @@ def check_radiometry(read: NativeRead) -> CheckResult:
     if float(px.std()) < 1e-6:
         return CheckResult("radiometry", "fail", "image has no variance",
                            {"saturated_fraction": sat, "dark_fraction": dark})
+    if sat > MAX_SATURATED_FRACTION:
+        return CheckResult("radiometry", "fail",
+                           f"saturated fraction {sat:.3f} exceeds {MAX_SATURATED_FRACTION}",
+                           {"saturated_fraction": sat, "dark_fraction": dark})
+    if dark > MAX_DARK_FRACTION:
+        return CheckResult("radiometry", "fail",
+                           f"dark fraction {dark:.3f} exceeds {MAX_DARK_FRACTION}",
+                           {"saturated_fraction": sat, "dark_fraction": dark})
     return CheckResult("radiometry", "pass",
                        metrics={"saturated_fraction": sat, "dark_fraction": dark,
                                 "mean": float(px.mean()), "std": float(px.std())})
@@ -108,7 +133,11 @@ def check_overview_fidelity(overview_read: NativeRead, full_read: NativeRead,
     if a.shape != b.shape:
         return CheckResult("overview_fidelity", "fail",
                            f"shape mismatch {a.shape} vs {b.shape}")
-    p, s = psnr(a, b), ssim(a, b)
+    # Derived from the declared bit depth rather than assumed to be 8-bit:
+    # an unguarded MAX=255 silently mis-scores non-8-bit imagery (e.g. a
+    # 16-bit NIR product) instead of failing loudly (fix round 1, IMPORTANT 3).
+    max_value = float(2 ** overview_read.radiometry.bit_depth - 1)
+    p, s = psnr(a, b, max_value), ssim(a, b, max_value)
     if p >= FIDELITY_SAFE_PSNR_DB:
         cls, status = "safe", "pass"
     elif p >= FIDELITY_LOSSY_PSNR_DB:
@@ -118,7 +147,7 @@ def check_overview_fidelity(overview_read: NativeRead, full_read: NativeRead,
     return CheckResult("overview_fidelity", status,
                        f"PSNR {p:.2f} dB, SSIM {s:.4f} -> {cls}",
                        {"psnr_db": p, "ssim": s, "classification": cls,
-                        "target_gsd_m": target_gsd_m})
+                        "target_gsd_m": target_gsd_m, "max_value": max_value})
 
 
 def check_reproducibility(current_hash: str, previous_hash: str | None,

@@ -5,21 +5,25 @@ whole suite runs offline.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 from data.aerial.probe.checks import (
-    GATING_CHECKS, check_georeferencing, check_metadata_completeness,
-    check_native_read, check_overview_fidelity, check_pixel_semantics,
-    check_radiometry, check_reproducibility, check_throughput, psnr, ssim,
+    FIDELITY_LOSSY_PSNR_DB, FIDELITY_SAFE_PSNR_DB, GATING_CHECKS,
+    MAX_DARK_FRACTION, MAX_SATURATED_FRACTION, check_georeferencing,
+    check_metadata_completeness, check_native_read, check_overview_fidelity,
+    check_pixel_semantics, check_radiometry, check_reproducibility,
+    check_throughput, psnr, ssim,
 )
 from data.aerial.types import NativeRead, Provenance, Radiometry, SourceTile
 
 RNG = np.random.default_rng(7)
 
 
-def _rad(bands=("R", "G", "B"), dtype="uint8", nodata=None):
-    return Radiometry(dtype=dtype, bit_depth=8, nodata=nodata, band_order=bands,
+def _rad(bands=("R", "G", "B"), dtype="uint8", nodata=None, bit_depth=8):
+    return Radiometry(dtype=dtype, bit_depth=bit_depth, nodata=nodata, band_order=bands,
                       colour_space="sRGB", scale=(1.0,) * len(bands),
                       offset=(0.0,) * len(bands), codec="jpeg")
 
@@ -58,6 +62,14 @@ def test_native_read_fails_on_band_count_mismatch():
 def test_native_read_fails_on_dtype_mismatch():
     r = check_native_read(_read(), expect_bands=3, expect_dtype="uint16", expect_nodata=None)
     assert r.status == "fail" and "dtype" in r.detail.lower()
+
+
+def test_native_read_fails_on_nodata_mismatch():
+    """expect_nodata is a declared value that must match what the read actually
+    carries (design §8.1: 'shape/dtype/bands/nodata match declared values')."""
+    read = _read(rad=_rad(nodata=0.0))
+    r = check_native_read(read, expect_bands=3, expect_dtype="uint8", expect_nodata=255.0)
+    assert r.status == "fail" and "nodata" in r.detail.lower()
 
 
 # ── pixel_semantics ───────────────────────────────────────────────────────────
@@ -104,6 +116,38 @@ def test_radiometry_reports_saturation_fraction():
     assert r.metrics["saturated_fraction"] > 0.4
 
 
+def test_radiometry_fails_on_excessive_saturation():
+    """~70% of the frame fully saturated - the signature of a blank/error tile
+    or a WMS placeholder, not of legitimate terrain content."""
+    px = RNG.integers(0, 254, (64, 64, 3), dtype=np.uint8)
+    px[:45] = 255
+    r = check_radiometry(_read(px=px))
+    assert r.status == "fail"
+    assert r.metrics["saturated_fraction"] > MAX_SATURATED_FRACTION
+
+
+def test_radiometry_fails_on_excessive_darkness():
+    """~70% of the frame fully crushed to black."""
+    px = RNG.integers(1, 255, (64, 64, 3), dtype=np.uint8)
+    px[:45] = 0
+    r = check_radiometry(_read(px=px))
+    assert r.status == "fail"
+    assert r.metrics["dark_fraction"] > MAX_DARK_FRACTION
+
+
+def test_radiometry_passes_on_legitimate_high_contrast_imagery():
+    """A frame with real bright (snow) and dark (shadow) regions, each well
+    under the threshold, must still pass - the gate targets majority
+    saturation/crush, not the mere presence of extremes."""
+    px = RNG.integers(50, 205, (64, 64, 3), dtype=np.uint8)
+    px[:19] = 255   # ~30% bright/snow
+    px[19:38] = 0   # ~30% shadow
+    r = check_radiometry(_read(px=px))
+    assert r.metrics["saturated_fraction"] < MAX_SATURATED_FRACTION
+    assert r.metrics["dark_fraction"] < MAX_DARK_FRACTION
+    assert r.status == "pass"
+
+
 # ── overview fidelity ─────────────────────────────────────────────────────────
 def test_psnr_of_identical_arrays_is_infinite():
     a = RNG.integers(0, 255, (32, 32, 3), dtype=np.uint8)
@@ -137,6 +181,67 @@ def test_overview_fidelity_classifies_mild_divergence_as_lossy():
     b = np.clip(a.astype(float) + noise, 0, 255).astype(np.uint8)
     r = check_overview_fidelity(_read(px=a), _read(px=b), target_gsd_m=1.0)
     assert r.metrics["classification"] == "lossy"
+
+
+def test_overview_fidelity_classifies_exact_45db_boundary_as_safe():
+    """Pins the >= at the safe/lossy boundary: a refactor to `>` would flip
+    this exact-45.0dB case to "lossy" and this test would catch it.
+
+    MSE is solved analytically from the PSNR formula
+    (MSE = max_value**2 / 10**(P/10)) rather than approximated by noise, and
+    a constant per-pixel offset of sqrt(MSE) reproduces that MSE exactly
+    (mean of a constant squared is that constant squared), so the resulting
+    PSNR is exactly 45.0 dB to within float64 rounding (verified below at
+    the psnr()-output level to be bit-exact for this construction)."""
+    mse_target = (255.0 ** 2) / (10 ** (FIDELITY_SAFE_PSNR_DB / 10.0))
+    diff = mse_target ** 0.5
+    shape = (8, 8, 3)
+    a = np.zeros(shape, dtype=np.float64)
+    b = np.full(shape, diff, dtype=np.float64)
+    r = check_overview_fidelity(_read(px=a), _read(px=b), target_gsd_m=1.0)
+    assert r.metrics["psnr_db"] == pytest.approx(45.0, abs=1e-9)
+    assert r.metrics["classification"] == "safe"
+    assert r.status == "pass"
+
+
+def test_overview_fidelity_classifies_exact_30db_boundary_as_lossy():
+    """Pins the >= at the lossy/unusable boundary. Unlike the 45.0dB case,
+    255**2/1000 == 65.025 exactly, and putting the entire diff (255) on a
+    single element out of 1000 total gives sum-of-squares == 65025 exactly,
+    so MSE == 65.025 and PSNR == 10*log10(1000) == 30.0 exactly (verified
+    bit-exact for this construction, unlike the 45.0dB case which requires
+    an irrational MSE and is only exact to float64 rounding)."""
+    shape = (25, 40, 1)
+    a = np.zeros(shape, dtype=np.uint8)
+    b = np.zeros(shape, dtype=np.uint8)
+    b[0, 0, 0] = 255
+    rad1 = _rad(bands=("K",))
+    r = check_overview_fidelity(_read(px=a, rad=rad1), _read(px=b, rad=rad1), target_gsd_m=1.0)
+    assert r.metrics["psnr_db"] == pytest.approx(30.0, abs=1e-9)
+    assert r.metrics["classification"] == "lossy"
+    assert r.status == "pass"
+
+
+def test_overview_fidelity_uses_bit_depth_not_a_hardcoded_255_max():
+    """A 16-bit product (e.g. NIR) must be scored against MAX=65535, not the
+    8-bit MAX=255 the module used to hardcode. b = a + 1 everywhere gives
+    MSE == 1 exactly, so the correct PSNR is 20*log10(65535) =~ 96.33 dB; an
+    implementation still assuming 255 would instead compute
+    20*log10(255) =~ 48.13 dB, a difference this test would catch."""
+    a = RNG.integers(1000, 60000, (64, 64, 3), dtype=np.uint16)
+    b = (a + 1).astype(np.uint16)
+    rad16 = _rad(dtype="uint16", bit_depth=16)
+    r = check_overview_fidelity(_read(px=a, rad=rad16), _read(px=b, rad=rad16),
+                                target_gsd_m=1.0)
+    expected_psnr = 20.0 * math.log10(65535)
+    assert r.metrics["psnr_db"] == pytest.approx(expected_psnr, rel=1e-9)
+    assert r.metrics["max_value"] == 65535.0
+
+
+def test_psnr_respects_an_explicit_max_value():
+    a = np.array([[0]], dtype=np.uint16)
+    b = np.array([[1]], dtype=np.uint16)
+    assert psnr(a, b, max_value=65535.0) == pytest.approx(20 * math.log10(65535), rel=1e-9)
 
 
 # ── reproducibility ───────────────────────────────────────────────────────────
