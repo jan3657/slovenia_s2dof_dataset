@@ -164,7 +164,7 @@ evidence record.
 | NL PDOK luchtfoto RGB | 0.08 winter / 0.25 summer | CC-BY-4.0 | `ogc_wmts_caps` + `https` + `wmts_tile` | PDOK offers **no bulk download**; bulk only via opendata.beeldmateriaal.nl |
 | DE Hessen DOP20 | 0.2 m | `dl-de/zero-2.0` | `http_catalogue` + `https` + `geotiff` | |
 | DE Bayern DOP20 | 0.2 m | CC-BY-4.0 | `http_catalogue` + `https` + `geotiff` | true-ortho since 2018 |
-| AT basemap.at `bmaporthofoto30cm` | 0.29 / 0.15 m native | CC-BY-4.0 (OGD Austria) | `ogc_wmts_caps` + `https` + `wmts_tile`, **level 19 only** | EPSG:3857 rendered cache. Watermark at z17–z18, **clean at z19–z20** — probed, see §5.7 |
+| AT basemap.at `bmaporthofoto30cm` | 0.29 / 0.15 m native | CC-BY-4.0 (OGD Austria) | `ogc_wmts_caps` + `https` + `wmts_tile`, **level 19 candidate** | Licence and watermark status verified. EPSG:3857 rendered cache; watermark z17–z18, clean z19–z20 (§5.7). **Fidelity unmeasured — candidate route, not yet usable** |
 | ESA WorldCover (stratification) | 10 m | CC-BY-4.0 | `s3_prefix_listing` + `s3(none)` + `cog` | v100 (2020), v200 (2021); separate `stratification_sources` block |
 
 ### 5.4 Pending — recorded, not usable
@@ -219,9 +219,15 @@ Rural Burgenland at z19 is also watermark-free, so the property is not urban-onl
 Alpine coverage at z19 confirmed present (Grossglockner, Innsbruck).
 
 **Consequence for route selection.** The level whose ground resolution naturally suits a
-1 m output is z17 (0.796 m) — and z17 is watermarked. The usable route is therefore
-**z19**, area-downsampled ~5.07× to 1.0 m. This is both compliant and *higher quality*
-than z17 would have been, because it averages more samples per output pixel.
+1 m output is z17 (0.796 m) — and z17 is watermarked. The usable candidate route is
+therefore **z19**, area-downsampled ~5.07× to 1.0 m.
+
+Whether z19→1 m is also *better* than z17→1 m would have been is **an open measurement,
+not an established fact**. More samples per output pixel is a plausible mechanism, but
+z19 is itself oversampled from 0.29 m native and carries an extra JPEG generation, which
+cuts the other way. The comparison must be measured against a non-rendered reference
+before any fidelity claim is made. Until then z19 is a *candidate* route, not a preferred
+one, and its `route_quality` is unset.
 
 Cost: ~441 tiles per 1024²@1 m crop, ≈6.2 MB per crop. For a plausible ~25,000 km²
 Austrian contribution that is ≈143 GB of transfer — acceptable.
