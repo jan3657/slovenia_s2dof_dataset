@@ -171,6 +171,46 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  it_iodl20:
+    id: it_iodl20
+    instrument: Italian Open Data Licence v2.0 (IODL 2.0)
+    # IODL 2.0 has no SPDX identifier. Leaving this null is a statement that
+    # none exists, not an omission; mapping it to CC-BY-4.0 would assert an
+    # equivalence this repo has not established.
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: it_iodl20@2026-07-30
+    source_url: https://www.dati.gov.it/content/italian-open-data-license-v20
+    text_sha256: 8df678f54c1b26daf91f245d013bcfd59c18378c07565cebea26e8c7819fde0c
+    attribution:
+      required: true
+      # IODL 2.0 §2's only substantive condition: "indicare la fonte delle
+      # Informazioni e il nome del Licenziante, includendo, se possibile, una
+      # copia di questa licenza o un collegamento (link) ad essa"
+      # (ev_it_iodl_grant_01). The Licenziante here is the Region, named as
+      # the data owner by DGR 2626/2014 §7 (ev_it_fvg_dgr_01).
+      string: "Regione Autonoma Friuli Venezia Giulia - IRDAT FVG, IODL 2.0 (https://www.dati.gov.it/content/italian-open-data-license-v20)"
+      condition: >
+        The instrument requires BOTH the source and the Licenziante's name,
+        with a link to the licence where possible, AND forbids reuse that
+        suggests official character or regional endorsement
+        (ev_it_iodl_grant_01). A dataset card carrying these crops must
+        therefore state that the Region does not endorse the derived work.
+    rights:
+      # Four evidence records, because the chain has four links and each is
+      # archived separately: the derivative-work grant (IODL 2.0 §2), the
+      # explicit commercial permission (§3), the FVG catalogue's declaration
+      # that IODL 2.0 is its standard licence, and the regional rules
+      # (DGR 2626/2014 Allegato 1 §7) that mandate it and independently state
+      # commercial reuse is permitted. No capabilities field is cited: this
+      # service's <AccessConstraints>NONE</AccessConstraints> is not a grant.
+      train_research:             {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -490,6 +530,85 @@ sources:
               evidence: [ev_nl_pdok_keyless_01, ev_pdok_nobulk_01]
             raster: {driver: wmts_tile, level: 13}
 
+  - id: it_fvg
+    name: Regione Autonoma Friuli Venezia Giulia - TrueOrtofoto FVG 2017-2020
+    block: si_neighbours
+    countries: [IT]
+    notes: >
+      Slovenia's direct western neighbour, ~7,932 km2 of 0.2 m true-ortho over
+      a keyless GeoServer WMS. Added because si_neighbours would otherwise
+      land on EXACTLY its 10,000-crop target from SI and CH alone, both
+      clipped by the 50% provider cap, leaving zero slack for QC and dedup
+      attrition (design §7.3).
+      Three measured traps.
+      (1) CRS. The layer advertises only EPSG:3045 and CRS:84. EPSG:3045 is
+      ETRS89/UTM 33N in the authority's NORTHING-FIRST axis order - its own
+      BoundingBox proves it, minx="5047935.0" - and WmsGetMapRaster flips the
+      BBOX only for geographic CRSs, so a route pinned to EPSG:3045 would send
+      easting-first and receive HTTP 200 with a pure WHITE 4-band raster.
+      Measured 2026-07-30. This route therefore pins EPSG:32633, which the
+      server honours and echoes in the response GeoTIFF and which returns the
+      same scene as a correctly-ordered EPSG:3045 request.
+      (2) The blank response has a DIFFERENT band count (4, alpha 255
+      everywhere) from the good one (3), so it passes every shape check and
+      the footprint fold leaves valid all-True. Only pixel statistics catch
+      it, and the probe asserts them.
+      (3) The declared layer CRS list is narrower than what the server serves,
+      so discovery records it as a finding rather than asserting the requested
+      CRS appears in it.
+      Licence binding is catalogue-level, NOT layer-level: the WMS declares
+      <AccessConstraints>NONE</AccessConstraints>, which is not a grant, and
+      per-dataset IRDAT metadata records carry no licence field. The IRDAT
+      catalogue that serves this WMS declares IODL 2.0 as the Region's
+      standard licence (ev_it_fvg_adoption_01) and the regional rules it links
+      mandate it and permit commercial reuse (ev_it_fvg_dgr_01). That is a
+      weaker chain than an in-band per-layer declaration and is recorded here
+      as such.
+      FVG has four provinces (Gorizia, Pordenone, Trieste, Udine); design
+      §7.2's administrative-region cap is evaluated at province granularity
+      for Italy, so a crop's region attribute must be its province, not the
+      region.
+    products:
+      - id: trueorto_1720
+        geometry: true_ortho
+        native_gsd_m: {min: 0.2, max: 0.2}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The layer's own KeywordList names ECW, a lossy wavelet format, as
+        # the underlying store; the WMS re-renders from it per request.
+        # Neither the wavelet rate nor the render quality is declared, so the
+        # codec is recorded as what the service names and the lossiness as
+        # what ECW is - not guessed at as lossless because the response
+        # happens to arrive as a GeoTIFF.
+        compression: {codec: ecw, lossy: true}
+        licence: it_iodl20@2026-07-30
+        acquisition:
+          level: product
+          precision: range                # 2017-2020 survey composite
+          provenance: layer_identifier    # "trueorto_FVG_1720" == 17-20
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, IODL 2.0, native EPSG:32633 at 0.2 m true-ortho"
+            - "direct Slovenian border neighbour; gives si_neighbours its only slack"
+            - "true-ortho, so building lean is corrected - structurally unlike SI DOF's ortho"
+            - "acquisition is a 2017-2020 range, so season is unknown per design §7.4"
+        access_routes:
+          - id: irdat_wms
+            rendered: true
+            verification: verified_2026-07-30   # measure_it_fvg.py, run_2026-07-30T09-30-01Z
+            delivered_gsd_m: 0.2
+            preference: 1
+            discovery:
+              driver: ogc_wms_caps
+              endpoint: "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "irdat-ortofoto.regione.fvg.it"
+              evidence: [ev_it_fvg_adoption_01]
+            raster: {driver: wms_getmap}
+
 stratification_sources:
   - id: esa_worldcover
     name: ESA WorldCover
@@ -504,7 +623,11 @@ stratification_sources:
 pending_candidates:
   - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"
   - "de_nrw: DOP20 believed dl-de/zero; instrument unconfirmed"
-  - "it_fvg: FVG + Veneto WMS endpoints exist; licence entirely unverified"
+  # it_fvg was listed here as "licence entirely unverified". Wave A Task 12
+  # promoted it to a real source with an archived IODL 2.0 chain and a live
+  # probe, so the line is removed rather than left to contradict the registry's
+  # own evidence. Veneto remains unverified and is tracked separately.
+  - "it_veneto: WMS endpoints exist; licence entirely unverified"
   - "dk_sdfi: nothing verified"
   - "fi_nls: nothing verified"
   - "ee_maaamet: nothing verified"

@@ -36,7 +36,7 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 def test_first_source_set_is_exactly_as_planned(registry):
     assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap",
-                                                "es_pnoa", "nl_pdok"}
+                                                "es_pnoa", "nl_pdok", "it_fvg"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -394,3 +394,116 @@ def test_pdok_is_release_ready_and_completes_eu_rests_three_providers(registry):
     # the two providers this branch owns are assertable here. Task 13's
     # close-out re-asserts the full set once the branches are merged.
     assert {"es_pnoa", "nl_pdok"} <= eu
+
+
+# --- Wave A, Task 12: Italy Friuli-Venezia Giulia -----------------------------
+
+def test_fvg_gives_si_neighbours_its_margin(registry):
+    """SI and CH are each clipped at 5,000 by the 50% provider cap, so the
+    block lands on exactly its 10,000 target with zero slack for QC and dedup
+    attrition (design §7.3). FVG is the third provider."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    assert it.block == "si_neighbours"
+    assert it.countries == ["IT"]
+    providers = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    # The plan asserts {"si_dof", "ch_swisstopo", "it_fvg"} <= providers.
+    # ch_swisstopo is Wave A Task 4, landing on a sibling branch, so only the
+    # providers this branch can see are assertable; Task 13's close-out
+    # re-asserts the full set once the branches are merged.
+    assert {"si_dof", "it_fvg"} <= providers
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.native_gsd_m.min == 0.2 and prod.native_gsd_m.max == 0.2
+    assert prod.bands == ["R", "G", "B"]
+    assert prod.geometry == "true_ortho"
+
+
+def test_fvg_pins_the_easting_first_crs_not_the_declared_northing_first_one(registry):
+    """EPSG:3045 is ETRS89/UTM33N in the authority's N,E order, and it is the
+    only projected CRS the layer advertises. WmsGetMapRaster flips the BBOX
+    only for GEOGRAPHIC CRSs, so a route pinned to 3045 would send
+    easting-first and get HTTP 200 with a pure white raster - measured
+    2026-07-30. The route pins EPSG:32633, which the server honours and
+    echoes, and which returns identical imagery."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "EPSG:32633" in notes
+    assert "EPSG:3045" in notes
+    route = next(r for p in it.products for r in p.access_routes if r.id == "irdat_wms")
+    assert route.raster.driver == "wms_getmap"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_fvg_route_delivers_at_native_resolution(registry):
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    route = next(r for r in prod.access_routes if r.id == "irdat_wms")
+    assert route.delivered_gsd_m == 0.2 == prod.native_gsd_m.max
+
+
+def test_fvg_acquisition_is_a_multi_year_range_not_a_fabricated_date(registry):
+    """The layer is a 2017-2020 survey composite, there is no per-block date
+    index (the workspace's WFS declares zero feature types), and the only
+    date signal is the layer identifier. Recording that as `range` is what
+    makes data/aerial/acquisition.py label these crops season 'unknown'
+    rather than assigning one."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "range"
+
+
+def test_fvg_licence_is_iodl_20_and_every_allow_cites_a_backing_quote(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["it_iodl20"]
+    assert lic.spdx is None          # IODL 2.0 has no SPDX identifier; do not invent one
+    assert "Italian Open Data Licence v2.0" in lic.instrument
+    assert lic.attribution.required is True
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    expected = ["ev_it_iodl_grant_01", "ev_it_iodl_commercial_01",
+                "ev_it_fvg_adoption_01", "ev_it_fvg_dgr_01"]
+    for name in ("train_research", "train_commercial", "redistribute_pixels_source",
+                 "redistribute_pixels_crops", "redistribute_examples"):
+        right = lic.rights[name]
+        assert right.decision == "allow", name
+        assert right.evidence == expected, name
+    for ev_id in expected:
+        assert ev.load(ev_id).quote in text, ev_id
+
+
+def test_fvg_records_that_the_licence_binding_is_catalogue_level(registry):
+    """The WMS says AccessConstraints NONE and the per-dataset IRDAT records
+    carry no licence field. That is a real weakness in the evidence chain and
+    must be stated, not glossed."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "catalogue-level" in notes
+    assert "AccessConstraints" in notes
+
+
+def test_fvg_is_no_longer_listed_as_an_unverified_pending_candidate(registry):
+    """it_fvg was recorded as 'licence entirely unverified'. Now that it is a
+    real source with an archived licence chain, leaving that line in place
+    would contradict the registry's own evidence."""
+    assert "it_fvg" in {s.id for s in registry.sources}
+    assert "it_fvg" not in " ".join(registry.pending_candidates)
+
+
+def test_fvg_is_release_ready_and_gives_si_neighbours_a_third_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert next(r for r in prod.access_routes
+                if r.id == "irdat_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, it, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    sn = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    # The plan asserts {"si_dof", "ch_swisstopo", "it_fvg"} <= sn.
+    # ch_swisstopo is Wave A Task 4, landing on a sibling branch; Task 13's
+    # close-out re-asserts the full set once the branches are merged.
+    assert {"si_dof", "it_fvg"} <= sn

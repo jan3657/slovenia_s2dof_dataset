@@ -1,0 +1,371 @@
+{
+  "checks": [
+    {
+      "detail": "HTTPS GET to https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows?service=WMS&request=GetCapabilities&version=1.3.0 succeeded, 26737 bytes, parsed as WMS_Capabilities",
+      "metrics": {
+        "bytes": 26737,
+        "endpoint": "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows?service=WMS&request=GetCapabilities&version=1.3.0"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "WMS capabilities parsed from https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows; layer 'trueorto_FVG_1720' present, title 'TrueOrtofoto FVG 2020', declaring CRS ['EPSG:3045', 'CRS:84']. The requested EPSG:32633 is deliberately NOT asserted to be in that list. The layer's declared CRS list is NARROWER than what the server actually serves. Measured 2026-07-30, layer trueorto_FVG_1720 advertises only EPSG:3045 and CRS:84, while the capabilities document as a whole mentions EPSG:25833, EPSG:3004, EPSG:3045, EPSG:32633, EPSG:4326, EPSG:6708 and EPSG:900913, and a live GetMap in EPSG:32633 succeeds and is echoed back as EPSG:32633 in the response GeoTIFF. The discovery check therefore asserts the LAYER exists and records the declared list as a finding; asserting that the requested CRS appears in the layer's declaration would fail against a server that demonstrably works. What gates instead is the response: georeferencing fails unless the server stamps EPSG:32633 into the GeoTIFF it returns.",
+      "metrics": {
+        "crs_declared_at_write_time": [
+          "EPSG:3045",
+          "CRS:84"
+        ],
+        "crs_declared_for_layer": [
+          "EPSG:3045",
+          "CRS:84"
+        ],
+        "crs_requested": "EPSG:32633",
+        "endpoint": "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows",
+        "layers": [
+          "CRN25000",
+          "CRN25000_V2",
+          "CRN25000gray",
+          "CTRN5000",
+          "CTRN5KGrigio",
+          "DBT_CAP_BN_Raster",
+          "DBT_CAP_RGB_Raster",
+          "DBT_FVG_BN_Raster",
+          "DBT_TSMN_RGB_Raster",
+          "Hillshade",
+          "Hillshade_RGB",
+          "ctrn5000_v2",
+          "ortofoto2012",
+          "trueorto_FVG_1720"
+        ]
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_tarvisio: ",
+      "metrics": {
+        "aoi": "alpine_tarvisio",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          640,
+          640,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_tarvisio: [55.364209153465346, 48.684528022646035, 46.852952952694714]",
+      "metrics": {
+        "aoi": "alpine_tarvisio",
+        "band_mean": [
+          124.711357421875,
+          125.35010498046876,
+          116.90813720703125
+        ],
+        "band_std": [
+          55.364209153465346,
+          48.684528022646035,
+          46.852952952694714
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_tarvisio: 122.32319986979167",
+      "metrics": {
+        "aoi": "alpine_tarvisio",
+        "dark_fraction": 0.0,
+        "mean": 122.32319986979167,
+        "saturated_fraction": 8.7890625e-05,
+        "std": 50.579200201427085
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_tarvisio: response corners matched the requested bbox; response CRS EPSG:32633 (matches requested EPSG:32633)",
+      "metrics": {
+        "aoi": "alpine_tarvisio",
+        "crs_honoured": true,
+        "max_corner_delta_m": 1.685693860054016e-07,
+        "requested_crs": "EPSG:32633",
+        "response_crs": "EPSG:32633"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "plain_pordenone: ",
+      "metrics": {
+        "aoi": "plain_pordenone",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          640,
+          640,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "plain_pordenone: [54.57597639161445, 49.2092954787279, 45.129134383062166]",
+      "metrics": {
+        "aoi": "plain_pordenone",
+        "band_mean": [
+          102.38094970703125,
+          109.84218994140625,
+          105.87031494140625
+        ],
+        "band_std": [
+          54.57597639161445,
+          49.2092954787279,
+          45.129134383062166
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "plain_pordenone: 106.03115152994792",
+      "metrics": {
+        "aoi": "plain_pordenone",
+        "dark_fraction": 0.0,
+        "mean": 106.03115152994792,
+        "saturated_fraction": 3.0110677083333334e-05,
+        "std": 49.8818757543096
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "plain_pordenone: response corners matched the requested bbox; response CRS EPSG:32633 (matches requested EPSG:32633)",
+      "metrics": {
+        "aoi": "plain_pordenone",
+        "crs_honoured": true,
+        "max_corner_delta_m": 3.709574230015278e-07,
+        "requested_crs": "EPSG:32633",
+        "response_crs": "EPSG:32633"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_trieste: ",
+      "metrics": {
+        "aoi": "urban_trieste",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          640,
+          640,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_trieste: [61.58426044953528, 50.790213355483566, 48.676411224217105]",
+      "metrics": {
+        "aoi": "urban_trieste",
+        "band_mean": [
+          110.31287109375,
+          89.65615234375,
+          97.5777685546875
+        ],
+        "band_std": [
+          61.58426044953528,
+          50.790213355483566,
+          48.676411224217105
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_trieste: 99.18226399739584",
+      "metrics": {
+        "aoi": "urban_trieste",
+        "dark_fraction": 0.0,
+        "mean": 99.18226399739584,
+        "saturated_fraction": 1.1393229166666667e-05,
+        "std": 54.64696252820656
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_trieste: response corners matched the requested bbox; response CRS EPSG:32633 (matches requested EPSG:32633)",
+      "metrics": {
+        "aoi": "urban_trieste",
+        "crs_honoured": true,
+        "max_corner_delta_m": 4.209578037261963e-07,
+        "requested_crs": "EPSG:32633",
+        "response_crs": "EPSG:32633"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_udine: ",
+      "metrics": {
+        "aoi": "urban_udine",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          640,
+          640,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_udine: [59.838648370699595, 53.80028907088163, 50.41965485500054]",
+      "metrics": {
+        "aoi": "urban_udine",
+        "band_mean": [
+          161.62645263671874,
+          154.80310791015626,
+          151.2316845703125
+        ],
+        "band_std": [
+          59.838648370699595,
+          53.80028907088163,
+          50.41965485500054
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_udine: 155.88708170572917",
+      "metrics": {
+        "aoi": "urban_udine",
+        "dark_fraction": 0.0,
+        "mean": 155.88708170572917,
+        "saturated_fraction": 0.00010986328125,
+        "std": 54.99413495698566
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_udine: response corners matched the requested bbox; response CRS EPSG:32633 (matches requested EPSG:32633)",
+      "metrics": {
+        "aoi": "urban_udine",
+        "crs_honoured": true,
+        "max_corner_delta_m": 1.7444835975766182e-07,
+        "requested_crs": "EPSG:32633",
+        "response_crs": "EPSG:32633"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "measured pixel size from the server-embedded GeoTIFF transform per AOI: {'alpine_tarvisio': 0.2, 'plain_pordenone': 0.2, 'urban_trieste': 0.2, 'urban_udine': 0.2} m, vs native_gsd_m=0.2 and delivered_gsd_m=0.2. server delivers at native resolution; no oversampling observed.",
+      "metrics": {
+        "by_aoi": {
+          "alpine_tarvisio": 0.2,
+          "plain_pordenone": 0.2,
+          "urban_trieste": 0.2,
+          "urban_udine": 0.2
+        },
+        "delivered_gsd_m": 0.2,
+        "native_gsd_m": 0.2
+      },
+      "name": "delivered_vs_native_gsd",
+      "status": "pass"
+    },
+    {
+      "detail": "single 640x640 GetMap for alpine_tarvisio: 1229820 bytes in 1.005 s. km2_per_hour uses ONE probe window's ground area (0.016384 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 1229820,
+        "km2_per_hour": 58.71707579516132,
+        "mb_per_s": 1.2242878240696429,
+        "seconds": 1.0045186890056357
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "b6d7661f1f47167677f434a2542bddc9e74d297b9532084b3cf087c910247489"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "no asset/tile-level acquisition date and no external date table (parent \u00a76, design \u00a79) The only date signal this route carries is the layer identifier: 'trueorto_FVG_1720' encodes the 2017-2020 survey window, and the layer title is 'TrueOrtofoto FVG 2020'. There is no per-block date index to join against - measured 2026-07-30, the same GeoServer workspace's WFS GetCapabilities returns HTTP 200 with 511 bytes and ZERO feature types, and the IRDAT per-dataset metadata records carry no acquisition field. acquisition is therefore recorded as level: product, precision: range, which is what makes data/aerial/acquisition.py label every crop from this source season 'unknown' (design \u00a77.4) rather than assigning a season to a four-year window. That is a real, quantified shortfall for this source, not a defect in the recording.",
+      "metrics": {
+        "precision": "range"
+      },
+      "name": "metadata_completeness",
+      "status": "fail"
+    },
+    {
+      "detail": "This layer advertises exactly two CRSs: EPSG:3045 and CRS:84. EPSG:3045 is ETRS89 / UTM zone 33N in the AUTHORITY's axis order, which for that code is NORTHING first - the layer's own capabilities entry gives it away, <BoundingBox CRS=\"EPSG:3045\" minx=\"5047935.0\" miny=\"292830.0\">, a northing in minx. WmsGetMapRaster.build_getmap_url flips the BBOX only when the CRS is GEOGRAPHIC, so it would send EPSG:3045 easting-first. Measured directly on 2026-07-30, that request returns HTTP 200, image/geotiff, 26,216,072 bytes, FOUR bands, per-band std [0.0, 0.0, 0.0, 0.0] and per-band mean [255.0, 255.0, 255.0, 255.0] - a pure white image with an alpha channel that is 255 everywhere. Because the alpha is fully opaque, split_footprint folds it into valid = all True and returns three white bands with a perfect mask: the band count, the dtype, the nodata and the georeferencing all check out. Only pixel statistics catch it. This route therefore pins EPSG:32633 - the easting-first WGS84/UTM 33N code the server honours and echoes in the response, measured over the same Trieste window to return the same scene as a correctly northing-ordered EPSG:3045 request (std [62.21, 51.41, 49.33] vs [61.58, 50.79, 48.68]; the residual difference is the ETRS89/WGS84 datum offset, not different imagery) - and this probe asserts non-blank pixels per band, folding that verdict into the GATING pixel_semantics check.",
+      "metrics": {
+        "declared_layer_crs": [
+          "EPSG:3045",
+          "CRS:84"
+        ],
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0,
+        "requested_crs": "EPSG:32633"
+      },
+      "name": "axis_order_trap_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The layer's declared CRS list is NARROWER than what the server actually serves. Measured 2026-07-30, layer trueorto_FVG_1720 advertises only EPSG:3045 and CRS:84, while the capabilities document as a whole mentions EPSG:25833, EPSG:3004, EPSG:3045, EPSG:32633, EPSG:4326, EPSG:6708 and EPSG:900913, and a live GetMap in EPSG:32633 succeeds and is echoed back as EPSG:32633 in the response GeoTIFF. The discovery check therefore asserts the LAYER exists and records the declared list as a finding; asserting that the requested CRS appears in the layer's declaration would fail against a server that demonstrably works. What gates instead is the response: georeferencing fails unless the server stamps EPSG:32633 into the GeoTIFF it returns.",
+      "metrics": {
+        "declared_for_layer": [
+          "EPSG:3045",
+          "CRS:84"
+        ],
+        "requested": "EPSG:32633"
+      },
+      "name": "narrow_crs_declaration_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The only date signal this route carries is the layer identifier: 'trueorto_FVG_1720' encodes the 2017-2020 survey window, and the layer title is 'TrueOrtofoto FVG 2020'. There is no per-block date index to join against - measured 2026-07-30, the same GeoServer workspace's WFS GetCapabilities returns HTTP 200 with 511 bytes and ZERO feature types, and the IRDAT per-dataset metadata records carry no acquisition field. acquisition is therefore recorded as level: product, precision: range, which is what makes data/aerial/acquisition.py label every crop from this source season 'unknown' (design \u00a77.4) rather than assigning a season to a four-year window. That is a real, quantified shortfall for this source, not a defect in the recording.",
+      "metrics": {
+        "layer": "trueorto_FVG_1720",
+        "precision": "range",
+        "window": "2017-2020"
+      },
+      "name": "acquisition_precision_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "trueorto_1720",
+  "route_id": "irdat_wms",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-30-01Z",
+  "source_id": "it_fvg",
+  "started_utc": "2026-07-30T09:30:08Z"
+}

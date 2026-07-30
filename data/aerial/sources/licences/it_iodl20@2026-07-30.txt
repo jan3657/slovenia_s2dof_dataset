@@ -1,0 +1,91 @@
+Italian Open Data Licence v2.0 (IODL 2.0)
+as adopted by the Regione Autonoma Friuli Venezia Giulia
+Sources:
+  A) https://www.dati.gov.it/content/italian-open-data-license-v20
+     HTTP 200, retrieved 2026-07-30 - the licence text itself
+  B) https://irdat.regione.fvg.it/consultatore-dati-ambientali-territoriali/home?language=it
+     HTTP 200, 11,976 bytes, retrieved 2026-07-30 - the catalogue that serves
+     the trueorto_FVG_1720 WMS, declaring its standard licence
+  C) http://mtom.regione.fvg.it/storage/2014_2626/Allegato 1 alla Delibera 2626-2014.pdf
+     HTTP 200, 290,006 bytes, application/pdf, 21 pages, retrieved 2026-07-30 -
+     "Regole in materia di dati aperti e loro utilizzo", the instrument the
+     IRDAT page links, section 7
+Retrieved: 2026-07-30
+
+NOTE ON SOURCES B AND C: extracted from HTML and from a PDF text layer
+respectively. Whitespace artefacts (line breaks mid-word, doubled spaces) are
+normalised, and the typographic apostrophe the PDF uses (U+2019, as in
+"dell'articolo") is written below as the ASCII apostrophe. No word has been
+added, removed or reordered.
+
+--- A: IODL 2.0, section 1, "Definizioni" ---
+
+"Lavoro derivato", ogni traduzione, adattamento, trasformazione, diversa
+disposizione ed ogni altra modifica delle Informazioni o di una parte
+sostanziale della banca di dati;
+
+--- A: IODL 2.0, section 2, "Concessione della Licenza" ---
+
+Il Licenziante concede una licenza per tutto il mondo, gratuita, perpetua, non
+revocabile e non esclusiva alle condizioni di seguito indicate:
+
+Sei libero di:
+
+riprodurre, distribuire al pubblico, concedere in locazione, presentare e
+dimostrare in pubblico, comunicare al pubblico, messa a disposizione del
+pubblico inclusa, trasmettere e ritrasmettere in qualunque modo, eseguire,
+recitare, rappresentare, includere in opere collettive e/o composte pubblicare,
+estrarre e reimpiegare le Informazioni;
+
+creare un Lavoro derivato ed esercitare sul Lavoro derivato i diritti di cui al
+punto precedente, per esempio attraverso la combinazione con altre informazioni
+(mashup).
+
+A condizione di:
+
+indicare la fonte delle Informazioni e il nome del Licenziante, includendo, se
+possibile, una copia di questa licenza o un collegamento (link) ad essa.
+
+non riutilizzare le Informazioni in un modo che suggerisca che abbiano carattere
+di ufficialità o che il Licenziante approvi l'uso che fai delle Informazioni;
+
+prendere ogni misura ragionevole affinché gli usi innanzi consentiti non traggano
+in inganno altri soggetti e le Informazioni medesime non vengano travisate.
+
+--- A: IODL 2.0, section 3, "Usi consentiti" ---
+
+Tu puoi esercitare i diritti concessi con la presente licenza in modo libero e
+gratuito, anche qualora la finalità da Te perseguita sia di tipo commerciale.
+
+--- B: IRDAT catalogue, standard-licence declaration ---
+
+Regole in materia di dati aperti e loro utilizzo. ITALIA OPEN DATA LICENSE V2.0
+(IODL 2.0). Licenza adottata dalla Regione autonoma Friuli Venezia Giulia come
+"standard" ai sensi dell'articolo 8 del Decreto Legislativo 36/2006 ed in
+ottemperanza a quanto stabilito dall'articolo 4, comma 4, della Legge Regionale
+7/2014 "Disposizioni in materia di dati aperti e loro riutilizzo".
+
+--- C: DGR 2626/2014 Allegato 1, section 7, "Licenze standard" ---
+
+Le licenze per il riutilizzo definiscono le condizioni e le modalità di
+riutilizzo dei dati pubblici e dei documenti contenenti dati pubblici di cui la
+Regione Autonoma Friuli Venezia Giulia abbia la titolarità o la piena
+disponibilità, consentendone la più ampia e libera utilizzazione gratuita,
+previa citazione della fonte, anche per fini commerciali e con finalità di
+lucro, in conformità all'art 8 del d.lgs. 36/2006, richiamato dall'articolo 4,
+comma 4, della legge regionale 7/2014.
+
+I dati pubblici e i documenti che li contengono, concessi per il riutilizzo e
+diffusi attraverso la messa a disposizione sulla piattaforma regionale devono
+essere licenziati con l'Italian Open Data Licence v2.0, descritta nell'allegato
+A delle presenti Regole, salvo giustificati motivi.
+
+--- SCOPE NOTE, recorded rather than glossed over ---
+
+The trueorto_FVG_1720 WMS declares <AccessConstraints>NONE</AccessConstraints>,
+which is not a licence grant, and the per-dataset IRDAT metadata records carry
+no licence field. The binding of IODL 2.0 to this layer is therefore
+CATALOGUE-LEVEL (source B, the catalogue that serves the WMS, plus source C,
+the regional rules it links), not layer-level. That is weaker than an in-band
+per-layer declaration such as Niedersachsen's and is recorded as such in the
+registry notes.
