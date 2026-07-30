@@ -12,6 +12,7 @@ import numpy as np
 from rasterio.crs import CRS
 from rasterio.io import MemoryFile
 
+from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
 
 class WmsGetMapRaster:
@@ -29,7 +30,9 @@ class WmsGetMapRaster:
         data-footprint mask taking only {0, 255} - a coverage channel landing
         in a NIR slot, in a project with a real NIR branch. One extra band is
         now read as the footprint/alpha channel it is and drives `valid`;
-        any other mismatch is refused rather than guessed at.
+        any other mismatch is refused rather than guessed at. That rule lives
+        in `drivers/raster/footprint.split_footprint`, shared with the COG
+        driver rather than reimplemented here.
         """
         self.layer = layer
         self.version = version
@@ -87,19 +90,7 @@ class WmsGetMapRaster:
             else:
                 crs = req.tile.tile_crs
                 transform = (req.delivered_gsd_m, 0.0, xmin, 0.0, -req.delivered_gsd_m, ymax)
-        declared = len(self.band_order)
-        got = pixels.shape[2]
-        valid = np.ones(pixels.shape[:2], bool)
-        if got == declared + 1:
-            # Trailing footprint/alpha channel: zero means "no data here", which
-            # is a rejection, not black ground.
-            valid &= pixels[:, :, -1] > 0
-            pixels = pixels[:, :, :declared]
-        elif got != declared:
-            raise ValueError(
-                f"WMS response band count {got} matches neither the declared "
-                f"band_order {self.band_order} nor that plus one footprint/alpha "
-                f"channel; refusing to guess band identity")
+        pixels, valid = split_footprint(pixels, self.band_order)
         if nodata is not None:
             valid &= ~np.all(pixels == nodata, axis=2)
         prov = Provenance(

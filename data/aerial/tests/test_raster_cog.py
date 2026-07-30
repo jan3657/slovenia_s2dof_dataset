@@ -116,6 +116,9 @@ def test_read_native_marks_nodata_pixels_invalid(tmp_path):
                       acquired_precision="range", href=str(path))
     req = NativeRequest(tile=tile, bbox_native=(500000.0, 100992.0, 500032.0, 101024.0),
                         delivered_gsd_m=0.5, level=None)
-    read = CogRaster().read_native(req, transport=_LocalTransport())
+    # This is a one-band product, so it declares a one-band order. The driver
+    # no longer names bands by position, so the declared order must be given
+    # rather than inferred from the file's band count.
+    read = CogRaster(band_order=("R",)).read_native(req, transport=_LocalTransport())
     assert not read.valid[:32, :].any()
     assert read.valid[32:, :].all()
