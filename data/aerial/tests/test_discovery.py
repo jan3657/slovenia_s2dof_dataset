@@ -268,3 +268,34 @@ def test_stac_item_with_unparseable_datetime_raises_a_clear_error():
             "assets": {"image": {"href": "s3://b/k.tif"}}}
     with pytest.raises(ValueError, match="not a recognised"):
         stac_item_to_tile(item, "us_naip", "naip_visualization", "image")
+
+
+# ── sentinel acquisition dates (swisstopo) ───────────────────────────────────
+def test_stac_sentinel_datetime_is_recorded_as_year_precision():
+    """Measured live: every ch.swisstopo.swissimage-dop10 item reports
+    YYYY-01-01T00:00:00Z. Recording that as day precision would put Swiss
+    summer imagery in a January winter bucket."""
+    from data.aerial.drivers.discovery.stac import stac_item_to_tile
+    item = {
+        "id": "swissimage-dop10_2017_2517-1139",
+        "bbox": [7.0, 46.0, 7.01, 46.01],
+        "properties": {"datetime": "2017-01-01T00:00:00Z", "gsd": 0.1},
+        "assets": {"image": {"href": "https://example.invalid/x.tif"}},
+    }
+    tile = stac_item_to_tile(item, "ch_swisstopo", "swissimage_dop10", "image")
+    assert tile.acquired_precision == "year"
+    assert tile.acquired_start.isoformat() == "2017-01-01"
+    assert tile.acquired_end.isoformat() == "2017-12-31"
+
+
+def test_stac_real_flight_datetime_keeps_day_precision():
+    from data.aerial.drivers.discovery.stac import stac_item_to_tile
+    item = {
+        "id": "ia_m_4109340_ne_15_030_20230830",
+        "bbox": [-93.0, 41.5, -92.99, 41.51],
+        "properties": {"datetime": "2023-08-30T16:00:00Z", "gsd": 0.3},
+        "assets": {"image": {"href": "https://example.invalid/y.tif"}},
+    }
+    tile = stac_item_to_tile(item, "us_naip", "naip_pc", "image")
+    assert tile.acquired_precision == "day"
+    assert tile.acquired_start.isoformat() == "2023-08-30"

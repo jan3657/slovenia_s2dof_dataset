@@ -10,10 +10,26 @@ import certifi
 import requests
 from rasterio.warp import transform_bounds
 
+from data.aerial.acquisition import is_sentinel_datetime, trust_date
 from data.aerial.types import SourceTile
 
 _YEAR_RE = re.compile(r"^\d{4}$")
 _YEAR_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _was_sentinel(s: str | None) -> bool:
+    """True when a STAC date string is the 1-January-midnight placeholder.
+    Parsed separately from _parse_date_field so that function keeps its
+    (start, end, precision) contract for every other caller."""
+    if not s or _YEAR_RE.match(s) or _YEAR_MONTH_RE.match(s):
+        return False
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return is_sentinel_datetime(dt)
 
 
 def _parse_date_field(s: str | None, *, item_id, field_name: str
@@ -101,6 +117,10 @@ def stac_item_to_tile(item: dict, source_id: str, product_id: str,
         start = start_field[0] if start_field else None
         end = end_field[1] if end_field else None
         precision = "range"
+
+    start, end, precision = trust_date(
+        start, end, precision,
+        was_midnight_jan1=_was_sentinel(props.get("datetime")))
 
     epsg = props.get("proj:epsg")
     bbox_wgs84 = tuple(item["bbox"][:4])
