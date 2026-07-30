@@ -1,0 +1,341 @@
+"""Packaging: shards, Parquet, manifests, the second gate call, dataset card.
+
+    python -m pytest data/aerial/tests/test_corpus_package.py -v
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import tarfile
+from datetime import date
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+from PIL import Image
+
+from data.aerial.corpus.allocate import allocate, quota_table
+from data.aerial.corpus.ccr import build_ccr
+from data.aerial.corpus.label_cover import CoverLabel
+from data.aerial.corpus.label_scene import SceneLabel, load_family_table
+from data.aerial.corpus.package import (
+    PackagingRefused, build_rows, refetch_record, verify_release_ready,
+    write_metadata_table, write_shards,
+)
+from data.aerial.corpus.season import season_shortfalls, season_table
+from data.aerial.corpus.splits import make_splits
+from data.aerial.probe.checks import GATING_CHECKS, CheckResult
+from data.aerial.probe.runner import ProbeRecord, ProbeStore
+from data.aerial.sources.schema import (
+    RIGHTS, AccessRoute, Licence, Product, Registry, Source, StratificationSource,
+)
+from data.aerial.sources.stores import LicenceStore
+from data.aerial.tests.corpus_factory import make_pool
+
+MODEL_ID = "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
+TABLE = load_family_table()
+
+
+# --- fixtures ----------------------------------------------------------
+def _rights(**overrides):
+    r = {name: {"decision": "allow", "evidence": ["ev_x"],
+                "reviewed_on": "2026-07-29"} for name in RIGHTS}
+    r["redistribute_weights"] = {"decision": "unknown"}
+    r["redistribute_model_outputs"] = {"decision": "unknown"}
+    r.update(overrides)
+    return r
+
+
+def _registry(rights=None):
+    lic = Licence(id="lic", instrument="Test Licence", spdx=None,
+                  snapshot_id="lic@2026-07-29", source_url="https://x",
+                  text_sha256="a" * 64,
+                  attribution={"required": True, "string": "© Test Provider"},
+                  rights=rights or _rights())
+    route = AccessRoute(id="pc_blob", rendered=False,
+                        verification="verified_2026-07-29", delivered_gsd_m=0.6,
+                        discovery={"driver": "stac", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "cog"})
+    product = Product(id="naip_60cm", geometry="ortho",
+                      native_gsd_m={"min": 0.6, "max": 0.6},
+                      bands=["R", "G", "B"], bit_depth=8,
+                      compression={"codec": "deflate", "lossy": False},
+                      licence="lic@2026-07-29",
+                      acquisition={"level": "tile", "precision": "day",
+                                   "provenance": "stac_item"},
+                      training_suitability={"rating": "preferred",
+                                            "reasons": ["anchor"]},
+                      access_routes=[route])
+    strat = StratificationSource(
+        id="esa_worldcover", name="ESA WorldCover", gsd_m=10.0,
+        licence="lic@2026-07-29", endpoint="s3://esa-worldcover",
+        versions=["v200-2021"],
+        attribution_string="© ESA WorldCover project 2021")
+    return Registry(licences={"lic": lic},
+                    sources=[Source(id="us_naip", name="NAIP", block="naip",
+                                    countries=["US"], products=[product])],
+                    stratification_sources=[strat])
+
+
+@pytest.fixture()
+def probe_store(tmp_path):
+    store = ProbeStore(tmp_path / "probes")
+    store.write(ProbeRecord(
+        run_id="run_1", source_id="us_naip", product_id="naip_60cm",
+        route_id="pc_blob", started_utc="2026-07-29T00:00:00Z",
+        checks=[CheckResult(name=n, status="pass") for n in GATING_CHECKS],
+        route_probed=True))
+    return store
+
+
+@pytest.fixture()
+def licence_store(tmp_path):
+    root = tmp_path / "licences"
+    root.mkdir()
+    text = "Test Licence text"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    (root / "lic@2026-07-29.txt").write_text(text)
+    (root / "lic@2026-07-29.json").write_text(json.dumps(
+        {"source_url": "https://x", "retrieved_on": "2026-07-29",
+         "sha256": digest}))
+    return LicenceStore(root)
+
+
+def _cover(crop_id, transition=True):
+    props = ({"cropland": 0.5, "tree_cover": 0.5} if transition
+             else {"cropland": 1.0})
+    return CoverLabel(crop_id=crop_id, proportions=tuple(sorted(props.items())),
+                      entropy_bits=1.0 if transition else 0.0,
+                      is_transition=transition, covered_fraction=1.0,
+                      worldcover_version="v200-2021", worldcover_keys=("k",),
+                      usable=True)
+
+
+def _scene(crop_id):
+    return SceneLabel(crop_id=crop_id, primary_family="agriculture",
+                      disputed=False, dispute_reason=None,
+                      top1_family="agriculture", top1_posterior=0.8,
+                      posterior=(("agriculture", 0.8), ("forest", 0.1)),
+                      secondary_families=("forest",), model_id=MODEL_ID,
+                      table_version=TABLE.version)
+
+
+@pytest.fixture()
+def corpus(tmp_path):
+    """A 24-crop synthetic corpus, fully labelled, split and packaged-ready."""
+    # `prefix` is how the factory names the product: it uses the tag as the
+    # product id AND as the crop-id component, so passing product_id= as well
+    # would be two values for one argument.
+    cands = make_pool(24, block="naip", step=25_000.0, per_row=6,
+                      prefix="naip_60cm",
+                      licence_ref="lic@2026-07-29", source_id="us_naip",
+                      route_id="pc_blob",
+                      acquired_start=date(2022, 7, 14),
+                      acquired_end=date(2022, 7, 14), acquired_precision="day")
+    crops_root = tmp_path / "crops"
+    (crops_root / "crops").mkdir(parents=True)
+    for c in cands:
+        Image.new("RGB", (4, 4), (10, 20, 30)).save(crops_root / c.png_path)
+    cover = {c.crop_id: _cover(c.crop_id, transition=(i % 2 == 0))
+             for i, c in enumerate(cands)}
+    scene = {c.crop_id: _scene(c.crop_id) for c in cands}
+    seasons = season_table(cands)
+    quotas = tuple(q for q in quota_table(24, TABLE.shares) if q.block == "naip")
+    alloc = allocate(cands, cover=cover, scene=scene, quotas=quotas,
+                     family_shares=TABLE.shares)
+    selected = [c for c in cands if c.crop_id in set(alloc.selected)]
+    families = {c.crop_id: scene[c.crop_id].primary_family for c in selected}
+    split_result = make_splits(selected, families=families,
+                               seasons={c.crop_id: seasons[c.crop_id]
+                                        for c in selected}, cap=2)
+    shipped = [c for c in selected if c.crop_id in split_result.assignment]
+    ccr = {c.crop_id: build_ccr(c, cover[c.crop_id], scene[c.crop_id],
+                                seasons[c.crop_id]) for c in shipped}
+    return {"candidates": cands, "shipped": shipped, "cover": cover,
+            "scene": scene, "seasons": seasons, "alloc": alloc,
+            "split_result": split_result, "ccr": ccr, "crops_root": crops_root,
+            "season_shortfalls": season_shortfalls(cands, seasons)}
+
+
+def _rows(corpus):
+    return build_rows(corpus["shipped"], cover=corpus["cover"],
+                      scene=corpus["scene"], seasons=corpus["seasons"],
+                      splits=corpus["split_result"].assignment,
+                      ccr=corpus["ccr"])
+
+
+# --- re-fetch record ---------------------------------------------------
+def test_a_crop_without_a_refetch_record_is_refused(corpus):
+    """Design §5 invariant 4.
+
+    The plan wrote this as `dataclasses.replace(candidate, provenance=None)`,
+    which cannot be constructed: `CropCandidate.__post_init__` already refuses
+    a missing re-fetch record, so the object never exists. That is the
+    invariant holding one layer earlier, not a reason to skip it here -
+    packaging is the last gate before pixels leave, and it must refuse on its
+    own rather than trust its input. A stand-in carries the None past the
+    contract so this layer is actually exercised.
+    """
+    from types import SimpleNamespace
+
+    bad = SimpleNamespace(crop_id="c0", provenance=None)
+    with pytest.raises(PackagingRefused, match="no re-fetch record"):
+        refetch_record(bad)
+
+
+def test_the_candidate_contract_also_refuses_a_missing_refetch_record(corpus):
+    """Defence in depth: the same invariant, one layer earlier."""
+    from dataclasses import replace
+
+    with pytest.raises(Exception):
+        replace(corpus["shipped"][0], provenance=None)
+
+
+def test_the_refetch_record_carries_every_field_v2_needs(corpus):
+    rec = refetch_record(corpus["shipped"][0])
+    assert set(rec) >= {"source_id", "product_id", "route_id", "tile_id",
+                        "native_window", "level", "transform", "crs",
+                        "source_file_sha256"}
+
+
+# --- the second gate call ----------------------------------------------
+def test_packaging_calls_the_gate_again(corpus, probe_store):
+    gate = verify_release_ready(_registry(), probe_store, _rows(corpus))
+    assert gate["products"][0]["ok"] is True
+
+
+def test_a_licence_that_flipped_since_pool_construction_refuses_packaging(
+        corpus, probe_store):
+    """Design §5 invariant 1: the second call is not redundant."""
+    registry = _registry(rights=_rights(
+        redistribute_pixels_crops={"decision": "deny"}))
+    with pytest.raises(PackagingRefused, match="deny"):
+        verify_release_ready(registry, probe_store, _rows(corpus))
+
+
+def test_an_unprobed_route_refuses_packaging(corpus, tmp_path):
+    empty = ProbeStore(tmp_path / "empty")
+    with pytest.raises(PackagingRefused, match="no probe record"):
+        verify_release_ready(_registry(), empty, _rows(corpus))
+
+
+# --- shards ------------------------------------------------------------
+def test_shards_hold_a_png_and_a_json_per_crop(corpus, tmp_path):
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    assert len(shards) == -(-len(rows) // 4)
+    with tarfile.open(tmp_path / "s" / shards[0].name) as tar:
+        names = tar.getnames()
+    assert names == sorted(names)
+    assert len(names) == 2 * len(shards[0].crop_ids)
+    assert any(n.endswith(".png") for n in names)
+    assert any(n.endswith(".json") for n in names)
+
+
+def test_shards_are_byte_reproducible(corpus, tmp_path):
+    rows = _rows(corpus)
+    a = write_shards(rows, tmp_path / "a", crops_root=corpus["crops_root"],
+                     shard_size=4)
+    b = write_shards(rows, tmp_path / "b", crops_root=corpus["crops_root"],
+                     shard_size=4)
+    assert [s.sha256 for s in a] == [s.sha256 for s in b]
+
+
+def test_shard_digests_match_the_files_on_disk(corpus, tmp_path):
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    for s in shards:
+        blob = (tmp_path / "s" / s.name).read_bytes()
+        assert hashlib.sha256(blob).hexdigest() == s.sha256
+
+
+# --- parquet -----------------------------------------------------------
+def test_the_metadata_table_carries_every_parent_section_6_field(corpus, tmp_path):
+    rows = _rows(corpus)
+    path = write_metadata_table(rows, tmp_path / "metadata.parquet")
+    table = pq.read_table(path)
+    for column in ("crop_id", "source_id", "product_id", "route_id",
+                   "block", "acquired_start", "acquired_precision", "season",
+                   "native_gsd_m", "delivered_gsd_m", "effective_gsd_m",
+                   "licence_ref", "route_rendered", "refetch_record",
+                   "ccr_v1", "split", "family", "qc_status", "qc_reasons",
+                   "dedup_group", "geo_identity", "canonical_crop_hash"):
+        assert column in table.column_names
+    assert table.num_rows == len(rows)
+
+
+def test_the_metadata_table_round_trips_the_ccr_record(corpus, tmp_path):
+    rows = _rows(corpus)
+    path = write_metadata_table(rows, tmp_path / "metadata.parquet")
+    first = pq.read_table(path).to_pylist()[0]
+    assert json.loads(first["ccr_v1"])["version"] == "ccr_v1"
+
+
+# --- byte reproducibility, in detail -----------------------------------
+def test_shard_member_metadata_is_normalised(corpus, tmp_path):
+    """Fixed mtime, mode and ownership are what make two runs identical; a
+    tar that inherits the umask and the clock cannot be compared."""
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    with tarfile.open(tmp_path / "s" / shards[0].name) as tar:
+        members = tar.getmembers()
+    assert members
+    for m in members:
+        assert m.mtime == 0
+        assert m.mode == 0o644
+        assert (m.uid, m.gid) == (0, 0)
+        assert (m.uname, m.gname) == ("", "")
+
+
+def test_the_same_rows_in_a_different_order_give_the_same_shard_bytes(
+        corpus, tmp_path):
+    """Member order is fixed by crop id, not by the caller's list order."""
+    rows = _rows(corpus)
+    a = write_shards(rows, tmp_path / "a", crops_root=corpus["crops_root"],
+                     shard_size=4)
+    b = write_shards(list(reversed(rows)), tmp_path / "b",
+                     crops_root=corpus["crops_root"], shard_size=4)
+    assert [s.sha256 for s in a] == [s.sha256 for s in b]
+
+
+def test_every_shipped_crop_appears_in_exactly_one_shard(corpus, tmp_path):
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    seen = [cid for s in shards for cid in s.crop_ids]
+    assert sorted(seen) == sorted(r["crop_id"] for r in rows)
+    assert len(seen) == len(set(seen))
+
+
+def test_a_row_whose_png_is_missing_refuses_rather_than_shipping_a_gap(
+        corpus, tmp_path):
+    rows = _rows(corpus)
+    Path(corpus["crops_root"] / rows[0]["png_path"]).unlink()
+    with pytest.raises(FileNotFoundError):
+        write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                     shard_size=4)
+
+
+def test_the_gate_result_names_the_uses_it_checked(corpus, probe_store):
+    from data.aerial.gate import DEFAULT_USES
+
+    gate = verify_release_ready(_registry(), probe_store, _rows(corpus))
+    assert gate["uses"] == list(DEFAULT_USES)
+
+
+def test_a_product_missing_from_the_registry_refuses_packaging(corpus,
+                                                               probe_store):
+    rows = _rows(corpus)
+    for row in rows:
+        row["product_id"] = "not_in_the_registry"
+    with pytest.raises(PackagingRefused, match="not in the registry"):
+        verify_release_ready(_registry(), probe_store, rows)
+
+
+def test_build_rows_is_ordered_by_crop_id(corpus):
+    rows = _rows(corpus)
+    assert [r["crop_id"] for r in rows] == sorted(r["crop_id"] for r in rows)
