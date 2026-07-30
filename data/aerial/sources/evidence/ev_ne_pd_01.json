@@ -1,0 +1,8 @@
+{
+  "archived_path": "data/aerial/sources/licences/natural_earth_pd@2026-07-30.txt",
+  "evidence_id": "ev_ne_pd_01",
+  "quote": "All versions of Natural Earth raster + vector map data found on this website are in the public domain.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "5cb699d4e033a2a90dbb6a9fa104d647800f82c39f738cd19f8681986a8bdc51",
+  "url": "https://www.naturalearthdata.com/about/terms-of-use/"
+}

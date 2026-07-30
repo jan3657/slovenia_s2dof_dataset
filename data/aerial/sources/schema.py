@@ -339,7 +339,10 @@ class Source(_Strict):
 class StratificationSource(_Strict):
     id: str
     name: str
-    gsd_m: float
+    # None for a vector layer. A boundary polygon set has no ground sampling
+    # distance, and a plausible-looking number would be fabricated metadata
+    # (design §9). Raster layers such as esa_worldcover still declare theirs.
+    gsd_m: float | None = None
     licence: str
     endpoint: str
     versions: list[str]

@@ -51,9 +51,18 @@ def test_first_source_set_is_exactly_as_planned(registry):
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
-    """10 m would fail the 0.25-1.0 m imagery rule; it belongs in its own block."""
-    assert {s.id for s in registry.stratification_sources} == {"esa_worldcover"}
-    assert "esa_worldcover" not in {s.id for s in registry.sources}
+    """10 m would fail the 0.25-1.0 m imagery rule; it belongs in its own block.
+
+    The set stays pinned exactly - a new stratification layer must be a
+    deliberate edit here, not a silent addition. corpus Task 14 added the two
+    admin boundary layers that turn a crop centroid into a sub-national
+    administrative region; neither is imagery either.
+    """
+    assert {s.id for s in registry.stratification_sources} == {
+        "esa_worldcover", "natural_earth_admin1", "de_bkg_vg250_kreise"}
+    for not_imagery in ("esa_worldcover", "natural_earth_admin1",
+                        "de_bkg_vg250_kreise"):
+        assert not_imagery not in {s.id for s in registry.sources}
 
 
 def test_naip_licence_is_public_domain_with_attribution_not_cc0(registry):

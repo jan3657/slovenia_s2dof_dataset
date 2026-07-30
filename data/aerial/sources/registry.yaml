@@ -321,6 +321,55 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_nz_linz_ccby_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  # ── admin boundary layers (stratification, not imagery) ────────────────────
+  # These two licence the polygons that turn a crop centroid into a SUB-NATIONAL
+  # administrative region. Without them six of the nine Wave A sources carry no
+  # region field at all and pool zero crops (corpus design §7.2).
+  natural_earth_pd:
+    id: natural_earth_pd
+    instrument: Public Domain (Natural Earth Terms of Use)   # NOT CC0 - design §6.5
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: natural_earth_pd@2026-07-30
+    source_url: https://www.naturalearthdata.com/about/terms-of-use/
+    text_sha256: 5cb699d4e033a2a90dbb6a9fa104d647800f82c39f738cd19f8681986a8bdc51
+    attribution:
+      # "Crediting the authors is unnecessary" - the string is the citation
+      # the terms page offers, carried in the dataset card as courtesy.
+      required: false
+      string: "Made with Natural Earth."
+    rights:
+      train_research:             {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_ne_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_ne_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  de_bkg_dlde_by20:
+    id: de_bkg_dlde_by20
+    instrument: Datenlizenz Deutschland - Namensnennung - Version 2.0
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: de_bkg_dlde_by20@2026-07-30
+    source_url: https://www.govdata.de/dl-de/by-2-0
+    text_sha256: 0418ca362a6e31737f246ee495413a5ceae89abb05adc2f493d88dcbcbc09663
+    attribution:
+      required: true
+      string: "© BKG [year] dl-de/by-2-0"
+      condition: >
+        Clause 2 requires the provider name, the licence name with a link to
+        www.govdata.de/dl-de/by-2-0, and a reference to the dataset URI.
+        Clause 3 requires modified data to be marked as modified; we derive
+        region labels from the polygons, so the change note is mandatory.
+    rights:
+      train_research:             {decision: allow, evidence: [ev_bkg_vg250_free_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -960,6 +1009,31 @@ stratification_sources:
     # Same verbatim [year] template as the licence's attribution.string -
     # substitute per version used (2020 for v100-2020, 2021 for v200-2021).
     attribution_string: "© ESA WorldCover project [year] / Contains modified Copernicus Sentinel data ([year]) processed by ESA WorldCover consortium"
+  - id: natural_earth_admin1
+    name: Natural Earth 1:10m Admin 1 - States, Provinces
+    # gsd_m omitted: a vector boundary layer has no ground sampling distance,
+    # and a plausible-looking number would be fabricated metadata.
+    # Verified 2026-07-30 against v5.1.1 (4,596 features): resolves US state,
+    # CH canton, AT Bundesland, IT/ES provincia, NL provincie, NZ region from
+    # `name`, and Slovenia's 12 NUTS-3 statistical regions from `region` -
+    # `name` would return a municipality (Ljubljana) and is the wrong property.
+    licence: natural_earth_pd@2026-07-30
+    endpoint: "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip"
+    versions: ["5.1.1"]
+    attribution_string: "Made with Natural Earth."
+  - id: de_bkg_vg250_kreise
+    name: BKG Verwaltungsgebiete 1:250 000 (VG250) - Kreise
+    # Germany only. Natural Earth admin-1 gives DE its 16 Bundeslaender, which
+    # would make Niedersachsen a single administrative region and cap it at
+    # 20% of eu_rest (3,000 crops) against 5,712 capacity (design §7.3).
+    # VG250_KRS has 434 polygons over 401 Kreise, 55 of them in Niedersachsen
+    # (measured 2026-07-30), so the cap constrains spread instead of supply.
+    # NOTE: parent §3 excludes BKG's DOP20 IMAGERY on AdV fee grounds. VG250 is
+    # a different product, published geldleistungsfrei (ev_bkg_vg250_free_01).
+    licence: de_bkg_dlde_by20@2026-07-30
+    endpoint: "https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/vg250_01-01.utm32s.shape.ebenen.zip"
+    versions: ["0101-aktuell"]
+    attribution_string: "© BKG [year] dl-de/by-2-0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf. Verwaltungsgrenzen verändert: aus den Polygonen wurden Regionsbezeichnungen abgeleitet."
 
 pending_candidates:
   - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"
@@ -980,3 +1054,7 @@ excluded:
   hr_dgu: "DOF5 is cost-recovery purchase, not open data"
   hu_lechner: "imagery under 10 years old restricted to 12.5 m downloads"
   de_bkg_dop20: "third parties license via ZSGT under AdV fee schedules (ev_bkg_closed_01)"
+  # Admin boundary candidates rejected on licence grounds. Recorded so neither
+  # is reconsidered from memory when the next boundary layer is wanted.
+  eurostat_gisco_nuts: "boundary layer rejected: GISCO download terms state 'the data will not be used for commercial purposes' (verified 2026-07-30); Europe-only in any case"
+  gadm: "boundary layer rejected: explicitly non-commercial licence"
