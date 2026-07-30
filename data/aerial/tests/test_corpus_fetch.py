@@ -8,6 +8,7 @@ with a stub transport, so nothing touches the network.
 from __future__ import annotations
 
 import dataclasses
+import threading
 from datetime import date
 
 import numpy as np
@@ -427,3 +428,163 @@ def test_registry_driver_factory_refuses_an_unknown_route():
     entry = dataclasses.replace(_entry("x"), route_id="not_a_route")
     with pytest.raises(KeyError, match="not_a_route"):
         factory(entry)
+
+
+# ── whole-file tiles are read once per tile, not once per crop ────────────────
+from data.aerial.corpus.tile_cache import NativeReadCache  # noqa: E402
+
+
+class _CountingWholeFileRaster:
+    """Stands in for GeoTiffFileRaster: ignores the requested window and
+    returns the WHOLE tile every time, counting each download."""
+    name = "geotiff"
+
+    def __init__(self):
+        self.reads = 0
+
+    def read_native(self, req, *, transport):
+        self.reads += 1
+        whole = dataclasses.replace(req, bbox_native=req.tile.bbox)
+        return CogRaster().read_native(whole, transport=transport)
+
+
+class _CountingCog(CogRaster):
+    name = "cog"
+
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+
+    def read_native(self, req, *, transport):
+        self.reads += 1
+        return super().read_native(req, transport=transport)
+
+
+def _four_crops_over_one_tile(tif_href):
+    """Four crop cells inside one 4096x1024 m tile."""
+    tile_bbox = (BBOX[0], BBOX[1], BBOX[0] + 4 * 1024.0, BBOX[3])
+    base = _entry(tif_href)
+    tile = dataclasses.replace(base.tile, bbox=tile_bbox)
+    out = []
+    for i in range(4):
+        bbox = (BBOX[0] + i * 1024.0, BBOX[1], BBOX[0] + (i + 1) * 1024.0, BBOX[3])
+        out.append(dataclasses.replace(
+            base, crop_id=f"dof050__epsg3794__{450 + i}_98", bbox=bbox, tile=tile))
+    return out
+
+
+def _wide_tif(path):
+    """One 4096 x 1024 m sheet at 0.5 m: 8192 x 2048 native pixels."""
+    a = np.zeros((2048, 8192, 3), np.uint8)
+    a[0::2, 0::2, :] = 100
+    a[1::2, 1::2, :] = 100
+    return _write_tif(path, a, gsd=0.5)
+
+
+def test_four_crops_over_one_whole_file_tile_cause_exactly_one_fetch(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    assert raster.reads == 1
+
+
+def test_a_range_read_route_is_not_routed_through_the_whole_file_cache(tmp_path):
+    """cog already fetches only the window; forcing a whole-sheet read on it
+    would make transfer worse, not better."""
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingCog()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    assert raster.reads == 4
+
+
+def test_fetch_pool_reports_cache_statistics(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.cache_stats.misses == 1
+    assert report.cache_stats.hits == 3
+    assert report.cache_stats.bytes_held == 0      # discarded after the group
+
+
+def test_a_shared_cache_survives_between_calls(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    cache = NativeReadCache()
+    entries = _four_crops_over_one_tile(href)
+    fetch_pool(entries[:2], driver_for=lambda e: (raster, _LocalTransport()),
+               out_root=tmp_path / "corpus", workers=1, tile_cache=cache,
+               discard_after_group=False)
+    fetch_pool(entries[2:], driver_for=lambda e: (raster, _LocalTransport()),
+               out_root=tmp_path / "corpus", workers=1, tile_cache=cache,
+               discard_after_group=False)
+    assert raster.reads == 1
+
+
+def test_a_crop_outside_its_tile_is_rejected_with_a_reason(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    stray = dataclasses.replace(
+        _four_crops_over_one_tile(href)[0],
+        crop_id="dof050__epsg3794__900_98",
+        bbox=(921_600.0, 100_352.0, 922_624.0, 101_376.0))
+    report = fetch_pool([stray], driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=1)
+    assert report.rejected == 1
+    assert report.rejections["tile_window_error"] == 1
+
+
+def test_the_crops_of_one_tile_are_dispatched_as_one_work_item(tmp_path):
+    """Grouping, not cache luck, is what guarantees one fetch per tile: every
+    crop of a tile must be cut inside a single work item, so a cold cache and
+    N workers still cost one read."""
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    entries = _four_crops_over_one_tile(href)
+    threads = set()
+
+    def driver_for(entry):
+        threads.add(threading.current_thread().name)
+        return raster, _LocalTransport()
+
+    report = fetch_pool(entries, driver_for=driver_for,
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    # one driver pair built for the whole group, on one thread
+    assert len(threads) == 1
+
+
+def test_two_tiles_are_fetched_once_each(tmp_path):
+    """The guarantee is per tile, not per pool: distinct tiles still pay for
+    their own read."""
+    a = _write_tif(tmp_path / "a.tif", _checkerboard())
+    b = _write_tif(tmp_path / "b.tif", _checkerboard(),
+                   origin=(BBOX[0] + 1024.0, BBOX[3]))
+    entries = _entries_for([a, b])
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(entries, driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.written == 2, report.rejections
+    assert raster.reads == 2
+
+
+def test_a_whole_file_crop_records_the_window_it_was_cut_from(tmp_path):
+    """The re-fetch record must describe the CROP's pixels, not the sheet's -
+    otherwise a re-fetch of crop 3 would return crop 0."""
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=1)
+    windows = {r.crop_id: r.provenance.native_window for r in report.records}
+    assert windows["dof050__epsg3794__450_98"] == (0, 0, 2048, 2048)
+    assert windows["dof050__epsg3794__453_98"] == (6144, 0, 2048, 2048)
+    origins = {r.crop_id: r.provenance.transform[2] for r in report.records}
+    assert origins["dof050__epsg3794__453_98"] == BBOX[0] + 3 * 1024.0

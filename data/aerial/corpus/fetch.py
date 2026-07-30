@@ -32,6 +32,10 @@ from PIL import Image
 
 from data.aerial.corpus.candidate import CropCandidate, _validate_refetch_record
 from data.aerial.corpus.plan_pool import PoolEntry
+from data.aerial.corpus.tile_cache import (
+    DEFAULT_CACHE_BYTES, WHOLE_FILE_RASTER_DRIVERS, CacheStats, NativeReadCache,
+    TileWindowError, tile_cache_key, window_native_read,
+)
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
 from data.aerial.grid.resample import (
     MIN_VALID_FRACTION, ResampleError, grid_for_bbox, to_target_grid,
@@ -48,6 +52,7 @@ FETCH_REJECT_REASONS = (
     "unsupported_bit_depth",        # rescaling would be §5 harmonisation
     "band_identity_unresolved",     # split_footprint refused to guess
     "coarser_than_target",          # would require upsampling (parent §4)
+    "tile_window_error",            # the crop is not inside the tile it was paired with
     "valid_fraction_below_minimum",  # design §5 invariant 3
     "missing_rgb_bands",
     "wrong_crop_size",
@@ -250,7 +255,33 @@ def _reject(entry: PoolEntry, reject_path: Path, reason: str,
     return FetchOutcome(entry.crop_id, "rejected", reason, detail)
 
 
-def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path) -> FetchOutcome:
+def _read_crop(entry: PoolEntry, raster, transport, tile_cache) -> NativeRead:
+    """The crop's native pixels, however the route delivers them.
+
+    A range-read driver is asked for the crop window directly. A whole-file
+    driver downloads the entire sheet whatever window it is given, so it is
+    asked ONCE for the whole tile and the crop is cut out of that read - the
+    difference between ~19 GB and ~1 TB for the si_neighbours block.
+    """
+    if getattr(raster, "name", "") not in WHOLE_FILE_RASTER_DRIVERS:
+        return raster.read_native(
+            NativeRequest(tile=entry.tile, bbox_native=entry.bbox,
+                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
+            transport=transport)
+
+    def load():
+        return raster.read_native(
+            NativeRequest(tile=entry.tile, bbox_native=entry.tile.bbox,
+                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
+            transport=transport)
+
+    whole = (tile_cache.get_or_load(tile_cache_key(entry), load)
+             if tile_cache is not None else load())
+    return window_native_read(whole, entry.bbox)
+
+
+def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
+               tile_cache: NativeReadCache | None = None) -> FetchOutcome:
     png_path, sidecar_path, reject_path = _sidecar_paths(out_root, entry)
 
     if sidecar_path.exists():
@@ -261,10 +292,10 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path) -> FetchO
         return FetchOutcome(entry.crop_id, "skipped", prior["reason"],
                             prior.get("detail", ""))
 
-    req = NativeRequest(tile=entry.tile, bbox_native=entry.bbox,
-                        delivered_gsd_m=entry.delivered_gsd_m, level=None)
     try:
-        read = raster.read_native(req, transport=transport)
+        read = _read_crop(entry, raster, transport, tile_cache)
+    except TileWindowError as exc:
+        return _reject(entry, reject_path, "tile_window_error", str(exc))
     except Exception as exc:            # noqa: BLE001 - one bad tile must not
         # abort a 85,000-crop run; the reason is persisted and the crop can be
         # retried by deleting its reject sidecar.
@@ -355,6 +386,7 @@ class FetchReport:
     skipped: int
     rejected: int
     rejections: dict          # reason -> count, for the QC report (§5 invariant 5)
+    cache_stats: CacheStats
 
 
 def registry_driver_factory(registry, **driver_kwargs):
@@ -395,23 +427,55 @@ def registry_driver_factory(registry, **driver_kwargs):
 
 
 def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
-               workers: int = DEFAULT_WORKERS) -> FetchReport:
-    """Ingest every entry, resumably and in parallel.
+               workers: int = DEFAULT_WORKERS,
+               tile_cache: NativeReadCache | None = None,
+               max_cache_bytes: int = DEFAULT_CACHE_BYTES,
+               discard_after_group: bool = True) -> FetchReport:
+    """Ingest every entry, resumably and in parallel, ONE SOURCE TILE AT A TIME.
+
+    Work is grouped by tile and dispatched per group, not per crop. Every crop
+    from a tile is cut from a single read, which is what makes one-fetch-per-
+    tile a guarantee rather than a cache-timing gamble: `crop_cells_within`
+    only emits cells fully inside a tile, so a crop belongs to exactly one
+    tile and no group can steal another's work.
+
+    `discard_after_group` drops a tile as soon as its group is finished, so
+    peak memory is bounded by `workers x tile size` (~0.85 GiB at 8 workers on
+    SI DOF) rather than by the cache bound. Pass False to keep a cache warm
+    across calls - a resumed run, or two products over one sheet.
 
     Resumability is carried entirely by the per-crop sidecars, so this needs
-    no shared mutable state and an interrupted run is restarted by calling it
-    again with the same entries.
+    no shared mutable state beyond the cache and an interrupted run is
+    restarted by calling it again with the same entries.
     """
     from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
 
-    def one(entry: PoolEntry) -> FetchOutcome:
-        raster, transport = driver_for(entry)
-        return fetch_crop(entry, raster=raster, transport=transport,
-                          out_root=out_root)
+    if tile_cache is None:
+        tile_cache = NativeReadCache(max_bytes=max_cache_bytes)
+
+    groups: dict[str, list[PoolEntry]] = {}
+    for entry in entries:
+        groups.setdefault(tile_cache_key(entry), []).append(entry)
+    ordered = [(key, sorted(groups[key], key=lambda e: e.crop_id))
+               for key in sorted(groups)]
+
+    def one_group(item) -> list[FetchOutcome]:
+        key, group = item
+        # One driver pair per tile, not per crop: a rasterio handle and an
+        # HTTP session are not safe to share across threads, but a group runs
+        # entirely in one thread.
+        raster, transport = driver_for(group[0])
+        try:
+            return [fetch_crop(entry, raster=raster, transport=transport,
+                               out_root=out_root, tile_cache=tile_cache)
+                    for entry in group]
+        finally:
+            if discard_after_group:
+                tile_cache.discard(key)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        outcomes = list(pool.map(one, entries))
+        outcomes = [o for chunk in pool.map(one_group, ordered) for o in chunk]
 
     outcomes.sort(key=lambda o: o.crop_id)
     rejections = Counter(o.reason for o in outcomes if o.status == "rejected")
@@ -421,4 +485,5 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         written=sum(1 for o in outcomes if o.status == "written"),
         skipped=sum(1 for o in outcomes if o.status == "skipped"),
         rejected=sum(1 for o in outcomes if o.status == "rejected"),
-        rejections=dict(rejections))
+        rejections=dict(rejections),
+        cache_stats=tile_cache.stats)
