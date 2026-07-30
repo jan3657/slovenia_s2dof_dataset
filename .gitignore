@@ -38,3 +38,5 @@ logs/*
 # a provider republishing shows up as a diff instead of silently.
 data/aerial/corpus/boundaries/*
 !data/aerial/corpus/boundaries/SOURCES.lock.json
+data/aerial/corpus_smoke/crops/
+data/aerial/corpus_smoke/release/

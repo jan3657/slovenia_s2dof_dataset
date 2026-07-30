@@ -110,7 +110,7 @@ class StacStaticDiscovery:
                  asset_key: str = "visual", href_prefixes: tuple[str, ...] = (),
                  collection_gsd_max_m: float | None = None,
                  tile_epsg: int | None = None,
-                 max_collections: int = 40) -> None:
+                 max_collections: int = 40, max_items: int = 500) -> None:
         self.endpoint = endpoint
         self.source_id = source_id
         self.product_id = product_id
@@ -123,6 +123,17 @@ class StacStaticDiscovery:
         # encodes it (``.../rgb/2193/collection.json``).
         self.tile_epsg = tile_epsg
         self.max_collections = max_collections
+        # Items are the third unbounded axis, and the only one that was still
+        # unbounded. `search` cannot prune before fetching - the item link
+        # carries no bbox, so the bbox test costs one HTTP request per item -
+        # and a collection holds ~2,100 of them at ~1.0 s each. Measured
+        # 2026-07-30 during the first live corpus build: an AOI covering four
+        # of a survey's item footprints, asked for six tiles, walked the whole
+        # 2,105-item canterbury_2025 collection looking for the other two and
+        # had not returned after 35 minutes. `max_collections` and `max_pages`
+        # (stac_items) already bound their own axis for exactly this reason.
+        # Truncation is REPORTED in `last_walk_stats`, never silent.
+        self.max_items = max_items
         # Populated by selected_collections(); read by the probe harness and
         # the coverage report so a truncated walk is never mistaken for a
         # complete one.
@@ -206,8 +217,15 @@ class StacStaticDiscovery:
         interval before any item is fetched - the items in this catalog all
         repeat their collection's interval, so filtering per item would cost
         one request each and decide nothing extra.
+
+        At most `max_items` item documents are fetched across all surviving
+        collections. Hitting that bound returns fewer tiles than `limit`, and
+        says so in `last_walk_stats["items_cap_reached"]` - a short answer
+        from a truncated walk must not read as an exhausted catalogue.
         """
         tiles: list[SourceTile] = []
+        fetched = 0
+        truncated = False
         for coll_url, coll in self.selected_collections(aoi_wgs84):
             if vintage and not self._vintage_matches(coll, vintage):
                 continue
@@ -218,11 +236,16 @@ class StacStaticDiscovery:
                     f"not either; native_gsd_m must not be invented (design §9)")
             for link in coll.get("links", []):
                 if len(tiles) >= limit:
+                    self._record_item_walk(fetched, truncated)
                     return tiles
                 if link.get("rel") != "item" or not link.get("href"):
                     continue
+                if fetched >= self.max_items:
+                    truncated = True
+                    break
                 item_url = resolve_href(coll_url, link["href"])
                 item = self._get_json(item_url)
+                fetched += 1
                 if not bbox_intersects(tuple(aoi_wgs84), tuple(item["bbox"][:4])):
                     continue
                 prepared = absolutize_asset_href(
@@ -231,7 +254,16 @@ class StacStaticDiscovery:
                     item_url, self.asset_key)
                 tiles.append(stac_item_to_tile(prepared, self.source_id,
                                                self.product_id, self.asset_key))
+            if truncated:
+                break
+        self._record_item_walk(fetched, truncated)
         return tiles
+
+    def _record_item_walk(self, fetched: int, truncated: bool) -> None:
+        self.last_walk_stats = {**self.last_walk_stats,
+                                "items_fetched": fetched,
+                                "items_cap_reached": truncated,
+                                "max_items": self.max_items}
 
     @staticmethod
     def _vintage_matches(collection: dict, vintage: tuple[int, int]) -> bool:

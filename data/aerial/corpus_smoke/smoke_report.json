@@ -1,0 +1,1623 @@
+{
+  "allocation": {
+    "binding_caps_total": {},
+    "blocks": [
+      {
+        "block": "si_neighbours",
+        "deficit": 40,
+        "filled": 0,
+        "target": 40
+      },
+      {
+        "block": "eu_rest",
+        "deficit": 60,
+        "filled": 0,
+        "target": 60
+      },
+      {
+        "block": "naip",
+        "deficit": 65,
+        "filled": 5,
+        "target": 70
+      },
+      {
+        "block": "southern",
+        "deficit": 30,
+        "filled": 0,
+        "target": 30
+      }
+    ],
+    "cells_short": [
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 9,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "agriculture",
+        "filled": 0,
+        "rejections": {},
+        "target": 9
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 7,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "forest",
+        "filled": 0,
+        "rejections": {},
+        "target": 7
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 6,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "rural_village",
+        "filled": 0,
+        "rejections": {},
+        "target": 6
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 5,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "suburban",
+        "filled": 0,
+        "rejections": {},
+        "target": 5
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "dense_urban",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "industrial",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "water",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 1,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "mountain",
+        "filled": 0,
+        "rejections": {},
+        "target": 1
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "construction",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 13,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "agriculture",
+        "filled": 0,
+        "rejections": {},
+        "target": 13
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 11,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "forest",
+        "filled": 0,
+        "rejections": {},
+        "target": 11
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 9,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "rural_village",
+        "filled": 0,
+        "rejections": {},
+        "target": 9
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 7,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "suburban",
+        "filled": 0,
+        "rejections": {},
+        "target": 7
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 5,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "dense_urban",
+        "filled": 0,
+        "rejections": {},
+        "target": 5
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 4,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "industrial",
+        "filled": 0,
+        "rejections": {},
+        "target": 4
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "water",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "mountain",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "construction",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 15,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "agriculture",
+        "filled": 0,
+        "rejections": {},
+        "target": 15
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 13,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "forest",
+        "filled": 0,
+        "rejections": {},
+        "target": 13
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 11,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "rural_village",
+        "filled": 0,
+        "rejections": {},
+        "target": 11
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 8,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "suburban",
+        "filled": 0,
+        "rejections": {},
+        "target": 8
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 5,
+        "eligible": 1,
+        "eligible_exhausted": true,
+        "family": "dense_urban",
+        "filled": 1,
+        "rejections": {},
+        "target": 6
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 4,
+        "eligible": 1,
+        "eligible_exhausted": true,
+        "family": "industrial",
+        "filled": 1,
+        "rejections": {},
+        "target": 5
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 1,
+        "eligible": 2,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 2,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 2,
+        "eligible": 1,
+        "eligible_exhausted": true,
+        "family": "water",
+        "filled": 1,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "mountain",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "naip",
+        "deficit": 3,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "construction",
+        "filled": 0,
+        "rejections": {},
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 7,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "agriculture",
+        "filled": 0,
+        "rejections": {},
+        "target": 7
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 5,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "forest",
+        "filled": 0,
+        "rejections": {},
+        "target": 5
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 5,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "rural_village",
+        "filled": 0,
+        "rejections": {},
+        "target": 5
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 4,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "suburban",
+        "filled": 0,
+        "rejections": {},
+        "target": 4
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "dense_urban",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "industrial",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 2,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 0,
+        "rejections": {},
+        "target": 2
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 1,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "water",
+        "filled": 0,
+        "rejections": {},
+        "target": 1
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 1,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "mountain",
+        "filled": 0,
+        "rejections": {},
+        "target": 1
+      },
+      {
+        "absorbed": 0,
+        "block": "southern",
+        "deficit": 1,
+        "eligible": 0,
+        "eligible_exhausted": true,
+        "family": "construction",
+        "filled": 0,
+        "rejections": {},
+        "target": 1
+      }
+    ],
+    "excluded_reasons": {
+      "family_disputed": 12
+    },
+    "selected": 5,
+    "transition_fraction": 0.8,
+    "transition_swaps": 0
+  },
+  "calibration": {
+    "ch_swisstopo/swissimage_dop10": {
+      "skipped": "no tile with a whole crop cell"
+    },
+    "de_niedersachsen/dop20": {
+      "delivered_gsd_m": 0.2,
+      "ok": true,
+      "pixels": [
+        5120,
+        5120,
+        3
+      ],
+      "route_id": "stac_cog",
+      "seconds": 2.96,
+      "wire_bytes": 6710736
+    },
+    "es_pnoa/pnoa_ma": {
+      "delivered_gsd_m": 0.5,
+      "ok": true,
+      "pixels": [
+        2048,
+        2048,
+        3
+      ],
+      "route_id": "ign_wms",
+      "seconds": 1.06,
+      "wire_bytes": 13391181
+    },
+    "it_fvg/trueorto_1720": {
+      "delivered_gsd_m": 0.2,
+      "error": "WmsServiceExceptionError: WMS GetMap to https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=trueorto_FVG_1720&STYLES=&FORMAT=image%2Fgeotiff&WIDTH=5120&HEIGHT=5120&BBOX=404480.000000%2C5055488.000000%2C405504.000000%2C5056512.000000&TRANSPARENT=FALSE&CRS=EPSG%3A32633 returned XML, not an image - the service refused the request in-band with HTTP 200. Server said: <?xm",
+      "ok": false,
+      "route_id": "irdat_wms",
+      "seconds": 0.23,
+      "wire_bytes": 10822
+    },
+    "nl_pdok/ortho25": {
+      "delivered_gsd_m": 0.42,
+      "ok": true,
+      "pixels": [
+        2816,
+        2816,
+        3
+      ],
+      "route_id": "pdok_wmts_rd",
+      "seconds": 37.82,
+      "wire_bytes": 2797134
+    },
+    "nz_linz/nz_imagery": {
+      "delivered_gsd_m": 0.25,
+      "ok": true,
+      "pixels": [
+        4096,
+        4096,
+        3
+      ],
+      "route_id": "s3_static_cog",
+      "seconds": 16.62,
+      "wire_bytes": 36757566
+    },
+    "si_dof/dof050": {
+      "delivered_gsd_m": 0.5,
+      "ok": true,
+      "pixels": [
+        2048,
+        2048,
+        3
+      ],
+      "route_id": "jv_download_dof",
+      "seconds": 8.74,
+      "wire_bytes": 122838081
+    },
+    "us_naip/naip_pc": {
+      "delivered_gsd_m": 0.6,
+      "ok": true,
+      "pixels": [
+        1707,
+        1707,
+        4
+      ],
+      "route_id": "pc_blob_cog",
+      "seconds": 0.94,
+      "wire_bytes": 13047035
+    }
+  },
+  "command": "python scripts/smoke_build.py --limit 200 --out data/aerial/corpus_smoke --seed 20260730",
+  "counts": {
+    "candidates": 212,
+    "dedup_survivors": 17,
+    "qc_pass": 25
+  },
+  "cover": {
+    "failed": 0,
+    "failure_sample": {},
+    "labelled": 17,
+    "seconds": 2.2,
+    "transition": 9,
+    "unusable": 0
+  },
+  "dedup_measurement": {
+    "crops_compared": 25,
+    "embed_cosine_cross_source": {
+      "max": 0.9568,
+      "median": 0.8546,
+      "min": 0.1183,
+      "n": 155,
+      "p01": 0.1631,
+      "p05": 0.2587,
+      "p95": 0.9423,
+      "what": "cosine, different sources"
+    },
+    "embed_cosine_same_source": {
+      "max": 1.0,
+      "median": 0.8372,
+      "min": 0.105,
+      "n": 145,
+      "p01": 0.105,
+      "p05": 0.1139,
+      "p95": 0.9975,
+      "what": "cosine, same source"
+    },
+    "embed_pairs_at_or_above_threshold": 191,
+    "embed_threshold": 0.8,
+    "phash_hamming": {
+      "max": 44.0,
+      "median": 32.0,
+      "min": 0.0,
+      "n": 300,
+      "p01": 0.0,
+      "p05": 24.0,
+      "p95": 38.0,
+      "what": "pairwise pHash Hamming distance, all pairs"
+    },
+    "phash_pairs_at_or_below_threshold": 8,
+    "phash_threshold": 6
+  },
+  "discovery": {
+    "ch_swisstopo/swissimage_dop10": {
+      "aois": 3,
+      "error": null,
+      "notes": "1 km items against a 1024 m crop cell - see the report.",
+      "per_aoi": {
+        "alpine_zermatt": 12,
+        "arable_seeland": 12,
+        "urban_zurich": 12
+      },
+      "sample": [
+        {
+          "acquired": [
+            "2019-01-01",
+            "2019-12-31",
+            "year"
+          ],
+          "crs": "EPSG:2056",
+          "height_m": 1027.8,
+          "native_gsd_m": 0.1,
+          "tile_id": "swissimage-dop10_2019_2682-1246",
+          "width_m": 1027.8
+        },
+        {
+          "acquired": [
+            "2019-01-01",
+            "2019-12-31",
+            "year"
+          ],
+          "crs": "EPSG:2056",
+          "height_m": 1027.8,
+          "native_gsd_m": 0.1,
+          "tile_id": "swissimage-dop10_2019_2682-1247",
+          "width_m": 1027.8
+        }
+      ],
+      "seconds": 0.87,
+      "synthetic": false,
+      "tiles": 36
+    },
+    "de_niedersachsen/dop20": {
+      "aois": 3,
+      "error": null,
+      "notes": "STAC items carry no proj:epsg; native EPSG:25832 declared by the caller.",
+      "per_aoi": {
+        "arable_meppen": 10,
+        "heath_lueneburg": 10,
+        "urban_hannover": 10
+      },
+      "sample": [
+        {
+          "acquired": [
+            "2025-03-06",
+            "2025-03-06",
+            "day"
+          ],
+          "crs": "EPSG:25832",
+          "height_m": 2041.4,
+          "native_gsd_m": 0.2,
+          "tile_id": "dop20rgbi_32_550_5804_2_ni_2025-03-06",
+          "width_m": 2041.5
+        },
+        {
+          "acquired": [
+            "2025-03-06",
+            "2025-03-06",
+            "day"
+          ],
+          "crs": "EPSG:25832",
+          "height_m": 2041.4,
+          "native_gsd_m": 0.2,
+          "tile_id": "dop20rgbi_32_550_5802_2_ni_2025-03-06",
+          "width_m": 2041.4
+        }
+      ],
+      "seconds": 0.92,
+      "synthetic": false,
+      "tiles": 30
+    },
+    "es_pnoa/pnoa_ma": {
+      "aois": 4,
+      "error": null,
+      "notes": "Rendered WMS; each AOI carries its own UTM zone (25829-25831).",
+      "per_aoi": {
+        "synth_rural_lugo": 1,
+        "synth_urban_barcelona": 1,
+        "synth_urban_madrid": 1,
+        "synth_urban_sevilla": 1
+      },
+      "sample": [
+        {
+          "acquired": [
+            "None",
+            "None",
+            "month"
+          ],
+          "crs": "EPSG:25830",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.5,
+          "tile_id": "synth_urban_madrid",
+          "width_m": 2048.0
+        },
+        {
+          "acquired": [
+            "None",
+            "None",
+            "month"
+          ],
+          "crs": "EPSG:25830",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.5,
+          "tile_id": "synth_urban_sevilla",
+          "width_m": 2048.0
+        }
+      ],
+      "seconds": 0.05,
+      "synthetic": true,
+      "tiles": 4
+    },
+    "it_fvg/trueorto_1720": {
+      "aois": 4,
+      "error": null,
+      "notes": "Rendered WMS; no item index, so tiles are lattice-aligned windows.",
+      "per_aoi": {
+        "synth_alpine_tarvisio": 1,
+        "synth_plain_pordenone": 1,
+        "synth_urban_trieste": 1,
+        "synth_urban_udine": 1
+      },
+      "sample": [
+        {
+          "acquired": [
+            "None",
+            "None",
+            "range"
+          ],
+          "crs": "EPSG:32633",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.2,
+          "tile_id": "synth_urban_trieste",
+          "width_m": 2048.0
+        },
+        {
+          "acquired": [
+            "None",
+            "None",
+            "range"
+          ],
+          "crs": "EPSG:32633",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.2,
+          "tile_id": "synth_urban_udine",
+          "width_m": 2048.0
+        }
+      ],
+      "seconds": 0.0,
+      "synthetic": true,
+      "tiles": 4
+    },
+    "nl_pdok/ortho25": {
+      "aois": 4,
+      "error": null,
+      "notes": "Rendered WMTS on the native RD matrix; 256 px tiles, level 13.",
+      "per_aoi": {
+        "synth_forest_veluwe": 1,
+        "synth_north_groningen": 1,
+        "synth_port_rotterdam": 1,
+        "synth_urban_amsterdam": 1
+      },
+      "sample": [
+        {
+          "acquired": [
+            "None",
+            "None",
+            "year"
+          ],
+          "crs": "EPSG:28992",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.25,
+          "tile_id": "synth_urban_amsterdam",
+          "width_m": 2048.0
+        },
+        {
+          "acquired": [
+            "None",
+            "None",
+            "year"
+          ],
+          "crs": "EPSG:28992",
+          "height_m": 2048.0,
+          "native_gsd_m": 0.25,
+          "tile_id": "synth_port_rotterdam",
+          "width_m": 2048.0
+        }
+      ],
+      "seconds": 0.03,
+      "synthetic": true,
+      "tiles": 4
+    },
+    "nz_linz/nz_imagery": {
+      "aois": 2,
+      "error": null,
+      "notes": "Static STAC catalog: one HTTP request per item and no spatial index, so discovery is the dominant cost on this route, not the pixels.",
+      "per_aoi": {
+        "canterbury_bs24": 4,
+        "fiordland_cb08": 4
+      },
+      "sample": [
+        {
+          "acquired": [
+            "2023-01-06",
+            "2024-04-13",
+            "range"
+          ],
+          "crs": "EPSG:2193",
+          "height_m": 3899.8,
+          "native_gsd_m": 0.25,
+          "tile_id": "CB08_5000_0107",
+          "width_m": 2849.7
+        },
+        {
+          "acquired": [
+            "2023-01-06",
+            "2024-04-13",
+            "range"
+          ],
+          "crs": "EPSG:2193",
+          "height_m": 3898.0,
+          "native_gsd_m": 0.25,
+          "tile_id": "CB08_5000_0108",
+          "width_m": 2847.0
+        }
+      ],
+      "seconds": 4210.72,
+      "synthetic": false,
+      "tiles": 8
+    },
+    "si_dof/dof050": {
+      "aois": 6,
+      "error": null,
+      "notes": "WFS sheet index; whole-file 113 MB GeoTIFF per sheet over a POST body.",
+      "per_aoi": {
+        "gorenjska": 2,
+        "obalno_kraska": 4,
+        "osrednjeslovenska": 4,
+        "podravska": 4,
+        "pomurska": 4,
+        "savinjska": 4
+      },
+      "sample": [
+        {
+          "acquired": [
+            "2024-01-01",
+            "2024-12-31",
+            "year"
+          ],
+          "crs": "EPSG:3794",
+          "height_m": 3000.0,
+          "native_gsd_m": 0.5,
+          "tile_id": "E0634",
+          "width_m": 2250.0
+        },
+        {
+          "acquired": [
+            "2024-01-01",
+            "2024-12-31",
+            "year"
+          ],
+          "crs": "EPSG:3794",
+          "height_m": 3000.0,
+          "native_gsd_m": 0.5,
+          "tile_id": "E0644",
+          "width_m": 2250.0
+        }
+      ],
+      "seconds": 0.46,
+      "synthetic": false,
+      "tiles": 22
+    },
+    "us_naip/naip_pc": {
+      "aois": 8,
+      "error": null,
+      "notes": "STAC /search on the Planetary Computer; anonymous blob COGs.",
+      "per_aoi": {
+        "ca_fresno": 4,
+        "co_boulder": 8,
+        "fl_orlando": 8,
+        "ia_des_moines": 8,
+        "me_portland": 8,
+        "ny_ithaca": 8,
+        "tx_austin": 4,
+        "wa_spokane": 8
+      },
+      "sample": [
+        {
+          "acquired": [
+            "2022-06-20",
+            "2022-06-20",
+            "day"
+          ],
+          "crs": "EPSG:26911",
+          "height_m": 7873.4,
+          "native_gsd_m": 0.6,
+          "tile_id": "ca_m_3611918_nw_11_060_20220620",
+          "width_m": 6637.5
+        },
+        {
+          "acquired": [
+            "2022-06-20",
+            "2022-06-20",
+            "day"
+          ],
+          "crs": "EPSG:26911",
+          "height_m": 7859.4,
+          "native_gsd_m": 0.6,
+          "tile_id": "ca_m_3611918_ne_11_060_20220620",
+          "width_m": 6627.2
+        }
+      ],
+      "seconds": 2.05,
+      "synthetic": false,
+      "tiles": 56
+    }
+  },
+  "finished_utc": "2026-07-30T14:47:10Z",
+  "gate": {
+    "release_ready": [
+      "ch_swisstopo/swissimage_dop10",
+      "de_niedersachsen/dop20",
+      "es_pnoa/pnoa_ma",
+      "it_fvg/trueorto_1720",
+      "nl_pdok/ortho25",
+      "nz_linz/nz_imagery",
+      "si_dof/dof050",
+      "us_naip/naip_pc"
+    ]
+  },
+  "ingest": {
+    "cache": {
+      "bytes_held": 0,
+      "evictions": 0,
+      "hits": 17,
+      "misses": 17,
+      "oversized": 0
+    },
+    "cap_binds": {
+      "admin_region": 0,
+      "provider": 17,
+      "source_tile": 10,
+      "spatial_cell": 0,
+      "survey": 10
+    },
+    "counts": {
+      "candidates": 212,
+      "dedup_survivors": 162,
+      "fetch_rejected": 2,
+      "fetch_skipped": 75,
+      "fetch_written": 158,
+      "pool_entries": 235,
+      "qc_pass": 25
+    },
+    "dedup": {
+      "geographic": {
+        "groups": 162,
+        "reason_counts": {
+          "geo_identity+ground_key": 18,
+          "ground_key": 32
+        },
+        "removed": [
+          {
+            "crop_id": "dop20__epsg25832__373_5704",
+            "dedup_group": "dop20__epsg25832__373_5704",
+            "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__373_5704.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "dop20__epsg25832__374_5704",
+            "dedup_group": "dop20__epsg25832__374_5704",
+            "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__374_5704.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "dop20__epsg25832__375_5700",
+            "dedup_group": "dop20__epsg25832__375_5700",
+            "png_path": "crops/eu_rest/epsg25832_20000_19_291/dop20__epsg25832__375_5700.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "dop20__epsg25832__375_5702",
+            "dedup_group": "dop20__epsg25832__375_5702",
+            "png_path": "crops/eu_rest/epsg25832_20000_19_291/dop20__epsg25832__375_5702.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "dop20__epsg25832__375_5704",
+            "dedup_group": "dop20__epsg25832__375_5704",
+            "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__375_5704.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__454_5151",
+            "dedup_group": "naip_pc__epsg26911__454_5151",
+            "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__454_5151.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__454_5162",
+            "dedup_group": "naip_pc__epsg26911__454_5162",
+            "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__454_5162.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__455_5155",
+            "dedup_group": "naip_pc__epsg26911__455_5155",
+            "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__455_5155.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__458_5153",
+            "dedup_group": "naip_pc__epsg26911__458_5153",
+            "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__458_5153.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__458_5156",
+            "dedup_group": "naip_pc__epsg26911__458_5156",
+            "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__458_5156.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__458_5159",
+            "dedup_group": "naip_pc__epsg26911__458_5159",
+            "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__458_5159.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26911__460_5151",
+            "dedup_group": "naip_pc__epsg26911__460_5151",
+            "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__460_5151.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__462_4323",
+            "dedup_group": "naip_pc__epsg26913__462_4323",
+            "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__462_4323.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__464_4322",
+            "dedup_group": "naip_pc__epsg26913__464_4322",
+            "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__464_4322.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__466_4325",
+            "dedup_group": "naip_pc__epsg26913__466_4325",
+            "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__466_4325.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__466_4329",
+            "dedup_group": "naip_pc__epsg26913__466_4329",
+            "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__466_4329.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__468_4321",
+            "dedup_group": "naip_pc__epsg26913__468_4321",
+            "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__468_4321.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__470_4325",
+            "dedup_group": "naip_pc__epsg26913__470_4325",
+            "png_path": "crops/naip/epsg26913_20000_24_221/naip_pc__epsg26913__470_4325.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26913__471_4322",
+            "dedup_group": "naip_pc__epsg26913__471_4322",
+            "png_path": "crops/naip/epsg26913_20000_24_221/naip_pc__epsg26913__471_4322.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__433_4488",
+            "dedup_group": "naip_pc__epsg26915__433_4488",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__433_4488.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__433_4491",
+            "dedup_group": "naip_pc__epsg26915__433_4491",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__433_4491.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__437_4488",
+            "dedup_group": "naip_pc__epsg26915__437_4488",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4488.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__437_4489",
+            "dedup_group": "naip_pc__epsg26915__437_4489",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4489.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__437_4491",
+            "dedup_group": "naip_pc__epsg26915__437_4491",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4491.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26915__439_4489",
+            "dedup_group": "naip_pc__epsg26915__439_4489",
+            "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__439_4489.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26917__448_3086",
+            "dedup_group": "naip_pc__epsg26917__448_3086",
+            "png_path": "crops/naip/epsg26917_20000_22_158/naip_pc__epsg26917__448_3086.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26917__453_3084",
+            "dedup_group": "naip_pc__epsg26917__453_3084",
+            "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__453_3084.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26917__454_3080",
+            "dedup_group": "naip_pc__epsg26917__454_3080",
+            "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__454_3080.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26917__455_3084",
+            "dedup_group": "naip_pc__epsg26917__455_3084",
+            "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__455_3084.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26917__456_3088",
+            "dedup_group": "naip_pc__epsg26917__456_3088",
+            "png_path": "crops/naip/epsg26917_20000_23_158/naip_pc__epsg26917__456_3088.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__363_4585",
+            "dedup_group": "naip_pc__epsg26918__363_4585",
+            "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__363_4585.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__365_4584",
+            "dedup_group": "naip_pc__epsg26918__365_4584",
+            "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__365_4584.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__366_4584",
+            "dedup_group": "naip_pc__epsg26918__366_4584",
+            "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__366_4584.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__366_4588",
+            "dedup_group": "naip_pc__epsg26918__366_4588",
+            "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__366_4588.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__366_4594",
+            "dedup_group": "naip_pc__epsg26918__366_4594",
+            "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__366_4594.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__366_4595",
+            "dedup_group": "naip_pc__epsg26918__366_4595",
+            "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__366_4595.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__369_4594",
+            "dedup_group": "naip_pc__epsg26918__369_4594",
+            "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__369_4594.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__369_4595",
+            "dedup_group": "naip_pc__epsg26918__369_4595",
+            "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__369_4595.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26918__372_4583",
+            "dedup_group": "naip_pc__epsg26918__372_4583",
+            "png_path": "crops/naip/epsg26918_20000_19_234/naip_pc__epsg26918__372_4583.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__385_4725",
+            "dedup_group": "naip_pc__epsg26919__385_4725",
+            "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__385_4725.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__386_4720",
+            "dedup_group": "naip_pc__epsg26919__386_4720",
+            "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__386_4720.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__388_4718",
+            "dedup_group": "naip_pc__epsg26919__388_4718",
+            "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__388_4718.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__389_4719",
+            "dedup_group": "naip_pc__epsg26919__389_4719",
+            "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__389_4719.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__390_4718",
+            "dedup_group": "naip_pc__epsg26919__390_4718",
+            "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__390_4718.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__391_4725",
+            "dedup_group": "naip_pc__epsg26919__391_4725",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__391_4725.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__391_4726",
+            "dedup_group": "naip_pc__epsg26919__391_4726",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__391_4726.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__393_4719",
+            "dedup_group": "naip_pc__epsg26919__393_4719",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__393_4719.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__393_4721",
+            "dedup_group": "naip_pc__epsg26919__393_4721",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__393_4721.png",
+            "reason": "ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__394_4722",
+            "dedup_group": "naip_pc__epsg26919__394_4722",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__394_4722.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          },
+          {
+            "crop_id": "naip_pc__epsg26919__394_4726",
+            "dedup_group": "naip_pc__epsg26919__394_4726",
+            "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__394_4726.png",
+            "reason": "geo_identity+ground_key",
+            "stage": "geographic"
+          }
+        ],
+        "removed_count": 50,
+        "rows": 212,
+        "stage": "geographic",
+        "survivors": 162
+      },
+      "perceptual": {
+        "embeddings_computed": 0,
+        "groups": 162,
+        "pairs_compared": 1,
+        "reason_counts": {},
+        "removed": [],
+        "removed_count": 0,
+        "rows": 212,
+        "stage": "perceptual",
+        "survivors": 162
+      },
+      "survivors": 162,
+      "total_removed": 50
+    },
+    "dedup_gaps": [
+      "the embedding does not separate the two classes: they OVERLAP. Measured, duplicates floor at cosine 0.865 while DISTINCT ground reaches 0.891 (two different farmland crops, 256 px) and 0.9999 for near-uniform cover - two different dense-canopy, calm-water, bare-field or fresh-snow crops. No cosine threshold admits every duplicate and rejects every distinct pair. pHash does separate them (26 bits or more on every measured distinct pair), which is why it is the primary gate and the cosine test is only ever a second opinion behind it.",
+      "behind the pHash pre-filter the negative population is EMPTY in measurement: no distinct pair of any measured class survives a distance of 6, so EMBED_COSINE_THRESHOLD has no measured false pairs to be calibrated against. It is placed below the measured duplicate floor so it never vetoes a pHash-confirmed duplicate, and it is a backstop against pHash collisions on real imagery rather than a demonstrated discriminator.",
+      "pHash is a global low-frequency signature: it will not match a duplicate that has been rotated, mirrored or re-cropped to a different footprint. Wave A only ever compares crops cut to the same 1024 m footprint on a north-up lattice, so this is not a live failure mode, but it does mean this stage is not a general near-duplicate detector.",
+      "the pre-filter degrades to all-pairs WITHIN one bucket. If thousands of crops share a 16-bit band value - a pathological pool of near-identical featureless frames - that bucket costs O(k^2) distance evaluations. Measured on 5,000 crops of distinct ground the whole stage compares well under 1% of all pairs, but the bound is a distribution property, not a guarantee."
+    ],
+    "fetch_rejections": {
+      "valid_fraction_below_minimum": 2
+    },
+    "pool_refusals": [
+      {
+        "product_id": "naip_visualization",
+        "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+        "source_id": "us_naip"
+      },
+      {
+        "product_id": "naip_analytic",
+        "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+        "source_id": "us_naip"
+      },
+      {
+        "product_id": "naip_source",
+        "reason": "not_release_ready: route s3_geotiff: verification is pending and can never be probed",
+        "source_id": "us_naip"
+      },
+      {
+        "product_id": "dof050",
+        "reason": "admin_region_unresolved: 4 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+        "source_id": "si_dof"
+      },
+      {
+        "product_id": "bmaporthofoto30cm",
+        "reason": "not_release_ready: route wmts_z19: verification is pending and can never be probed",
+        "source_id": "at_basemap"
+      },
+      {
+        "product_id": "dop20",
+        "reason": "no_crop_cells: 14 of 30 projected tile(s) contain no whole 1024 m crop cell; a tile smaller than the crop lattice can never yield a crop, and without this refusal the product would be absent from the pool with nothing recorded",
+        "source_id": "de_niedersachsen"
+      },
+      {
+        "product_id": "swissimage_dop10",
+        "reason": "no_crop_cells: 36 of 36 projected tile(s) contain no whole 1024 m crop cell; a tile smaller than the crop lattice can never yield a crop, and without this refusal the product would be absent from the pool with nothing recorded",
+        "source_id": "ch_swisstopo"
+      },
+      {
+        "product_id": "nz_imagery",
+        "reason": "admin_region_unresolved: 3 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+        "source_id": "nz_linz"
+      }
+    ],
+    "qc_gaps": [
+      "watermarks / labels / overlays (parent \u00a79): no reliable detector after three failed attempts; unresolved. It is a route-and-level property measured by data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. Wave A uses only unrendered native routes, where the failure mode does not arise. No QC check depends on it.",
+      "orthorectification errors (parent \u00a79): only georeferencing displacement is measured. Building lean and mosaic smear require a reference image and are not detected.",
+      "false colour over unvegetated ground: check_false_colour separates CIR from RGB by the red/green correlation, which collapses only where near-infrared disagrees with visible red - i.e. over vegetation. Measured: mixing NIR towards the visible band lifts the correlation past the 0.30 threshold at a 30% mix, so a wholly built-up or bare-rock CIR crop is NOT detected. Band order is asserted at probe time (probe.checks.check_pixel_semantics), which is where this failure is actually caught.",
+      "strong colour failure vs vivid natural colour: the colour-cast populations overlap (worst legitimate scene 0.34, worst failure 0.54, no gap). The threshold is a judgement placed at the geometric midpoint, so a crop just either side of 0.45 may be misjudged in either direction. The other two colour-failure signatures - a constant band and a clipped band - do separate cleanly and are what the check mainly rests on.",
+      "a frame edge filled entirely by one uniform surface (calm water, unbroken snow) quantises to constant 8-bit lines and reads as a burned-in border. Four consecutive full-width constant lines are required, which makes this rare, but it is a false-positive direction, not a false-negative one.",
+      "featureless near-white ground counts as cloud. check_cloud fires on bright + neutral + textureless, and an unbroken snowfield, a large white roof or fresh concrete satisfies all three. Measured boundary: less than ~6 DN of local variation. Snow with real terrain texture (10 DN) is not affected, and parent \u00a78's labelled snow imagery therefore survives, but a single crop cannot distinguish a featureless snowfield from cloud and this over-rejects it.",
+      "haze is not separable from flat overcast light. Both lift the black point and crush contrast - that is the same optical effect - so the check only fires on the heavy end (measured contrast 42 DN) and admits the light end (64 DN). Correspondingly, snow below ~190 DN median luma with crushed contrast is rejected as haze. Both are deliberate, and both are contrast-continuum judgements rather than class separations.",
+      "mosaic seams are detected only when axis-aligned, spanning the whole crop, and stepping by roughly 20 DN or more. Measured at 1024 px: a 25 DN seam registers a 20 DN half-frame shift and is caught; a 10 DN seam registers 6 DN and is missed. The floor is set by the tonal asymmetry between two halves of real content, ~5 DN. A diagonal seam is not detected at all. In the other direction, a genuine land-cover boundary that splits the crop into two large regions of different tone is INDISTINGUISHABLE from a seam by tone alone and will be rejected - relevant to the NAIP block, where section-line field boundaries are axis-aligned. Over-rejection is the safer error here (the pool is over-built 1.7x) but it is an error.",
+      "severe compression is detected only where the JPEG 8-pixel grid survives into the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). Since almost every Wave A route downsamples from finer native GSD to 1.0 m, this check will usually not fire in production even on a badly compressed source. Compression is properly a ROUTE property, established by probe.checks.check_overview_fidelity's PSNR classification; this check is a per-crop backstop for the aligned case, not the primary guard.",
+      "sharpening halos cannot be separated from genuine pixel-scale detail in principle - both are high-frequency energy the local median rejects. The threshold admits a mild unsharp mask (measured 0.226) and a frame of pixel-scale noise (0.310) so that detailed urban content is not thrown away, and catches only obvious ringing (0.83+)."
+    ],
+    "qc_rejections": {
+      "colour_failure": 2,
+      "haze": 2,
+      "missing_pixels": 15,
+      "mosaic_seam": 15,
+      "orthorectification_error": 16,
+      "sharpening_halo": 172,
+      "source_border": 23
+    },
+    "shortfalls": {
+      "eu_rest": 50,
+      "si_neighbours": 18,
+      "southern": 37
+    }
+  },
+  "limit": 200,
+  "package": {
+    "files": [
+      "DATASET_CARD.md",
+      "attribution.json",
+      "distribution.json",
+      "gate.json",
+      "licences.json",
+      "metadata.parquet",
+      "qc_report.json",
+      "shards.json",
+      "shortfalls.json",
+      "sources.json",
+      "splits.json"
+    ],
+    "rows": 5,
+    "shard_bytes": 7577600,
+    "shards": 1
+  },
+  "per_source_pool": {
+    "de_niedersachsen/dop20": 20,
+    "es_pnoa/pnoa_ma": 16,
+    "it_fvg/trueorto_1720": 16,
+    "nl_pdok/ortho25": 16,
+    "nz_linz/nz_imagery": 14,
+    "si_dof/dof050": 34,
+    "us_naip/naip_pc": 119
+  },
+  "per_source_qc_reasons": {
+    "de_niedersachsen/dop20": {
+      "_crops": 20,
+      "_pass": 3,
+      "missing_pixels": 4,
+      "mosaic_seam": 4,
+      "sharpening_halo": 14,
+      "source_border": 6
+    },
+    "es_pnoa/pnoa_ma": {
+      "_crops": 16,
+      "_pass": 0,
+      "sharpening_halo": 16
+    },
+    "nl_pdok/ortho25": {
+      "_crops": 16,
+      "_pass": 0,
+      "orthorectification_error": 16,
+      "sharpening_halo": 12
+    },
+    "nz_linz/nz_imagery": {
+      "_crops": 7,
+      "_pass": 4,
+      "missing_pixels": 2,
+      "mosaic_seam": 2,
+      "sharpening_halo": 2,
+      "source_border": 2
+    },
+    "si_dof/dof050": {
+      "_crops": 34,
+      "_pass": 1,
+      "sharpening_halo": 33
+    },
+    "us_naip/naip_pc": {
+      "_crops": 119,
+      "_pass": 17,
+      "colour_failure": 2,
+      "haze": 2,
+      "missing_pixels": 9,
+      "mosaic_seam": 9,
+      "sharpening_halo": 95,
+      "source_border": 15
+    }
+  },
+  "per_source_reads": {
+    "nl_pdok/ortho25": {
+      "decoded_bytes": 260112384,
+      "read_failures": 0,
+      "reads": 12,
+      "seconds": 325.3011318099452,
+      "wire_bytes": 14191879,
+      "wire_bytes_measured": true
+    },
+    "nz_linz/nz_imagery": {
+      "decoded_bytes": 402653184,
+      "read_failures": 0,
+      "reads": 8,
+      "seconds": 343.3633049300406,
+      "wire_bytes": 0,
+      "wire_bytes_measured": false
+    },
+    "si_dof/dof050": {
+      "decoded_bytes": 1377000000,
+      "read_failures": 0,
+      "reads": 17,
+      "seconds": 174.76216094504343,
+      "wire_bytes": 1925207092,
+      "wire_bytes_measured": true
+    },
+    "us_naip/naip_pc": {
+      "decoded_bytes": 1899310696,
+      "read_failures": 0,
+      "reads": 106,
+      "seconds": 359.21491653320845,
+      "wire_bytes": 0,
+      "wire_bytes_measured": false
+    }
+  },
+  "per_source_rejections": {
+    "it_fvg/trueorto_1720": {
+      "read_failed": 16
+    },
+    "nz_linz/nz_imagery": {
+      "valid_fraction_below_minimum": 8
+    }
+  },
+  "per_source_written": {
+    "de_niedersachsen/dop20": 20,
+    "es_pnoa/pnoa_ma": 16,
+    "nl_pdok/ortho25": 16,
+    "nz_linz/nz_imagery": 7,
+    "si_dof/dof050": 34,
+    "us_naip/naip_pc": 119
+  },
+  "pool_targets": {
+    "eu_rest": 102,
+    "naip": 119,
+    "si_neighbours": 68,
+    "southern": 51
+  },
+  "scene": {
+    "dispute_reasons": {
+      "low_margin": 1,
+      "worldcover_inconsistent": 11
+    },
+    "disputed": 12,
+    "families": {
+      "dense_urban": 1,
+      "forest": 1,
+      "industrial": 1,
+      "mountain": 5,
+      "rural_village": 3,
+      "transport": 3,
+      "water": 3
+    },
+    "labelled": 17,
+    "model_id": "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt",
+    "seconds": 10.9
+  },
+  "seasons": {
+    "autumn": 1,
+    "spring": 2,
+    "summer": 8,
+    "unknown": 5,
+    "winter": 1
+  },
+  "seed": 20260730,
+  "shipped_by_source": {
+    "us_naip/naip_pc": 5
+  },
+  "splits": {
+    "balance": {
+      "train": {
+        "admin_region": 0.0,
+        "block": 0.0,
+        "family": 0.0,
+        "provider": 0.0,
+        "season": 0.0
+      }
+    },
+    "counts": {
+      "test": 0,
+      "train": 5,
+      "val": 0
+    },
+    "discard_reasons": {},
+    "discarded": 0,
+    "min_inter_split_distance_m": null,
+    "shortfalls": [
+      "val holds 0 crops against the pilot cap of 10; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks",
+      "test holds 0 crops against the pilot cap of 10; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks"
+    ]
+  },
+  "started_utc": "2026-07-30T13:25:22Z",
+  "timings": {
+    "allocate_s": 0.0,
+    "discovery_s": 4215.1,
+    "ingest_s": 605.7,
+    "label_s": 13.2,
+    "package_s": 0.0,
+    "total_s": 4834.0
+  },
+  "workers": 8
+}

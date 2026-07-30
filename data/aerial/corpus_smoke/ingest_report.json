@@ -1,0 +1,480 @@
+{
+  "cache": {
+    "bytes_held": 0,
+    "evictions": 0,
+    "hits": 17,
+    "misses": 17,
+    "oversized": 0
+  },
+  "cap_binds": {
+    "admin_region": 0,
+    "provider": 17,
+    "source_tile": 10,
+    "spatial_cell": 0,
+    "survey": 10
+  },
+  "counts": {
+    "candidates": 212,
+    "dedup_survivors": 162,
+    "fetch_rejected": 2,
+    "fetch_skipped": 75,
+    "fetch_written": 158,
+    "pool_entries": 235,
+    "qc_pass": 25
+  },
+  "dedup": {
+    "geographic": {
+      "groups": 162,
+      "reason_counts": {
+        "geo_identity+ground_key": 18,
+        "ground_key": 32
+      },
+      "removed": [
+        {
+          "crop_id": "dop20__epsg25832__373_5704",
+          "dedup_group": "dop20__epsg25832__373_5704",
+          "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__373_5704.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "dop20__epsg25832__374_5704",
+          "dedup_group": "dop20__epsg25832__374_5704",
+          "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__374_5704.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "dop20__epsg25832__375_5700",
+          "dedup_group": "dop20__epsg25832__375_5700",
+          "png_path": "crops/eu_rest/epsg25832_20000_19_291/dop20__epsg25832__375_5700.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "dop20__epsg25832__375_5702",
+          "dedup_group": "dop20__epsg25832__375_5702",
+          "png_path": "crops/eu_rest/epsg25832_20000_19_291/dop20__epsg25832__375_5702.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "dop20__epsg25832__375_5704",
+          "dedup_group": "dop20__epsg25832__375_5704",
+          "png_path": "crops/eu_rest/epsg25832_20000_19_292/dop20__epsg25832__375_5704.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__454_5151",
+          "dedup_group": "naip_pc__epsg26911__454_5151",
+          "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__454_5151.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__454_5162",
+          "dedup_group": "naip_pc__epsg26911__454_5162",
+          "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__454_5162.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__455_5155",
+          "dedup_group": "naip_pc__epsg26911__455_5155",
+          "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__455_5155.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__458_5153",
+          "dedup_group": "naip_pc__epsg26911__458_5153",
+          "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__458_5153.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__458_5156",
+          "dedup_group": "naip_pc__epsg26911__458_5156",
+          "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__458_5156.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__458_5159",
+          "dedup_group": "naip_pc__epsg26911__458_5159",
+          "png_path": "crops/naip/epsg26911_20000_23_264/naip_pc__epsg26911__458_5159.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26911__460_5151",
+          "dedup_group": "naip_pc__epsg26911__460_5151",
+          "png_path": "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__460_5151.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__462_4323",
+          "dedup_group": "naip_pc__epsg26913__462_4323",
+          "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__462_4323.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__464_4322",
+          "dedup_group": "naip_pc__epsg26913__464_4322",
+          "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__464_4322.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__466_4325",
+          "dedup_group": "naip_pc__epsg26913__466_4325",
+          "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__466_4325.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__466_4329",
+          "dedup_group": "naip_pc__epsg26913__466_4329",
+          "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__466_4329.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__468_4321",
+          "dedup_group": "naip_pc__epsg26913__468_4321",
+          "png_path": "crops/naip/epsg26913_20000_23_221/naip_pc__epsg26913__468_4321.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__470_4325",
+          "dedup_group": "naip_pc__epsg26913__470_4325",
+          "png_path": "crops/naip/epsg26913_20000_24_221/naip_pc__epsg26913__470_4325.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26913__471_4322",
+          "dedup_group": "naip_pc__epsg26913__471_4322",
+          "png_path": "crops/naip/epsg26913_20000_24_221/naip_pc__epsg26913__471_4322.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__433_4488",
+          "dedup_group": "naip_pc__epsg26915__433_4488",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__433_4488.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__433_4491",
+          "dedup_group": "naip_pc__epsg26915__433_4491",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__433_4491.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__437_4488",
+          "dedup_group": "naip_pc__epsg26915__437_4488",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4488.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__437_4489",
+          "dedup_group": "naip_pc__epsg26915__437_4489",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4489.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__437_4491",
+          "dedup_group": "naip_pc__epsg26915__437_4491",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__437_4491.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26915__439_4489",
+          "dedup_group": "naip_pc__epsg26915__439_4489",
+          "png_path": "crops/naip/epsg26915_20000_22_229/naip_pc__epsg26915__439_4489.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26917__448_3086",
+          "dedup_group": "naip_pc__epsg26917__448_3086",
+          "png_path": "crops/naip/epsg26917_20000_22_158/naip_pc__epsg26917__448_3086.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26917__453_3084",
+          "dedup_group": "naip_pc__epsg26917__453_3084",
+          "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__453_3084.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26917__454_3080",
+          "dedup_group": "naip_pc__epsg26917__454_3080",
+          "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__454_3080.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26917__455_3084",
+          "dedup_group": "naip_pc__epsg26917__455_3084",
+          "png_path": "crops/naip/epsg26917_20000_23_157/naip_pc__epsg26917__455_3084.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26917__456_3088",
+          "dedup_group": "naip_pc__epsg26917__456_3088",
+          "png_path": "crops/naip/epsg26917_20000_23_158/naip_pc__epsg26917__456_3088.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__363_4585",
+          "dedup_group": "naip_pc__epsg26918__363_4585",
+          "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__363_4585.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__365_4584",
+          "dedup_group": "naip_pc__epsg26918__365_4584",
+          "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__365_4584.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__366_4584",
+          "dedup_group": "naip_pc__epsg26918__366_4584",
+          "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__366_4584.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__366_4588",
+          "dedup_group": "naip_pc__epsg26918__366_4588",
+          "png_path": "crops/naip/epsg26918_20000_18_234/naip_pc__epsg26918__366_4588.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__366_4594",
+          "dedup_group": "naip_pc__epsg26918__366_4594",
+          "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__366_4594.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__366_4595",
+          "dedup_group": "naip_pc__epsg26918__366_4595",
+          "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__366_4595.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__369_4594",
+          "dedup_group": "naip_pc__epsg26918__369_4594",
+          "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__369_4594.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__369_4595",
+          "dedup_group": "naip_pc__epsg26918__369_4595",
+          "png_path": "crops/naip/epsg26918_20000_18_235/naip_pc__epsg26918__369_4595.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26918__372_4583",
+          "dedup_group": "naip_pc__epsg26918__372_4583",
+          "png_path": "crops/naip/epsg26918_20000_19_234/naip_pc__epsg26918__372_4583.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__385_4725",
+          "dedup_group": "naip_pc__epsg26919__385_4725",
+          "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__385_4725.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__386_4720",
+          "dedup_group": "naip_pc__epsg26919__386_4720",
+          "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__386_4720.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__388_4718",
+          "dedup_group": "naip_pc__epsg26919__388_4718",
+          "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__388_4718.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__389_4719",
+          "dedup_group": "naip_pc__epsg26919__389_4719",
+          "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__389_4719.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__390_4718",
+          "dedup_group": "naip_pc__epsg26919__390_4718",
+          "png_path": "crops/naip/epsg26919_20000_19_241/naip_pc__epsg26919__390_4718.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__391_4725",
+          "dedup_group": "naip_pc__epsg26919__391_4725",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__391_4725.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__391_4726",
+          "dedup_group": "naip_pc__epsg26919__391_4726",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__391_4726.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__393_4719",
+          "dedup_group": "naip_pc__epsg26919__393_4719",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__393_4719.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__393_4721",
+          "dedup_group": "naip_pc__epsg26919__393_4721",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__393_4721.png",
+          "reason": "ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__394_4722",
+          "dedup_group": "naip_pc__epsg26919__394_4722",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__394_4722.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        },
+        {
+          "crop_id": "naip_pc__epsg26919__394_4726",
+          "dedup_group": "naip_pc__epsg26919__394_4726",
+          "png_path": "crops/naip/epsg26919_20000_20_241/naip_pc__epsg26919__394_4726.png",
+          "reason": "geo_identity+ground_key",
+          "stage": "geographic"
+        }
+      ],
+      "removed_count": 50,
+      "rows": 212,
+      "stage": "geographic",
+      "survivors": 162
+    },
+    "perceptual": {
+      "embeddings_computed": 0,
+      "groups": 162,
+      "pairs_compared": 1,
+      "reason_counts": {},
+      "removed": [],
+      "removed_count": 0,
+      "rows": 212,
+      "stage": "perceptual",
+      "survivors": 162
+    },
+    "survivors": 162,
+    "total_removed": 50
+  },
+  "dedup_gaps": [
+    "the embedding does not separate the two classes: they OVERLAP. Measured, duplicates floor at cosine 0.865 while DISTINCT ground reaches 0.891 (two different farmland crops, 256 px) and 0.9999 for near-uniform cover - two different dense-canopy, calm-water, bare-field or fresh-snow crops. No cosine threshold admits every duplicate and rejects every distinct pair. pHash does separate them (26 bits or more on every measured distinct pair), which is why it is the primary gate and the cosine test is only ever a second opinion behind it.",
+    "behind the pHash pre-filter the negative population is EMPTY in measurement: no distinct pair of any measured class survives a distance of 6, so EMBED_COSINE_THRESHOLD has no measured false pairs to be calibrated against. It is placed below the measured duplicate floor so it never vetoes a pHash-confirmed duplicate, and it is a backstop against pHash collisions on real imagery rather than a demonstrated discriminator.",
+    "pHash is a global low-frequency signature: it will not match a duplicate that has been rotated, mirrored or re-cropped to a different footprint. Wave A only ever compares crops cut to the same 1024 m footprint on a north-up lattice, so this is not a live failure mode, but it does mean this stage is not a general near-duplicate detector.",
+    "the pre-filter degrades to all-pairs WITHIN one bucket. If thousands of crops share a 16-bit band value - a pathological pool of near-identical featureless frames - that bucket costs O(k^2) distance evaluations. Measured on 5,000 crops of distinct ground the whole stage compares well under 1% of all pairs, but the bound is a distribution property, not a guarantee."
+  ],
+  "fetch_rejections": {
+    "valid_fraction_below_minimum": 2
+  },
+  "pool_refusals": [
+    {
+      "product_id": "naip_visualization",
+      "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "naip_analytic",
+      "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "naip_source",
+      "reason": "not_release_ready: route s3_geotiff: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "dof050",
+      "reason": "admin_region_unresolved: 4 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+      "source_id": "si_dof"
+    },
+    {
+      "product_id": "bmaporthofoto30cm",
+      "reason": "not_release_ready: route wmts_z19: verification is pending and can never be probed",
+      "source_id": "at_basemap"
+    },
+    {
+      "product_id": "dop20",
+      "reason": "no_crop_cells: 14 of 30 projected tile(s) contain no whole 1024 m crop cell; a tile smaller than the crop lattice can never yield a crop, and without this refusal the product would be absent from the pool with nothing recorded",
+      "source_id": "de_niedersachsen"
+    },
+    {
+      "product_id": "swissimage_dop10",
+      "reason": "no_crop_cells: 36 of 36 projected tile(s) contain no whole 1024 m crop cell; a tile smaller than the crop lattice can never yield a crop, and without this refusal the product would be absent from the pool with nothing recorded",
+      "source_id": "ch_swisstopo"
+    },
+    {
+      "product_id": "nz_imagery",
+      "reason": "admin_region_unresolved: 3 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+      "source_id": "nz_linz"
+    }
+  ],
+  "qc_gaps": [
+    "watermarks / labels / overlays (parent \u00a79): no reliable detector after three failed attempts; unresolved. It is a route-and-level property measured by data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. Wave A uses only unrendered native routes, where the failure mode does not arise. No QC check depends on it.",
+    "orthorectification errors (parent \u00a79): only georeferencing displacement is measured. Building lean and mosaic smear require a reference image and are not detected.",
+    "false colour over unvegetated ground: check_false_colour separates CIR from RGB by the red/green correlation, which collapses only where near-infrared disagrees with visible red - i.e. over vegetation. Measured: mixing NIR towards the visible band lifts the correlation past the 0.30 threshold at a 30% mix, so a wholly built-up or bare-rock CIR crop is NOT detected. Band order is asserted at probe time (probe.checks.check_pixel_semantics), which is where this failure is actually caught.",
+    "strong colour failure vs vivid natural colour: the colour-cast populations overlap (worst legitimate scene 0.34, worst failure 0.54, no gap). The threshold is a judgement placed at the geometric midpoint, so a crop just either side of 0.45 may be misjudged in either direction. The other two colour-failure signatures - a constant band and a clipped band - do separate cleanly and are what the check mainly rests on.",
+    "a frame edge filled entirely by one uniform surface (calm water, unbroken snow) quantises to constant 8-bit lines and reads as a burned-in border. Four consecutive full-width constant lines are required, which makes this rare, but it is a false-positive direction, not a false-negative one.",
+    "featureless near-white ground counts as cloud. check_cloud fires on bright + neutral + textureless, and an unbroken snowfield, a large white roof or fresh concrete satisfies all three. Measured boundary: less than ~6 DN of local variation. Snow with real terrain texture (10 DN) is not affected, and parent \u00a78's labelled snow imagery therefore survives, but a single crop cannot distinguish a featureless snowfield from cloud and this over-rejects it.",
+    "haze is not separable from flat overcast light. Both lift the black point and crush contrast - that is the same optical effect - so the check only fires on the heavy end (measured contrast 42 DN) and admits the light end (64 DN). Correspondingly, snow below ~190 DN median luma with crushed contrast is rejected as haze. Both are deliberate, and both are contrast-continuum judgements rather than class separations.",
+    "mosaic seams are detected only when axis-aligned, spanning the whole crop, and stepping by roughly 20 DN or more. Measured at 1024 px: a 25 DN seam registers a 20 DN half-frame shift and is caught; a 10 DN seam registers 6 DN and is missed. The floor is set by the tonal asymmetry between two halves of real content, ~5 DN. A diagonal seam is not detected at all. In the other direction, a genuine land-cover boundary that splits the crop into two large regions of different tone is INDISTINGUISHABLE from a seam by tone alone and will be rejected - relevant to the NAIP block, where section-line field boundaries are axis-aligned. Over-rejection is the safer error here (the pool is over-built 1.7x) but it is an error.",
+    "severe compression is detected only where the JPEG 8-pixel grid survives into the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). Since almost every Wave A route downsamples from finer native GSD to 1.0 m, this check will usually not fire in production even on a badly compressed source. Compression is properly a ROUTE property, established by probe.checks.check_overview_fidelity's PSNR classification; this check is a per-crop backstop for the aligned case, not the primary guard.",
+    "sharpening halos cannot be separated from genuine pixel-scale detail in principle - both are high-frequency energy the local median rejects. The threshold admits a mild unsharp mask (measured 0.226) and a frame of pixel-scale noise (0.310) so that detailed urban content is not thrown away, and catches only obvious ringing (0.83+)."
+  ],
+  "qc_rejections": {
+    "colour_failure": 2,
+    "haze": 2,
+    "missing_pixels": 15,
+    "mosaic_seam": 15,
+    "orthorectification_error": 16,
+    "sharpening_halo": 172,
+    "source_border": 23
+  },
+  "shortfalls": {
+    "eu_rest": 50,
+    "si_neighbours": 18,
+    "southern": 37
+  }
+}

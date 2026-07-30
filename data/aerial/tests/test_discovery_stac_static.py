@@ -252,3 +252,30 @@ def test_without_a_declared_tile_epsg_linz_items_stay_in_wgs84(monkeypatch):
                             href_prefixes=("/southland/",))
     assert all(t.tile_crs == "EPSG:4326"
                for t in d.search((167.89, -44.65, 167.91, -44.63), limit=5))
+
+
+# --- the item walk is bounded too (smoke build, 2026-07-30) -----------------
+def test_the_item_walk_stops_at_max_items_and_says_it_was_truncated(monkeypatch):
+    """The item link carries no bbox, so the bbox test costs one HTTP request
+    per item and a collection holds ~2,100 of them. An AOI that matches fewer
+    items than `limit` asks for used to walk every remaining one."""
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+                        _fake_get_factory([]))
+    d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
+                            product_id="nz_imagery", asset_key="visual",
+                            href_prefixes=("/southland/",), max_items=1)
+    # limit=50 is never reached, so only the bound can stop the walk.
+    d.search((167.89, -44.65, 167.91, -44.63), limit=50)
+    assert d.last_walk_stats["items_fetched"] == 1
+    assert d.last_walk_stats["items_cap_reached"] is True
+
+
+def test_an_untruncated_item_walk_reports_that_it_was_not_truncated(monkeypatch):
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+                        _fake_get_factory([]))
+    d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
+                            product_id="nz_imagery", asset_key="visual",
+                            href_prefixes=("/southland/",))
+    tiles = d.search((167.89, -44.65, 167.91, -44.63), limit=5)
+    assert tiles
+    assert d.last_walk_stats["items_cap_reached"] is False
