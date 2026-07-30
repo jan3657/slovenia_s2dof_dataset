@@ -35,7 +35,8 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap"}
+    assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap",
+                                                "es_pnoa"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -226,3 +227,85 @@ def test_the_naip_pc_overview_fidelity_is_the_measured_value_not_unknown(registr
     pc = next(p for p in naip.products if p.id == "naip_pc")
     route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
     assert route.raster.overview_fidelity == "lossy"
+
+
+# --- Wave A, Task 10: Spain PNOA ---------------------------------------------
+
+def test_pnoa_is_the_eu_rest_blocks_second_provider(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    assert es.block == "eu_rest"
+    assert es.countries == ["ES"]
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.bands == ["R", "G", "B"]
+    # Measured per-mosaic-element resolutions on 2026-07-30: 0.15 (Sevilla,
+    # Lugo), 0.25 (Madrid, Barcelona); the service's own abstract names 0.50
+    # as the coarsest PNOA MA mosaic.
+    assert prod.native_gsd_m.min == 0.15
+    assert prod.native_gsd_m.max == 0.5
+
+
+def test_pnoa_route_never_upsamples(registry):
+    """delivered_gsd_m must be >= the COARSEST native value anywhere in
+    coverage. PNOA MA is a mixed-resolution mosaic; delivering 0.25 m
+    nationally would upsample the 0.50 m zones, which parent §4 forbids."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    route = next(r for r in prod.access_routes if r.id == "ign_wms")
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+    assert route.delivered_gsd_m == 0.5
+
+
+def test_pnoa_route_needs_no_credential_and_is_a_wms_route(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    route = next(r for p in es.products for r in p.access_routes if r.id == "ign_wms")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.raster.driver == "wms_getmap"
+    assert route.rendered is True          # server-rendered mosaic, ablatable
+
+
+def test_pnoa_records_its_mosaic_seam_source(registry):
+    """Dates come from a SECOND layer, OI.MosaicElement, not from the imagery
+    layer. Recording that as seam_source is what lets a later stage re-derive
+    a crop's date instead of guessing it."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.geometry == "rendered_mosaic"
+    assert prod.acquisition.level == "tile"
+    assert prod.acquisition.precision == "month"
+    assert prod.acquisition.seam_source == "OI.MosaicElement"
+
+
+def test_pnoa_licence_is_cc_by_40_with_the_derived_work_form(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["es_ign_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "scne.es" in (lic.attribution.string or "")
+    assert "Obra derivada de" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_es_ign_ccby_01"]
+    assert ev.load("ev_es_ign_ccby_01").quote in text
+    assert ev.load("ev_es_pnoa_inband_01").quote in text
+
+
+def test_pnoa_is_release_ready_and_is_eu_rests_second_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert next(r for r in prod.access_routes
+                if r.id == "ign_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, es, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    # The plan asserts {"de_niedersachsen", "es_pnoa"} <= eu. de_niedersachsen
+    # is Wave A Task 3, landing on a sibling branch, so on this branch only
+    # PNOA is assertable. Task 13's close-out re-asserts the full provider set
+    # once the branches are merged.
+    assert "es_pnoa" in eu

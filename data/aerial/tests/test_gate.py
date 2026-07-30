@@ -256,7 +256,12 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     now verified_2026-07-30 against a live probe, so it joins the list. The
     RULE this test exists for is unchanged and is now asserted directly as
     well as through the enumeration: a `pending` route stays unusable however
-    good its probe record."""
+    good its probe record.
+
+    Re-pointed again by Wave A Task 10: es_pnoa/pnoa_ma/ign_wms is verified
+    against a live probe and joins the list for the same reason. The
+    enumeration grows with every verified route by design - it is the
+    inventory, not the rule."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -269,7 +274,8 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
                     route_probed=True))
 
     got = usable_products(reg, store, DEFAULT_USES)
-    assert sorted((s.id, p.id) for s, p in got) == [("si_dof", "dof050"),
+    assert sorted((s.id, p.id) for s, p in got) == [("es_pnoa", "pnoa_ma"),
+                                                    ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 
     # The rule itself, not merely today's enumeration of it.

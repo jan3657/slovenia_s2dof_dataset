@@ -1,0 +1,42 @@
+Instituto Geográfico Nacional / Centro Nacional de Información Geográfica (CNIG)
+PNOA Máxima Actualidad - licence terms
+Sources:
+  A) https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0
+     HTTP 200, 27,902 bytes, retrieved 2026-07-30
+  B) https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf
+     HTTP 200, 145,381 bytes, application/pdf, 3 pages, retrieved 2026-07-30
+Retrieved: 2026-07-30
+
+NOTE ON SOURCE B: the PDF's embedded text layer inserts spurious spaces inside
+words ("es tablecen", "CC -BY 4.0", "Orde n"). Those artefacts are normalised
+below. No word has been added, removed or reordered; the sentence structure is
+the PDF's own.
+
+--- A: in-band declaration, verbatim from the live WMS capabilities ---
+
+<Fees>No se aplican condiciones</Fees>
+
+<AccessConstraints>CC BY 4.0 scne.es</AccessConstraints>
+
+--- B: the licence instrument itself, from the CNIG PDF ---
+
+En ese sentido, el uso de los productos y servicios de información geográfica del
+IGN definidos en el ámbito de la Orden FOM/2807/2015 conlleva la aceptación por el
+usuario de una licencia CC-BY 4.0 tal y como se define en:
+
+    http://creativecommons.org/licenses/by/4.0/
+    http://creativecommons.org/licenses/by/4.0/legalcode
+
+Cuarto.- Se podrá utilizar como fórmula alternativa abreviada y por razones
+justificables de espacio o diseño, la expresión general
+«CC-BY 4.0 <atribución productores> <fecha>».
+
+4. Cuando el usuario licenciado genere una obra derivada de uno o varios de los
+productos y servicios de datos del IGN, se añadirá «Obra derivada de» delante de
+la expresión general, con lo que quedará «Obra derivada de <identificador del
+producto> <fecha> CC-BY 4.0 <atribución de productores>» y seguirán siendo de
+aplicación los considerandos indicados en los puntos anteriores.
+
+Como en:
+
+Obra derivada de PNOA 2010-2013 CC-BY scne.es

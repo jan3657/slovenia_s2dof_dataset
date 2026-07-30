@@ -1,0 +1,404 @@
+{
+  "checks": [
+    {
+      "detail": "HTTPS GET to https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0 succeeded, 27902 bytes, parsed as WMS_Capabilities",
+      "metrics": {
+        "bytes": 27902,
+        "endpoint": "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "WMS capabilities parsed from https://www.ign.es/wms-inspire/pnoa-ma; imagery layer 'OI.OrthoimageCoverage' and seam layer 'OI.MosaicElement' both present; the layer's EFFECTIVE CRS list ['EPSG:25830', 'EPSG:32630', 'EPSG:32631', 'EPSG:4258', 'EPSG:4326', 'EPSG:4230', 'EPSG:25828', 'EPSG:25829', 'EPSG:25831', 'EPSG:32628', 'EPSG:32629', 'EPSG:23029', 'EPSG:23030', 'EPSG:23031', 'EPSG:3857', 'EPSG:4080', 'EPSG:4081', 'EPSG:4082', 'EPSG:4083', 'CRS:84'] covers every UTM zone this harness requests (['EPSG:25829', 'EPSG:25830', 'EPSG:25831']). PNOA declares all of these on the unnamed root <Layer> and none on the named layer itself (own declaration: []), so they reach this layer by WMS 1.3.0 inheritance.",
+      "metrics": {
+        "crs_declared_on_layer_itself": [],
+        "crs_effective_for_layer": [
+          "EPSG:25830",
+          "EPSG:32630",
+          "EPSG:32631",
+          "EPSG:4258",
+          "EPSG:4326",
+          "EPSG:4230",
+          "EPSG:25828",
+          "EPSG:25829",
+          "EPSG:25831",
+          "EPSG:32628",
+          "EPSG:32629",
+          "EPSG:23029",
+          "EPSG:23030",
+          "EPSG:23031",
+          "EPSG:3857",
+          "EPSG:4080",
+          "EPSG:4081",
+          "EPSG:4082",
+          "EPSG:4083",
+          "CRS:84"
+        ],
+        "crs_requested": [
+          "EPSG:25829",
+          "EPSG:25830",
+          "EPSG:25831"
+        ],
+        "endpoint": "https://www.ign.es/wms-inspire/pnoa-ma",
+        "layers": [
+          "OI.MosaicElement",
+          "OI.OrthoimageCoverage",
+          "fondo"
+        ]
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_lugo: ",
+      "metrics": {
+        "aoi": "rural_lugo",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_lugo: [56.15764542315511, 52.122099397212786, 48.051852392722765]",
+      "metrics": {
+        "aoi": "rural_lugo",
+        "band_mean": [
+          151.28539276123047,
+          160.71561431884766,
+          161.62668228149414
+        ],
+        "band_std": [
+          56.15764542315511,
+          52.122099397212786,
+          48.051852392722765
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_lugo: 157.87589645385742",
+      "metrics": {
+        "aoi": "rural_lugo",
+        "dark_fraction": 0.0,
+        "mean": 157.87589645385742,
+        "saturated_fraction": 2.0345052083333332e-05,
+        "std": 52.42436467336485
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "rural_lugo: response corners matched the requested bbox; response CRS EPSG:25829 (matches requested EPSG:25829)",
+      "metrics": {
+        "aoi": "rural_lugo",
+        "crs_honoured": true,
+        "max_corner_delta_m": 4.805624485015869e-07,
+        "requested_crs": "EPSG:25829",
+        "response_crs": "EPSG:25829"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_barcelona: ",
+      "metrics": {
+        "aoi": "urban_barcelona",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_barcelona: [60.736127078930224, 55.68718822134344, 55.65884317830399]",
+      "metrics": {
+        "aoi": "urban_barcelona",
+        "band_mean": [
+          158.35338592529297,
+          154.41355895996094,
+          140.59455108642578
+        ],
+        "band_std": [
+          60.736127078930224,
+          55.68718822134344,
+          55.65884317830399
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_barcelona: 151.12049865722656",
+      "metrics": {
+        "aoi": "urban_barcelona",
+        "dark_fraction": 0.0,
+        "mean": 151.12049865722656,
+        "saturated_fraction": 0.0030301411946614585,
+        "std": 57.91315729937823
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_barcelona: response corners matched the requested bbox; response CRS EPSG:25831 (matches requested EPSG:25831)",
+      "metrics": {
+        "aoi": "urban_barcelona",
+        "crs_honoured": true,
+        "max_corner_delta_m": 4.945322871208191e-07,
+        "requested_crs": "EPSG:25831",
+        "response_crs": "EPSG:25831"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_madrid: ",
+      "metrics": {
+        "aoi": "urban_madrid",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_madrid: [50.324924806632474, 47.864676226880945, 44.50055568208558]",
+      "metrics": {
+        "aoi": "urban_madrid",
+        "band_mean": [
+          137.369140625,
+          129.21646881103516,
+          120.56217575073242
+        ],
+        "band_std": [
+          50.324924806632474,
+          47.864676226880945,
+          44.50055568208558
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_madrid: 129.04926172892252",
+      "metrics": {
+        "aoi": "urban_madrid",
+        "dark_fraction": 0.0,
+        "mean": 129.04926172892252,
+        "saturated_fraction": 4.0690104166666664e-05,
+        "std": 48.115152549436544
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_madrid: response corners matched the requested bbox; response CRS EPSG:25830 (matches requested EPSG:25830)",
+      "metrics": {
+        "aoi": "urban_madrid",
+        "crs_honoured": true,
+        "max_corner_delta_m": 2.7474015951156616e-07,
+        "requested_crs": "EPSG:25830",
+        "response_crs": "EPSG:25830"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_sevilla: ",
+      "metrics": {
+        "aoi": "urban_sevilla",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_sevilla: [42.57011634325987, 39.24408451918738, 36.07582058910861]",
+      "metrics": {
+        "aoi": "urban_sevilla",
+        "band_mean": [
+          140.05059432983398,
+          129.04412460327148,
+          125.40836334228516
+        ],
+        "band_std": [
+          42.57011634325987,
+          39.24408451918738,
+          36.07582058910861
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_sevilla: 131.50102742513022",
+      "metrics": {
+        "aoi": "urban_sevilla",
+        "dark_fraction": 0.0,
+        "mean": 131.50102742513022,
+        "saturated_fraction": 0.0,
+        "std": 39.874928747128855
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_sevilla: response corners matched the requested bbox; response CRS EPSG:25830 (matches requested EPSG:25830)",
+      "metrics": {
+        "aoi": "urban_sevilla",
+        "crs_honoured": true,
+        "max_corner_delta_m": 2.086162567138672e-07,
+        "requested_crs": "EPSG:25830",
+        "response_crs": "EPSG:25830"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "delivered_gsd_m=0.5 m against the source resolution the service itself reports per mosaic element: {'rural_lugo': 0.15, 'urban_barcelona': 0.25, 'urban_madrid': 0.25, 'urban_sevilla': 0.15}. every probed window is served from a source at least as fine as the delivered pixel size. PNOA Maxima Actualidad is a mosaic of flights at DIFFERENT ground resolutions - 0.15, 0.25 and 0.50 m depending on the zone and vintage. Measured per-AOI via GetFeatureInfo on OI.MosaicElement on 2026-07-30: Madrid 2023-07 at 0.25 m (true-ortho NO), Sevilla 2025-06 at 0.15 m (true-ortho SI), Barcelona 2024-07 at 0.25 m (NO), Lugo 2023-08 at 0.15 m (NO). The registry therefore declares native_gsd_m as the range [0.15, 0.5] and pins delivered_gsd_m to 0.5 - the COARSEST native value anywhere in coverage - so no request can ever upsample. The no_upsample check below asserts that per AOI against the resolution the service itself reports, not against the registry.",
+      "metrics": {
+        "by_aoi": {
+          "rural_lugo": 0.15,
+          "urban_barcelona": 0.25,
+          "urban_madrid": 0.25,
+          "urban_sevilla": 0.15
+        },
+        "delivered_gsd_m": 0.5,
+        "native_gsd_m": [
+          0.15,
+          0.5
+        ]
+      },
+      "name": "no_upsample",
+      "status": "pass"
+    },
+    {
+      "detail": "OI.MosaicElement returned a 'Fecha (a\u00f1o-mes)' for 4/4 AOIs: {'rural_lugo': '2023-08', 'urban_barcelona': '2024-07', 'urban_madrid': '2023-07', 'urban_sevilla': '2025-06'}. Precision is MONTH, not day: the service publishes the mosaic element's year-month only, so parent \u00a78 season labelling is supportable but an exact flight day is not, and any crop whose month straddles a season boundary must be labelled 'unknown' by data/aerial/acquisition.py rather than assigned.",
+      "metrics": {
+        "by_aoi": {
+          "rural_lugo": "2023-08",
+          "urban_barcelona": "2024-07",
+          "urban_madrid": "2023-07",
+          "urban_sevilla": "2025-06"
+        }
+      },
+      "name": "acquisition_precision_note",
+      "status": "pass"
+    },
+    {
+      "detail": "single 512x512 GetMap for rural_lugo: 787724 bytes in 0.253 s. km2_per_hour uses ONE probe window's ground area (0.065536 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 787724,
+        "km2_per_hour": 932.2964520317631,
+        "mb_per_s": 3.11276029112188,
+        "seconds": 0.25306285300757736,
+        "url_len": 261
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "9bc783265dc0c4d8d45539efe0c6d6022a5ec25788d84f0c501202aa4c0aafed"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "service carries no usable date; external date table supplies it Dates for this route come from a SECOND layer on the same service, OI.MosaicElement, queried per window with GetFeatureInfo - recorded in the registry as acquisition.seam_source. The imagery layer itself declares no time dimension and no per-tile date.",
+      "metrics": {
+        "external_table": true,
+        "precision": "month",
+        "seam_source": "OI.MosaicElement"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "WMS 1.3.0 mandates the authority's axis order in BBOX. Measured directly against this endpoint on 2026-07-30: an EPSG:25830 GetMap over Madrid with the BBOX sent northing-first returned HTTP 200, image/tiff, with EXACTLY the same Content-Length as the correct request (787,724 bytes) and a pure white raster - per-band std [0.0, 0.0, 0.0], per-band mean [255.0, 255.0, 255.0]. There is no error code, no exception document and no size difference to notice. WmsGetMapRaster.build_getmap_url flips the BBOX only for GEOGRAPHIC CRSs, which is correct for the ETRS89/UTM codes this route uses, but a route that ever pinned a northing-first projected code (e.g. EPSG:3045) would silently ingest white. This probe therefore asserts non-blank pixels per band, not merely HTTP 200, and folds that verdict into the gating pixel_semantics check.",
+      "metrics": {
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "axis_order_trap_note",
+      "status": "skip"
+    },
+    {
+      "detail": "PNOA Maxima Actualidad is a mosaic of flights at DIFFERENT ground resolutions - 0.15, 0.25 and 0.50 m depending on the zone and vintage. Measured per-AOI via GetFeatureInfo on OI.MosaicElement on 2026-07-30: Madrid 2023-07 at 0.25 m (true-ortho NO), Sevilla 2025-06 at 0.15 m (true-ortho SI), Barcelona 2024-07 at 0.25 m (NO), Lugo 2023-08 at 0.15 m (NO). The registry therefore declares native_gsd_m as the range [0.15, 0.5] and pins delivered_gsd_m to 0.5 - the COARSEST native value anywhere in coverage - so no request can ever upsample. The no_upsample check below asserts that per AOI against the resolution the service itself reports, not against the registry.",
+      "metrics": {
+        "rural_lugo": {
+          "date": "2023-08",
+          "resolution_m": 0.15,
+          "true_ortho": false
+        },
+        "urban_barcelona": {
+          "date": "2024-07",
+          "resolution_m": 0.25,
+          "true_ortho": false
+        },
+        "urban_madrid": {
+          "date": "2023-07",
+          "resolution_m": 0.25,
+          "true_ortho": false
+        },
+        "urban_sevilla": {
+          "date": "2025-06",
+          "resolution_m": 0.15,
+          "true_ortho": true
+        }
+      },
+      "name": "mixed_resolution_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The imagery layer's own abstract states that below roughly 1:70,000 it serves Sentinel-2 at 10 m rather than PNOA aerial imagery, and that the Melilla ortho-image is Pleiades Neo (c) Airbus DS. Probing at 0.5 m/px over 256 m windows keeps every request four orders of magnitude inside the aerial regime, and the per-AOI OI.MosaicElement response records the resolution the service says it served - which is the check that would catch a satellite substitution, since a 10 m mosaic element would report 10 and fail no_upsample. This is a statement about what was measured, not a claim that every point in Spain is aerial.",
+      "metrics": {},
+      "name": "satellite_fallback_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "pnoa_ma",
+  "route_id": "ign_wms",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-08-50Z",
+  "source_id": "es_pnoa",
+  "started_utc": "2026-07-30T09:08:52Z"
+}
