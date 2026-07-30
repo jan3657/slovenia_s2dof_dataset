@@ -23,6 +23,13 @@ Which caps apply here, and why:
 Nothing enters the pool from a product `gate.release_ready` refuses (design §5
 invariant 1), and the route drawn through is whichever `gate.selectable_routes`
 prefers - the gate's own accessor, so pool and gate cannot drift apart.
+
+A crop cell is admissible when the tiles of one product COVER it, not when one
+tile contains it. swisstopo publishes 1 km items against the 1024 m cell, so
+under containment its 41,291 km2 could never yield a single crop. Assembly is
+per CRS (nothing reprojects, design D1), capped at `MAX_TILES_PER_CROP` with
+every cell over the cap refused and counted, and every contributing tile is
+charged against the §7.2 source-tile cap.
 """
 from __future__ import annotations
 
@@ -35,13 +42,14 @@ from typing import Mapping, Sequence
 from pyproj import CRS
 from rasterio.warp import transform_bounds
 
+from data.aerial.acquisition import merge_acquisition
 from data.aerial.corpus.attribution import (
     AdminRegionUnresolvedError, UnknownProviderError, admin_region_for,
     provider_for, survey_id_for,
 )
 from data.aerial.corpus.lattice import (
-    CROP_SIZE_M, cell_bbox, cell_centre, crop_cells_within, crop_id,
-    spatial_cell_id_for, split_block_id_for,
+    CROP_SIZE_M, MAX_TILES_PER_CROP, cell_bbox, cell_centre, crop_cells_covered,
+    crop_id, spatial_cell_id_for, split_block_id_for,
 )
 from data.aerial.gate import DEFAULT_USES, release_ready, selectable_routes
 from data.aerial.sources.schema import Registry
@@ -134,6 +142,18 @@ class PoolEntry:
     declared_bands: tuple[str, ...]
     href: str
     tile: SourceTile
+    # Every OTHER tile the crop is assembled from, ordered by the ground each
+    # supplies. Empty for the ordinary case of a tile larger than the crop
+    # cell; non-empty wherever the product's tiles are smaller than 1024 m
+    # (swisstopo publishes 1 km items), which is the only way that ground is
+    # reachable at all. `tile` is the largest contributor, never "the first
+    # one found".
+    extra_tiles: tuple[SourceTile, ...] = ()
+
+    @property
+    def tiles(self) -> tuple[SourceTile, ...]:
+        """Every source tile this crop is cut from, largest contributor first."""
+        return (self.tile,) + tuple(self.extra_tiles)
 
 
 @dataclass(frozen=True)
@@ -168,31 +188,41 @@ def _candidates_for_product(src, prod, route, tiles, refusals,
     except UnknownProviderError as exc:
         refusals.append(PoolRefusal(src.id, prod.id, f"unknown_provider: {exc}"))
         return out
-    unresolved_region = 0
-    no_cell_tiles = 0
-    projected_tiles = 0
+
+    projected: list = []
     for tile in tiles:
         if not CRS.from_user_input(tile.tile_crs).is_projected:
             refusals.append(PoolRefusal(src.id, prod.id, "tile_crs_not_projected"))
             continue
-        projected_tiles += 1
-        cells = crop_cells_within(tile.tile_crs, tile.bbox)
-        if not cells:
-            # A source tile smaller than the crop lattice cell yields nothing,
-            # and without this it yields nothing SILENTLY: the product keeps a
-            # selectable route, discovers tiles, raises no refusal, and simply
-            # never appears in the pool. Measured 2026-07-30, that is exactly
-            # what ch_swisstopo does - its items are 1 km squares against a
-            # 1024 m crop cell, so no cell is ever fully contained.
-            no_cell_tiles += 1
-        for cell in cells:
+        projected.append(tile)
+
+    unresolved_region = 0
+    contributing: set[str] = set()
+    over_cap: list[tuple] = []
+    # Grouped by CRS, because a cell is only assembled from tiles that share
+    # one: several products span more than one UTM zone (NAIP, PNOA), and
+    # nothing here reprojects (design D1). Sorted by tile id so the pool does
+    # not depend on the order discovery happened to return.
+    by_crs: dict[str, list] = {}
+    for tile in projected:
+        by_crs.setdefault(tile.tile_crs, []).append(tile)
+
+    for crs, group in sorted(by_crs.items()):
+        group = sorted(group, key=lambda t: t.tile_id)
+        covers, refused = crop_cells_covered(crs, [t.bbox for t in group])
+        over_cap.extend(refused)
+        for cover in covers:
+            cell = cover.cell
+            cell_tiles = tuple(group[i] for i in cover.tile_indices)
+            contributing.update(t.tile_id for t in cell_tiles)
+            primary = cell_tiles[0]
             bbox = cell_bbox(cell)
             cx, cy = cell_centre(cell)
             lon_min, lat_min, lon_max, lat_max = transform_bounds(
-                tile.tile_crs, "EPSG:4326", *bbox)
+                crs, "EPSG:4326", *bbox)
             centroid = ((lon_min + lon_max) / 2.0, (lat_min + lat_max) / 2.0)
             try:
-                admin_region = admin_region_for(src.id, tile, centroid,
+                admin_region = admin_region_for(src.id, primary, centroid,
                                                 country=country,
                                                 boundaries=boundaries)
             except AdminRegionUnresolvedError:
@@ -202,28 +232,54 @@ def _candidates_for_product(src, prod, route, tiles, refusals,
                 # is impossible to miss.
                 unresolved_region += 1
                 continue
+            start, end, precision = merge_acquisition(
+                [(t.acquired_start, t.acquired_end, t.acquired_precision)
+                 for t in cell_tiles])
             out.append(PoolEntry(
                 crop_id=crop_id(prod.id, cell),
                 source_id=src.id, product_id=prod.id, route_id=route.id,
-                tile_id=tile.tile_id, block=src.block, provider=provider,
-                survey_id=survey_id_for(prod.id, admin_region, tile.acquired_start),
-                admin_region=admin_region, crs=tile.tile_crs, bbox=bbox,
+                # One tile id, because the shipped table has one column for it:
+                # it names the tile that supplies MOST of the crop, and
+                # `tiles`/`extra_tiles` carries the rest for the re-fetch record.
+                tile_id=primary.tile_id, block=src.block, provider=provider,
+                survey_id=survey_id_for(prod.id, admin_region, start),
+                admin_region=admin_region, crs=crs, bbox=bbox,
                 centroid_lonlat=centroid,
-                spatial_cell_id=spatial_cell_id_for(tile.tile_crs, cx, cy),
-                split_block_id=split_block_id_for(tile.tile_crs, cx, cy),
-                native_gsd_m=tile.native_gsd_m, delivered_gsd_m=route.delivered_gsd_m,
-                acquired_start=tile.acquired_start, acquired_end=tile.acquired_end,
-                acquired_precision=tile.acquired_precision,
+                spatial_cell_id=spatial_cell_id_for(crs, cx, cy),
+                split_block_id=split_block_id_for(crs, cx, cy),
+                # The COARSEST contributing tile: a crop is only as detailed as
+                # its worst part, and claiming the finest would let a crop half
+                # made of 1.0 m imagery advertise 0.1 m.
+                native_gsd_m=max(t.native_gsd_m for t in cell_tiles),
+                delivered_gsd_m=route.delivered_gsd_m,
+                acquired_start=start, acquired_end=end,
+                acquired_precision=precision,
                 licence_ref=prod.licence, route_rendered=route.rendered,
                 geometry=prod.geometry, declared_bands=tuple(prod.bands),
-                href=tile.href, tile=tile))
+                href=primary.href, tile=primary, extra_tiles=cell_tiles[1:]))
+
+    no_cell_tiles = len(projected) - len(contributing)
     if no_cell_tiles:
+        # Without this the product could be absent from the pool SILENTLY: a
+        # selectable route, tiles discovered, no refusal raised, nothing in the
+        # pool. Measured 2026-07-30, that is what ch_swisstopo did - its items
+        # are 1 km squares against a 1024 m crop cell. Assembling neighbouring
+        # tiles fixes that where the neighbours exist; where they do not (a
+        # survey edge, an outlying sheet, a strip narrower than the cell) the
+        # ground is genuinely unreachable and must still be counted.
         refusals.append(PoolRefusal(
             src.id, prod.id,
-            f"no_crop_cells: {no_cell_tiles} of {projected_tiles} projected tile(s) "
-            f"contain no whole {int(CROP_SIZE_M)} m crop cell; a tile smaller than "
-            f"the crop lattice can never yield a crop, and without this refusal the "
-            f"product would be absent from the pool with nothing recorded"))
+            f"no_crop_cells: {no_cell_tiles} of {len(projected)} projected tile(s) "
+            f"contribute to no whole {int(CROP_SIZE_M)} m crop cell, alone or "
+            f"assembled with their neighbours; without this refusal the product "
+            f"would be absent from the pool with nothing recorded"))
+    if over_cap:
+        refusals.append(PoolRefusal(
+            src.id, prod.id,
+            f"too_many_source_tiles: {len(over_cap)} covered crop cell(s) need up "
+            f"to {max(n for _, n in over_cap)} source tiles, over the cap of "
+            f"{MAX_TILES_PER_CROP}; they are refused whole rather than assembled "
+            f"from part of their tiles, which would ship a crop with a hole in it"))
     if unresolved_region:
         refusals.append(PoolRefusal(
             src.id, prod.id,
@@ -295,8 +351,14 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
         # tile id alone: tile-id namespaces are per product, and several
         # sources share a block, so keying on the block would make two
         # unrelated tiles that happen to share a name share one 4-crop budget.
-        tile_key = (e.source_id, e.product_id, e.tile_id)
-        if by_tile.get(tile_key, 0) >= caps.source_tile_max:
+        #
+        # EVERY contributing tile is charged, not just the primary one: a
+        # mosaicked crop is carried by all of its tiles, and charging only the
+        # largest would let a tile appear in unlimited crops as long as it was
+        # never the biggest contributor to any of them - which is exactly the
+        # dominance §7.2 caps exist to prevent.
+        tile_keys = [(e.source_id, e.product_id, t.tile_id) for t in e.tiles]
+        if any(by_tile.get(k, 0) >= caps.source_tile_max for k in tile_keys):
             cap_binds["source_tile"] += 1
             continue
         if by_cell.get((e.block, e.spatial_cell_id), 0) >= caps.spatial_cell_cap(e.block):
@@ -318,7 +380,8 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
 
         accepted.append(e)
         per_block[e.block] += 1
-        by_tile[tile_key] = by_tile.get(tile_key, 0) + 1
+        for key in tile_keys:
+            by_tile[key] = by_tile.get(key, 0) + 1
         for book, key in ((by_provider, e.provider), (by_survey, e.survey_id),
                           (by_region, e.admin_region), (by_cell, e.spatial_cell_id)):
             book[(e.block, key)] = book.get((e.block, key), 0) + 1
