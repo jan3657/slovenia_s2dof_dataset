@@ -39,6 +39,9 @@ def get_driver(axis: str, name: str, **kw):
     if name == "stac":
         from data.aerial.drivers.discovery.stac import StacDiscovery
         return StacDiscovery(**kw)
+    if name == "stac_items":
+        from data.aerial.drivers.discovery.stac_items import StacItemsDiscovery
+        return StacItemsDiscovery(**kw)
     if name == "s3_prefix_listing":
         from data.aerial.drivers.discovery.s3_prefix import S3PrefixDiscovery
         return S3PrefixDiscovery(**kw)
