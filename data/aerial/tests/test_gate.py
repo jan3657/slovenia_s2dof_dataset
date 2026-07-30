@@ -136,7 +136,7 @@ def test_route_without_a_probe_record_is_not_usable(tmp_path):
 
 
 def test_route_on_an_unimplemented_driver_is_not_usable(probed_store):
-    r = route_usable(_route(raster="geotiff"), probed_store, "src", "prod")
+    r = route_usable(_route(raster="mrf"), probed_store, "src", "prod")
     assert r.ok is False and "not implemented" in " ".join(r.reasons).lower()
 
 

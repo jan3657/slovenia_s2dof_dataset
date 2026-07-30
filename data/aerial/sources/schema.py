@@ -23,7 +23,7 @@ IMPLEMENTED_DRIVERS = {
     "discovery": {"stac", "s3_prefix_listing", "ogc_wms_caps", "ogc_wmts_caps",
                   "stac_items", "stac_static", "wfs_feature"},
     "transport": {"https", "s3"},
-    "raster": {"cog", "wms_getmap", "wmts_tile"},
+    "raster": {"cog", "wms_getmap", "wmts_tile", "geotiff"},
 }
 
 RIGHTS = ("train_research", "train_commercial", "redistribute_pixels_source",

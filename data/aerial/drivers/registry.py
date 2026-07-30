@@ -33,6 +33,9 @@ def get_driver(axis: str, name: str, **kw):
         if name == "wms_getmap":
             from data.aerial.drivers.raster.wms_getmap import WmsGetMapRaster
             return WmsGetMapRaster(**kw)
+        if name == "geotiff":
+            from data.aerial.drivers.raster.geotiff_file import GeoTiffFileRaster
+            return GeoTiffFileRaster(**kw)
         from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
         return WmtsTileRaster(**kw)
 

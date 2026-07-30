@@ -11,8 +11,8 @@ from data.aerial.drivers.registry import get_driver
 
 
 def test_not_implemented_driver_raises_on_get():
-    d = NotImplementedDriver(name="geotiff", axis="raster")
-    with pytest.raises(DriverNotImplementedError, match="geotiff"):
+    d = NotImplementedDriver(name="mrf", axis="raster")
+    with pytest.raises(DriverNotImplementedError, match="mrf"):
         d.read_native(None, transport=None)
 
 
@@ -28,7 +28,7 @@ def test_registry_returns_a_real_driver_for_implemented_names():
 
 
 def test_registry_returns_not_implemented_for_declared_only_names():
-    d = get_driver("raster", "geotiff")
+    d = get_driver("raster", "mrf")
     assert isinstance(d, NotImplementedDriver)
 
 

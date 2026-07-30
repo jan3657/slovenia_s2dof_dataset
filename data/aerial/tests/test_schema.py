@@ -310,14 +310,14 @@ def test_rendered_route_is_allowed_and_flagged():
 
 
 def test_unimplemented_but_valid_driver_is_accepted_by_schema():
-    """schema_valid permits declaring drivers with no Phase 0 implementation
-    (geotiff, tile_index, ...); IMPLEMENTED_DRIVERS is the separate, smaller
+    """schema_valid permits declaring drivers with no implementation
+    (mrf, tile_index, ...); IMPLEMENTED_DRIVERS is the separate, smaller
     set the runtime gate enforces. The two sets must not collapse."""
-    r = _route(raster={"driver": "geotiff"},
+    r = _route(raster={"driver": "mrf"},
                discovery={"driver": "tile_index", "endpoint": "https://x"})
-    assert r.raster.driver == "geotiff"
+    assert r.raster.driver == "mrf"
     assert r.discovery.driver == "tile_index"
-    assert "geotiff" not in IMPLEMENTED_DRIVERS["raster"]
+    assert "mrf" not in IMPLEMENTED_DRIVERS["raster"]
     assert "tile_index" not in IMPLEMENTED_DRIVERS["discovery"]
 
 
