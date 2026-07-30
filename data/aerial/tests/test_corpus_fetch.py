@@ -7,9 +7,11 @@ with a stub transport, so nothing touches the network.
 """
 from __future__ import annotations
 
+import dataclasses
 from datetime import date
 
 import numpy as np
+import pytest
 import rasterio
 from PIL import Image
 from rasterio.transform import from_origin
@@ -20,6 +22,9 @@ from data.aerial.corpus.fetch import (
 )
 from data.aerial.corpus.plan_pool import PoolEntry
 from data.aerial.drivers.raster.cog import CogRaster
+from data.aerial.sources.schema import (
+    RIGHTS, AccessRoute, Licence, Product, Registry, Source,
+)
 from data.aerial.types import SourceTile
 
 CRS = "EPSG:3794"
@@ -81,6 +86,33 @@ def _entry(href, *, tile_id="t000", declared_bands=("R", "G", "B"), native_gsd_m
         acquired_precision="day", licence_ref="si_gurs_ccby40@2026-07-29",
         route_rendered=False, geometry="ortho", declared_bands=declared_bands,
         href=href, tile=tile)
+
+
+def _wms_registry():
+    rights = {n: {"decision": "allow", "evidence": ["ev"], "reviewed_on": "2026-07-29"}
+              for n in RIGHTS}
+    rights["redistribute_model_outputs"] = {"decision": "unknown"}
+    rights["redistribute_weights"] = {"decision": "unknown"}
+    lic = Licence(id="lic", instrument="Test Licence", spdx=None,
+                  snapshot_id="lic@2026-07-29", source_url="https://x",
+                  text_sha256="a" * 64,
+                  attribution={"required": True, "string": "(c) Test"}, rights=rights)
+    route = AccessRoute(id="gurs_wms", rendered=True,
+                        verification="verified_2026-07-29", delivered_gsd_m=0.5,
+                        discovery={"driver": "ogc_wms_caps", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "wms_getmap"})
+    prod = Product(id="dof050", geometry="ortho", native_gsd_m={"min": 0.5, "max": 0.5},
+                   bands=["R", "G", "B", "N"], bit_depth=8,
+                   compression={"codec": "jpeg", "quality": 90, "lossy": True},
+                   licence="lic@2026-07-29",
+                   acquisition={"level": "tile", "precision": "day",
+                                "provenance": "ttn5_formula"},
+                   training_suitability={"rating": "preferred", "reasons": ["x"]},
+                   access_routes=[route])
+    return Registry(licences={"lic": lic},
+                    sources=[Source(id="si_dof", name="GURS", block="si_neighbours",
+                                    countries=["SI"], products=[prod])])
 
 
 def test_png_path_is_scoped_by_block_and_split_block():
@@ -286,3 +318,112 @@ def test_load_rgb_returns_the_written_pixels(tmp_path):
 
 def test_target_grid_constants_are_the_operating_point():
     assert TARGET_GSD_M == 1.0 and CROP_PX == 1024
+
+
+# ── the pool driver ───────────────────────────────────────────────────────────
+from data.aerial.corpus.fetch import (  # noqa: E402
+    DEFAULT_WORKERS, FetchReport, fetch_pool, registry_driver_factory,
+)
+
+
+def _cell_tifs(tmp_path, n, array_fn=_checkerboard, **kw):
+    """`n` sheets, sheet i georeferenced over crop cell 450+i.
+
+    Each entry in `_entries_for` sits on its own lattice cell, so its sheet
+    must be georeferenced there too - a sheet written at BBOX would answer a
+    read for cell 451 with boundless padding and an all-invalid mask, and the
+    crop would be (correctly) rejected rather than written.
+    """
+    return [_write_tif(tmp_path / f"s{i}.tif", array_fn(),
+                       origin=(BBOX[0] + i * 1024.0, BBOX[3]), **kw)
+            for i in range(n)]
+
+
+def _entries_for(hrefs):
+    """One entry per href, each on its own lattice cell so ids differ."""
+    out = []
+    for i, href in enumerate(hrefs):
+        e = _entry(href, tile_id=f"t{i:03d}")
+        bbox = (BBOX[0] + i * 1024.0, BBOX[1], BBOX[2] + i * 1024.0, BBOX[3])
+        out.append(dataclasses.replace(
+            e, crop_id=f"dof050__epsg3794__{450 + i}_98", bbox=bbox,
+            tile=dataclasses.replace(e.tile, bbox=bbox)))
+    return out
+
+
+def test_default_worker_count_is_the_measured_knee():
+    assert DEFAULT_WORKERS == 8
+
+
+def test_fetch_pool_writes_every_crop_and_reports_counts(tmp_path):
+    entries = _entries_for(_cell_tifs(tmp_path, 3))
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert isinstance(report, FetchReport)
+    assert report.written == 3 and report.rejected == 0 and report.skipped == 0
+    assert len(report.records) == 3
+
+
+def test_fetch_pool_is_resumable(tmp_path):
+    entries = _entries_for(_cell_tifs(tmp_path, 2))
+    root = tmp_path / "corpus"
+    kw = dict(driver_for=lambda e: (CogRaster(), _LocalTransport()),
+              out_root=root, workers=2)
+    first = fetch_pool(entries, **kw)
+    second = fetch_pool(entries, **kw)
+    assert first.written == 2 and second.written == 0 and second.skipped == 2
+    assert len(second.records) == 2
+
+
+def test_fetch_pool_counts_every_rejection_by_reason(tmp_path):
+    good = _write_tif(tmp_path / "good.tif", _checkerboard())
+    holed = _checkerboard()
+    holed[:1500, :, :] = 0
+    bad = _write_tif(tmp_path / "bad.tif", holed, nodata=0,
+                     origin=(BBOX[0] + 1024.0, BBOX[3]))
+    entries = _entries_for([good, bad])
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.written == 1 and report.rejected == 1
+    assert report.rejections["valid_fraction_below_minimum"] == 1
+
+
+def test_fetch_pool_returns_outcomes_in_crop_id_order(tmp_path):
+    entries = _entries_for(_cell_tifs(tmp_path, 3))
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    ids = [o.crop_id for o in report.outcomes]
+    assert ids == sorted(ids)
+
+
+def test_registry_driver_factory_builds_the_routes_declared_drivers():
+    from data.aerial.drivers.raster.wms_getmap import WmsGetMapRaster
+    from data.aerial.drivers.transport.https import HttpsTransport
+
+    reg = _wms_registry()
+    factory = registry_driver_factory(reg)
+    entry = dataclasses.replace(_entry("x"), route_id="gurs_wms")
+    raster, transport = factory(entry)
+    assert isinstance(raster, WmsGetMapRaster)
+    assert isinstance(transport, HttpsTransport)
+
+
+def test_registry_driver_factory_threads_the_products_declared_bands():
+    """Built through `registry.raster_for_route`, never `get_driver` directly:
+    `split_footprint` consumes exactly one band beyond the declared list, so a
+    driver built with the default ("R","G","B") would eat this product's real
+    N band as a footprint mask."""
+    factory = registry_driver_factory(_wms_registry())
+    raster, _ = factory(dataclasses.replace(_entry("x"), route_id="gurs_wms"))
+    assert raster.band_order == ("R", "G", "B", "N")
+
+
+def test_registry_driver_factory_refuses_an_unknown_route():
+    reg = _wms_registry()
+    factory = registry_driver_factory(reg)
+    entry = dataclasses.replace(_entry("x"), route_id="not_a_route")
+    with pytest.raises(KeyError, match="not_a_route"):
+        factory(entry)

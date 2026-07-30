@@ -339,3 +339,86 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path) -> FetchO
         geometry=entry.geometry)
     write_ingest_record(record, sidecar_path)
     return FetchOutcome(entry.crop_id, "written", record=record)
+
+
+# ── pool driver ───────────────────────────────────────────────────────────────
+# 8 is the measured concurrency knee for OGC routes (Phase 0 throughput
+# probes); more connections queue at the server rather than moving more bytes.
+DEFAULT_WORKERS = 8
+
+
+@dataclass(frozen=True)
+class FetchReport:
+    outcomes: tuple[FetchOutcome, ...]
+    records: tuple[IngestRecord, ...]
+    written: int
+    skipped: int
+    rejected: int
+    rejections: dict          # reason -> count, for the QC report (§5 invariant 5)
+
+
+def registry_driver_factory(registry, **driver_kwargs):
+    """Build the raster and transport drivers a pool entry's route declares.
+
+    The raster driver is built through `drivers.registry.raster_for_route`,
+    never `get_driver` directly: that is the only constructor that threads the
+    PRODUCT's declared `bands` in, and `split_footprint` consumes exactly one
+    band beyond the declared list. A driver built without the declaration
+    silently mislabels - an RGB product whose response carries a footprint
+    channel gains a fabricated "N" band, and a genuine RGBN product read
+    through the default ("R","G","B") has its real N band eaten as a footprint
+    mask.
+
+    Drivers are constructed PER ENTRY (per tile group, once the pool driver
+    groups), inside the worker thread: a rasterio dataset handle and an HTTP
+    session are not safe to share across threads, and building a pair costs
+    nothing next to the read itself.
+    """
+    from data.aerial.drivers.registry import get_driver, raster_for_route
+    from data.aerial.sources.loader import iter_routes
+
+    routes = {(s.id, p.id, r.id): (p, r) for s, p, r in iter_routes(registry)}
+
+    def factory(entry: PoolEntry):
+        key = (entry.source_id, entry.product_id, entry.route_id)
+        if key not in routes:
+            raise KeyError(
+                f"route {entry.route_id!r} is not declared for "
+                f"{entry.source_id}/{entry.product_id}")
+        product, route = routes[key]
+        raster = raster_for_route(product, route, **driver_kwargs.get("raster", {}))
+        transport = get_driver("transport", route.transport.driver,
+                               **driver_kwargs.get("transport", {}))
+        return raster, transport
+
+    return factory
+
+
+def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
+               workers: int = DEFAULT_WORKERS) -> FetchReport:
+    """Ingest every entry, resumably and in parallel.
+
+    Resumability is carried entirely by the per-crop sidecars, so this needs
+    no shared mutable state and an interrupted run is restarted by calling it
+    again with the same entries.
+    """
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(entry: PoolEntry) -> FetchOutcome:
+        raster, transport = driver_for(entry)
+        return fetch_crop(entry, raster=raster, transport=transport,
+                          out_root=out_root)
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        outcomes = list(pool.map(one, entries))
+
+    outcomes.sort(key=lambda o: o.crop_id)
+    rejections = Counter(o.reason for o in outcomes if o.status == "rejected")
+    return FetchReport(
+        outcomes=tuple(outcomes),
+        records=tuple(o.record for o in outcomes if o.record is not None),
+        written=sum(1 for o in outcomes if o.status == "written"),
+        skipped=sum(1 for o in outcomes if o.status == "skipped"),
+        rejected=sum(1 for o in outcomes if o.status == "rejected"),
+        rejections=dict(rejections))
