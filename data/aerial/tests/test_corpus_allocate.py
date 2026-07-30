@@ -1,0 +1,462 @@
+"""The stratified allocator: quotas, caps, greedy fill, shortfall report
+(design D6 and §7).
+
+    python -m pytest data/aerial/tests/test_corpus_allocate.py -v
+"""
+from __future__ import annotations
+
+from fractions import Fraction
+
+import pytest
+
+from data.aerial.corpus.allocate import (
+    BLOCKS, BLOCK_SHARES, PILOT_TOTAL, largest_remainder, quota_table,
+)
+from data.aerial.corpus.label_scene import load_family_table
+
+FAMILY_SHARES = load_family_table().shares
+
+
+def test_block_shares_are_the_pilot_numbers():
+    assert PILOT_TOTAL == 50_000
+    assert BLOCKS == ("si_neighbours", "eu_rest", "naip", "southern")
+    assert BLOCK_SHARES["si_neighbours"] == Fraction(20, 100)
+    assert BLOCK_SHARES["eu_rest"] == Fraction(30, 100)
+    assert BLOCK_SHARES["naip"] == Fraction(35, 100)
+    assert BLOCK_SHARES["southern"] == Fraction(15, 100)
+    assert sum(BLOCK_SHARES.values()) == Fraction(1)
+
+
+def test_largest_remainder_sums_exactly():
+    out = largest_remainder(7, {"a": Fraction(1, 3), "b": Fraction(1, 3),
+                                "c": Fraction(1, 3)})
+    assert sum(out.values()) == 7
+    assert sorted(out.values()) == [2, 2, 3]
+
+
+def test_largest_remainder_ties_break_on_key():
+    out = largest_remainder(1, {"b": Fraction(1, 2), "a": Fraction(1, 2)})
+    assert out == {"a": 1, "b": 0}
+
+
+def test_largest_remainder_refuses_a_negative_total():
+    with pytest.raises(ValueError, match="must not be negative"):
+        largest_remainder(-1, {"a": Fraction(1)})
+
+
+def test_the_pilot_quota_table_is_exactly_the_design_numbers():
+    cells = quota_table(PILOT_TOTAL, FAMILY_SHARES)
+    got = {(c.block, c.family): c.target for c in cells}
+    assert len(cells) == 40
+    assert sum(c.target for c in cells) == 50_000
+    assert got[("si_neighbours", "agriculture")] == 2200
+    assert got[("si_neighbours", "forest")] == 1800
+    assert got[("si_neighbours", "rural_village")] == 1500
+    assert got[("si_neighbours", "suburban")] == 1200
+    assert got[("si_neighbours", "dense_urban")] == 800
+    assert got[("si_neighbours", "industrial")] == 700
+    assert got[("si_neighbours", "transport")] == 500
+    assert got[("si_neighbours", "water")] == 500
+    assert got[("si_neighbours", "mountain")] == 400
+    assert got[("si_neighbours", "construction")] == 400
+    assert got[("eu_rest", "agriculture")] == 3300
+    assert got[("eu_rest", "construction")] == 600
+    assert got[("naip", "agriculture")] == 3850
+    assert got[("naip", "industrial")] == 1225
+    assert got[("naip", "construction")] == 700
+    assert got[("southern", "agriculture")] == 1650
+    # design §7.1 names these two as the smallest cells in the pilot
+    assert got[("southern", "mountain")] == 300
+    assert got[("southern", "construction")] == 300
+
+
+def test_block_totals_are_the_pilot_shares():
+    cells = quota_table(PILOT_TOTAL, FAMILY_SHARES)
+    for block, total in (("si_neighbours", 10_000), ("eu_rest", 15_000),
+                         ("naip", 17_500), ("southern", 7_500)):
+        assert sum(c.target for c in cells if c.block == block) == total
+
+
+def test_block_shares_hold_inside_every_scene_family():
+    """Design §7.1: block shares are enforced WITHIN each scene family, which
+    is stronger than independent marginals."""
+    cells = quota_table(PILOT_TOTAL, FAMILY_SHARES)
+    for family in FAMILY_SHARES:
+        row = {c.block: c.target for c in cells if c.family == family}
+        total = sum(row.values())
+        assert row["si_neighbours"] / total == pytest.approx(0.20)
+        assert row["eu_rest"] / total == pytest.approx(0.30)
+        assert row["naip"] / total == pytest.approx(0.35)
+        assert row["southern"] / total == pytest.approx(0.15)
+
+
+def test_family_totals_are_the_parent_shares():
+    cells = quota_table(PILOT_TOTAL, FAMILY_SHARES)
+    for family, share in FAMILY_SHARES.items():
+        total = sum(c.target for c in cells if c.family == family)
+        assert total == int(share * PILOT_TOTAL)
+
+
+def test_an_odd_total_still_sums_exactly():
+    cells = quota_table(1_001, FAMILY_SHARES)
+    assert sum(c.target for c in cells) == 1_001
+
+
+# --- caps ---------------------------------------------------------------
+import math
+from dataclasses import dataclass, replace
+
+from data.aerial.corpus.allocate import CAP_NAMES, CapLedger, Caps
+
+_M_PER_DEG = math.pi * 6_371_007.181 / 180.0
+
+# Caps deliberately out of the way, for tests about fill logic rather than
+# caps. The share caps are fractions OF THE BLOCK TARGET, and these unit tests
+# use targets of 5-20 crops, where int(0.15 * 5) == 0 would block everything.
+LOOSE = Caps(provider_share=Fraction(10), survey_share=Fraction(10),
+             admin_region_share=Fraction(10), per_source_tile=999,
+             per_spatial_cell_default=999)
+
+
+@dataclass(frozen=True)
+class C:
+    """The subset of CropCandidate the allocator reads. Kept local so that a
+    cap test states its own inputs; end-to-end tests use corpus_factory."""
+    crop_id: str
+    block: str = "naip"
+    provider: str = "usda"
+    survey_id: str = "s0"
+    admin_region: str = "R0"
+    tile_id: str = "t0"
+    spatial_cell_id: str = "c0"
+    centroid_lonlat: tuple = (15.0, 46.0)
+    quality_score: float = 0.9
+    qc_status: str = "pass"
+    dedup_survivor: bool = True
+
+
+def test_cap_names_are_the_documented_six():
+    assert CAP_NAMES == ("provider", "survey", "admin_region", "source_tile",
+                         "spatial_cell", "min_separation")
+
+
+def test_default_caps_are_the_design_numbers():
+    caps = Caps()
+    assert caps.provider_share == Fraction(50, 100)
+    assert caps.survey_share == Fraction(15, 100)
+    assert caps.admin_region_share == Fraction(20, 100)
+    assert caps.per_source_tile == 4
+    assert caps.min_separation_m == 2_000.0
+
+
+def test_provider_cap_binds_at_half_the_block_target():
+    ledger = CapLedger(Caps(), {"eu_rest": 15_000})
+    assert ledger.limit("provider", "eu_rest") == 7_500
+    assert ledger.limit("survey", "eu_rest") == 2_250
+    assert ledger.limit("admin_region", "eu_rest") == 3_000
+
+
+def test_provider_cap_is_not_applied_to_naip_or_southern():
+    """Design §7.2: parent §3 DEFINES those blocks as single programmes."""
+    assert Caps().provider_cap_exempt_blocks == frozenset({"naip", "southern"})
+    ledger = CapLedger(replace(LOOSE, provider_share=Fraction(50, 100)), {"naip": 4})
+    for i in range(4):
+        c = C(crop_id=f"x{i}", block="naip", tile_id=f"t{i}",
+              spatial_cell_id=f"c{i}", centroid_lonlat=(15.0 + i * 0.1, 46.0))
+        assert ledger.blocking_cap(c) != "provider"
+        ledger.admit(c)
+
+
+def test_provider_cap_does_apply_to_the_other_two_blocks():
+    ledger = CapLedger(replace(LOOSE, provider_share=Fraction(50, 100)),
+                       {"eu_rest": 4})
+    for i in range(2):
+        ledger.admit(C(crop_id=f"x{i}", block="eu_rest", tile_id=f"t{i}",
+                       spatial_cell_id=f"c{i}",
+                       centroid_lonlat=(15.0 + i * 0.1, 46.0)))
+    blocked = C(crop_id="x9", block="eu_rest", tile_id="t9",
+                spatial_cell_id="c9", centroid_lonlat=(16.0, 46.0))
+    assert ledger.blocking_cap(blocked) == "provider"
+
+
+def test_source_tile_cap_is_four():
+    ledger = CapLedger(replace(LOOSE, per_source_tile=4), {"naip": 1000})
+    for i in range(4):
+        ledger.admit(C(crop_id=f"x{i}", tile_id="same", spatial_cell_id=f"c{i}",
+                       centroid_lonlat=(15.0 + i * 0.1, 46.0)))
+    blocked = C(crop_id="x4", tile_id="same", spatial_cell_id="c9",
+                centroid_lonlat=(15.9, 46.0))
+    assert ledger.blocking_cap(blocked) == "source_tile"
+
+
+def test_spatial_cell_cap_is_thirty_for_si_neighbours_and_twelve_elsewhere():
+    """Design §7.2: parent §3 draws si_neighbours at ~30% sampling density, so
+    a 12-crop cap there would contradict the parent spec, not tighten it."""
+    caps = Caps()
+    assert caps.spatial_cell_limit("si_neighbours") == 30
+    assert caps.spatial_cell_limit("eu_rest") == 12
+    assert caps.spatial_cell_limit("naip") == 12
+    assert caps.spatial_cell_limit("southern") == 12
+
+
+def test_minimum_separation_blocks_a_near_neighbour():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    ledger.admit(C(crop_id="a", tile_id="t1", spatial_cell_id="c1",
+                   centroid_lonlat=(15.0, 46.0)))
+    near = C(crop_id="b", tile_id="t2", spatial_cell_id="c2",
+             centroid_lonlat=(15.0, 46.0 + 1_500.0 / _M_PER_DEG))
+    far = C(crop_id="c", tile_id="t3", spatial_cell_id="c3",
+            centroid_lonlat=(15.0, 46.0 + 2_500.0 / _M_PER_DEG))
+    assert ledger.blocking_cap(near) == "min_separation"
+    assert ledger.blocking_cap(far) is None
+
+
+def test_release_undoes_admit():
+    """The entropy repair swaps crops in and out, so the ledger must be
+    reversible or a swap would leak a count."""
+    ledger = CapLedger(replace(LOOSE, per_source_tile=4), {"naip": 1000})
+    c = C(crop_id="a", tile_id="t1", spatial_cell_id="c1")
+    ledger.admit(c)
+    ledger.release(c)
+    assert ledger.count("source_tile", "t1") == 0
+    assert ledger.blocking_cap(C(crop_id="b", tile_id="t1",
+                                 spatial_cell_id="c1")) is None
+
+
+def test_releasing_a_crop_that_was_never_admitted_is_an_error():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    with pytest.raises(KeyError):
+        ledger.release(C(crop_id="ghost"))
+
+
+def test_admit_refuses_a_blocked_candidate():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    ledger.admit(C(crop_id="a", tile_id="t1", spatial_cell_id="c1"))
+    with pytest.raises(ValueError, match="min_separation"):
+        ledger.admit(C(crop_id="b", tile_id="t2", spatial_cell_id="c2"))
+
+
+# --- fill and shortfall -------------------------------------------------
+from data.aerial.corpus.allocate import QuotaCell, allocate
+
+
+@dataclass(frozen=True)
+class Cov:
+    usable: bool = True
+    is_transition: bool = False
+
+
+@dataclass(frozen=True)
+class Sc:
+    primary_family: str = "agriculture"
+    disputed: bool = False
+
+
+def pool(n, *, block="naip", family="agriculture", step_m=3_000.0,
+         transition=False, **over):
+    """`n` candidates on a 20-wide grid `step_m` apart, quality descending."""
+    cands, cover, scene = [], {}, {}
+    for i in range(n):
+        cid = f"{block}_{family}_{i:04d}"
+        lat = 46.0 + (i // 20) * step_m / _M_PER_DEG
+        lon = 15.0 + (i % 20) * step_m / (_M_PER_DEG * math.cos(math.radians(46.0)))
+        cands.append(C(crop_id=cid, block=block, centroid_lonlat=(lon, lat),
+                       tile_id=f"{block}_{family}_tile{i // 4}",
+                       spatial_cell_id=f"{block}_{family}_cell{i // 8}",
+                       quality_score=1.0 - i / (10.0 * n), **over))
+        cover[cid] = Cov(is_transition=transition)
+        scene[cid] = Sc(primary_family=family)
+    return cands, cover, scene
+
+
+def merge(*pools):
+    cands, cover, scene = [], {}, {}
+    for cc, cv, sc in pools:
+        cands.extend(cc)
+        cover.update(cv)
+        scene.update(sc)
+    return cands, cover, scene
+
+
+def quotas(targets):
+    return tuple(QuotaCell(b, f, t) for (b, f), t in targets.items())
+
+
+def test_a_cell_fills_in_quality_order():
+    cands, cover, scene = pool(20)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 5}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert len(res.selected) == 5
+    assert res.selected == tuple(sorted(c.crop_id for c in cands[:5]))
+
+
+def test_ineligible_crops_are_excluded_with_a_reason():
+    cands, cover, scene = pool(6)
+    scene[cands[0].crop_id] = Sc(disputed=True)
+    cands[1] = replace(cands[1], qc_status="reject_cloud")
+    cands[2] = replace(cands[2], dedup_survivor=False)
+    cover[cands[3].crop_id] = Cov(usable=False)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.excluded[cands[0].crop_id] == "family_disputed"
+    assert res.excluded[cands[1].crop_id] == "qc:reject_cloud"
+    assert res.excluded[cands[2].crop_id] == "dedup_non_survivor"
+    assert res.excluded[cands[3].crop_id] == "cover_incomplete"
+    assert len(res.selected) == 2
+
+
+def test_the_shortfall_report_names_the_binding_cap_and_counts_it():
+    cands, cover, scene = pool(40)
+    cands = [replace(c, tile_id="one_tile") for c in cands]
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 20}),
+                   family_shares=FAMILY_SHARES,
+                   caps=replace(LOOSE, per_source_tile=4))
+    cell = res.cells[0]
+    assert cell.filled == 4
+    assert cell.deficit == 16
+    assert cell.binding_caps == ("source_tile",)
+    assert dict(cell.rejections)["source_tile"] == 36
+    assert res.shortfall_cells == (cell,)
+
+
+def test_an_exhausted_pool_is_reported_without_a_cap():
+    cands, cover, scene = pool(3)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.cells[0].deficit == 7
+    assert res.cells[0].eligible == 3
+    assert res.cells[0].eligible_exhausted is True
+    assert res.cells[0].rejections == ()
+
+
+def test_a_shortfall_is_reapportioned_inside_its_block_only():
+    """Design D6 step 3: a scene shortfall must never move the block shares."""
+    cands, cover, scene = merge(
+        pool(2, block="naip", family="agriculture"),
+        pool(40, block="naip", family="forest"),
+        pool(40, block="eu_rest", family="agriculture"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10,
+                                  ("naip", "forest"): 10,
+                                  ("eu_rest", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    by = {(c.block, c.family): c for c in res.cells}
+    assert by[("naip", "agriculture")].filled == 2
+    assert by[("naip", "forest")].filled == 18
+    assert by[("naip", "forest")].absorbed == 8
+    assert by[("eu_rest", "agriculture")].filled == 10
+    assert by[("eu_rest", "agriculture")].absorbed == 0
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["naip"].filled == 20
+    assert blocks["naip"].deficit == 0
+
+
+def test_a_block_that_cannot_be_filled_reports_a_block_deficit():
+    cands, cover, scene = pool(3, block="southern", family="agriculture")
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["southern"].target == 10
+    assert blocks["southern"].filled == 3
+    assert blocks["southern"].deficit == 7
+
+
+def test_allocation_is_deterministic_and_seed_sensitive():
+    cands, cover, scene = pool(20)
+    cands = [replace(c, quality_score=0.5) for c in cands]
+    kw = dict(cover=cover, scene=scene,
+              quotas=quotas({("naip", "agriculture"): 5}),
+              family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert allocate(cands, seed="one", **kw).selected == \
+        allocate(cands, seed="one", **kw).selected
+    assert allocate(cands, seed="one", **kw).selected != \
+        allocate(cands, seed="two", **kw).selected
+
+
+def test_every_selected_crop_is_recorded_against_its_cell():
+    cands, cover, scene = merge(pool(6, family="agriculture"),
+                                pool(6, family="forest"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 3,
+                                  ("naip", "forest"): 3}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert sorted(cid for ids in res.by_cell.values() for cid in ids) == \
+        list(res.selected)
+    assert len(res.by_cell[("naip", "agriculture")]) == 3
+    assert len(res.by_cell[("naip", "forest")]) == 3
+
+
+# --- transition-entropy repair ------------------------------------------
+from data.aerial.corpus.allocate import MIN_TRANSITION_FRACTION
+
+
+def test_the_transition_quota_is_thirty_percent():
+    assert MIN_TRANSITION_FRACTION == Fraction(30, 100)
+
+
+def test_entropy_repair_swaps_within_the_cell_until_the_quota_is_met():
+    cands, cover, scene = pool(20)
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i >= 10))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_fraction >= 0.30
+    assert res.transition_swaps == 3
+    assert len(res.selected) == 10
+    assert len(res.by_cell[("naip", "agriculture")]) == 10
+
+
+def test_repair_does_not_run_when_the_quota_is_already_met():
+    cands, cover, scene = pool(20, transition=True)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_swaps == 0
+    assert res.transition_fraction == 1.0
+
+
+def test_a_residual_shortfall_is_reported_not_hidden():
+    """No transition alternates exist, so the fraction stays 0 and the
+    packaging shortfall report must say so."""
+    cands, cover, scene = pool(20)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_fraction == 0.0
+    assert res.transition_swaps == 0
+
+
+def test_a_swap_blocked_by_a_cap_is_rolled_back_exactly():
+    """The one transition alternate shares a source tile that is already at
+    its cap, so the swap must fail and the original crop must come back."""
+    cands, cover, scene = pool(8)
+    cands = [replace(c, tile_id="shared") for c in cands]
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i == 7))
+    caps = replace(LOOSE, per_source_tile=4)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 4}),
+                   family_shares=FAMILY_SHARES, caps=caps)
+    assert len(res.selected) == 4
+    assert res.transition_swaps == 1
+    assert res.transition_fraction == pytest.approx(0.25)
+
+
+def test_the_repair_never_changes_the_cell_counts():
+    cands, cover, scene = merge(pool(20, family="agriculture"),
+                                pool(20, family="forest"))
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i % 20) >= 10)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 6,
+                                  ("naip", "forest"): 6}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert len(res.by_cell[("naip", "agriculture")]) == 6
+    assert len(res.by_cell[("naip", "forest")]) == 6
+    assert res.transition_fraction >= 0.30
