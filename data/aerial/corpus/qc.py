@@ -46,9 +46,13 @@ WHAT THESE CHECKS DO NOT COVER (declared, not hidden - see `QC_GAPS`):
     this does not block the pilot - but it does block ever admitting a
     rendered route on QC evidence alone. There is deliberately no check here
     that pretends otherwise.
-  * ORTHORECTIFICATION, fully. `check_orthorectification` measures
-    georeferencing displacement, which is the auditable part. Building lean
-    and seam smear need a reference image and are not detected.
+  * ORTHORECTIFICATION, fully. `check_orthorectification` measures the
+    georeferencing SHORTFALL - ground the crop asked for that the source did
+    not deliver - which is the auditable part. Excess ground (a WMTS tile
+    mosaic, a snapped COG window) is not an error and is not counted.
+    Building lean and seam smear need a reference image and are not detected.
+  * SHARPENING HALOS. Measured, never rejected. The statistic has no second
+    population in real orthophotography - see `measure_sharpening_halo`.
 
 Coverage is checked far more tightly here than `grid.resample`'s
 `MIN_VALID_FRACTION` (0.5) floor: that floor is what stops a resample from
@@ -172,6 +176,20 @@ BORDER_RING_PX = 8
 # border. The ring test is kept for the diffuse case (nodata spread over the
 # whole collar rather than sitting on the outermost lines), where it fires at
 # 25% against ~2% for uniform speckle.
+#
+# MEASURED ON REAL IMAGERY (162 crops, first live run): this is the one check
+# of the four exercised on real data that needed NO change. It rejected 23
+# crops, and all 23 have an outermost frame line that is 100% invalid - the
+# crop lattice cell overran the source tile - so there is no marginal call
+# anywhere in the population. Six of them are at 0.2%, 0.8%, 0.8%, 1.2%, 1.6%
+# and 1.6% invalid, i.e. BELOW what check_missing_pixels tolerates, so this
+# check is the only thing standing between them and shipping with a nodata
+# strip; the narrowest is a 2-pixel column. Zero false positives: all 121
+# crops with 100% valid coverage measured flat_edge_rows 0, so the branch most
+# at risk of one - calm water or unbroken snow quantising to constant lines,
+# declared in QC_GAPS - never fired on real imagery. The over-rejection the
+# live run showed for us_naip (15/119) is a lattice/coverage problem, not a
+# threshold one, and it is not fixable here.
 MAX_EDGE_LINE_INVALID_FRACTION = 0.5
 MAX_BORDER_RING_INVALID_FRACTION = 0.25
 # A burned-in border is fully "valid" and so invisible to the mask; what gives
@@ -465,8 +483,9 @@ SEAM_EDGE_MARGIN_PX = 2
 #
 # MEASURED ON REAL IMAGERY (162 crops, first live run, 2026-07-30): with
 # invalid pixels excluded, the seam count is 0 on all 162 - including all 74
-# us_naip crops, whose section-line field boundaries were suspected of reading
-# as seams. They do not; that suspicion is refuted. Before the mask was
+# us_naip crops (64 of them at 100% valid coverage), whose section-line field
+# boundaries were suspected of reading as seams. They do not; that suspicion
+# is refuted. Before the mask was
 # honoured the check fired on 11 crops, every one of them at an imagery/nodata
 # boundary, and every one of them already rejected by missing_pixels or
 # source_border. Real orthophoto mosaics are tone-balanced, so this check has

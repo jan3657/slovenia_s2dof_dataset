@@ -630,9 +630,9 @@ def test_a_nodata_band_where_the_lattice_overruns_the_tile_is_not_a_seam():
     rejected 11 crops - 6 us_naip, 3 de_niedersachsen, 2 nz_linz - and EVERY
     ONE of them carried a nodata band along one frame edge, where the crop
     lattice overran the source tile (invalid fraction 4.7% to 9.4%). Zero of
-    the 145 fully-valid real crops registered a seam, which refutes the
-    standing suspicion that section-line field boundaries in the NAIP block
-    read as seams: they do not.
+    the 121 crops with 100% valid coverage registered a seam - 64 NAIP crops
+    among them - which refutes the standing suspicion that section-line field
+    boundaries in the NAIP block read as seams: they do not.
 
     The step being measured was the imagery/nodata boundary. That is
     `check_missing_pixels` and `check_source_border`'s business - both of them
@@ -647,6 +647,40 @@ def test_a_nodata_band_where_the_lattice_overruns_the_tile_is_not_a_seam():
     r = check_mosaic_seam(img, valid)
     assert r.status == "pass"
     assert r.metrics["seam_count"] == 0
+
+
+def test_the_border_check_is_kept_because_real_crops_put_nodata_below_2_percent():
+    """The POSITIVE measured on real crops - the reason `source_border` is
+    kept exactly as it is while three sibling checks were changed.
+
+    It rejected 23 real crops (15 us_naip, 6 de_niedersachsen, 2 nz_linz).
+    Every one of them has an outermost frame line that is 100% invalid: not a
+    marginal call, and not a tonal judgement. They are crop cells whose
+    lattice overran the edge of the source tile.
+
+    Six of the 23 - measured at 0.2%, 0.8%, 0.8%, 1.2%, 1.6% and 1.6% invalid
+    - sit BELOW the 2% `check_missing_pixels` tolerates, so without this check
+    they would ship with a nodata strip down one side. The narrowest, at
+    naip_pc__epsg26911__460_5151, is a 2-pixel column: 0.2% of the frame,
+    edge-line fraction 1.0. That is a 10x margin below the coverage floor and
+    the entire reason the outermost-line statistic exists alongside the ring
+    one. Not a threshold problem - a lattice/coverage one, and outside qc.py.
+
+    Zero measured false positives: flat_edge_rows was 0 on all 121 crops with
+    100% valid coverage, so the burned-in-border branch - the one at risk from
+    calm water or unbroken snow quantising to constant lines - never fired on
+    real imagery at all. All 23 rejections come from the edge-line test.
+    """
+    valid = _all_valid(1024)
+    valid[:, -2:] = False                  # the measured 2-px NAIP collar
+    img = _photo(1024)
+    img[:, -2:, :] = 0
+    r = check_source_border(img, valid)
+    assert r.status == "fail" and r.name == "source_border"
+    assert r.metrics["edge_line_invalid_fraction"] == 1.0
+    # below what coverage alone would ever catch
+    assert 1.0 - valid.mean() < MAX_INVALID_FRACTION
+    assert check_missing_pixels(valid).status == "pass"
 
 
 def test_a_real_seam_is_still_caught_when_part_of_the_frame_is_nodata():
