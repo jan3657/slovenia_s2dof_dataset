@@ -1,0 +1,47 @@
+swisstopo STAC "license" field is a metadata artefact, not the instrument
+========================================================================
+Observed 2026-07-30.
+
+GET https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10
+-> HTTP 200, and the collection document declares:
+
+     "license": "proprietary"
+
+Every one of the 502 collections in this catalogue declares exactly that same
+value. STAC 0.9 requires a `license` string and accepts "proprietary" as the
+value meaning "no SPDX identifier applies". It is not a restriction, and it is not a licence identity. The governing instrument is swisstopo's Terms of use for free geodata and geoservices (ev_swisstopo_ogd_01), which grants distribution, processing and commercial use.
+
+Catalogue survey, measured not assumed
+--------------------------------------
+The whole catalogue was paged on 2026-07-30 (6 pages of limit=100 following
+rel=next): 502 collections, of which 32 declare an eo:gsd summary. Three of
+those carry aerial photography:
+
+  ch.swisstopo.swissimage-dop10   eo:gsd [2.0, 0.1]        proj:epsg 2056
+  ch.swisstopo.swissimage         eo:gsd [0.5]             proj:epsg 3857
+  ch.swisstopo.spezialbefliegungen  eo:gsd [0.05 ... 0.5]  proj:epsg 2056
+
+CORRECTION to the Wave A plan, which asserted that only two imagery
+collections exist and that "there is NO 0.25 m asset anywhere in the API".
+Both statements are false as measured. ch.swisstopo.spezialbefliegungen
+("Special flights carried out on several mandates") is a third aerial
+collection and its eo:gsd summary does include 0.25, alongside 0.05, 0.15,
+0.2 and 0.5 and a set of float-noise values near 0.1. It is not a national
+mosaic: its spatial extent is
+[6.945591250104885, 45.96067341103328, 10.362501430554353, 47.398805],
+a subset of Switzerland, and its items are individual mandate flights.
+
+What survives the correction is the point that actually mattered for
+admission: SWISSIMAGE's NATIONAL coverage is published at 0.1 m and 2.0 m
+only, with no 0.25 m product. The V1.2 0.25 m native-GSD floor therefore
+rejected swisstopo's native 0.1 m COGs while admitting a rendered copy of the
+same photography.
+
+The 0.5 m sibling collection ch.swisstopo.swissimage is that rendered copy and
+must not be used. Its own description says so: "Once a year, a copy of the WMTS
+tile pyramid is made available for download in JPEG format and in the Web
+Mercator coordinate system (EPSG:3857) up to zoom level/tile matrix 18 (0.5 m
+resolution)", and its single item carries one asset,
+ch.swisstopo.swissimage_3857_0.5.tar, of type application/x-tar. Its
+description also records that the orthophotos of neighbouring countries in it
+come from SPOT 5 satellite images at 5 m ground resolution.

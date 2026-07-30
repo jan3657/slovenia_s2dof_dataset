@@ -1,0 +1,42 @@
+swisstopo - Terms of use for free geodata and geoservices (OGD) from swisstopo
+Source: https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices
+Retrieved: 2026-07-30 (HTTP 200, 585306 bytes)
+Page states: "Published on 26 August 2022", "Version 1.3.2021".
+
+1. Legal basis, verbatim:
+
+  The use of free geodata and geoservices from swisstopo is governed by the following legal bases: Federal Act on Geoinformation (Geoinformation Act, GeoIA 510.62) Art. 10 ff; Ordinance on Geoinformation (Geoinformation Ordinance, 510.620) Art. 20 ff; swisstopo ordinance on fees and charges.
+
+2. Terms of use - operative grant, verbatim:
+
+  The free geodata and geoservices of swisstopo may be used, distributed and made accessible. Furthermore, they may be enriched and processed and also used commercially.
+
+2. Terms of use - attribution, verbatim:
+
+  A reference to the source is mandatory. In the case of digital or analogue representations and publications, as well as in the case of dissemination, one of the following source references must be attached in any case:
+
+    Bundesamt für Landestopografie swisstopo
+    Office fédéral de topographie swisstopo
+    Ufficio federale di topografia swisstopo
+    Uffizi federal da topografia swisstopo
+    Federal Office of Topography swisstopo
+    ©swisstopo
+
+  A different source reference must be used for the following geodata. The exact wording can be found in the documentation of the corresponding geodata: swissALTI Regio, swissEO.
+
+3. Excessive use, verbatim:
+
+  In the event of excessive use of the geoservices infrastructure, access may be restricted or refused. In such cases, swisstopo may conclude a contract with the data user.
+
+4. Framework conditions, verbatim:
+
+  The general terms of use and operating regulations of the Federal Spatial Data Infrastructure FSDI apply.
+
+--
+
+This is NOT a Creative Commons instrument. It is a Swiss statutory open-data
+licence resting on the Geoinformation Act and the Geoinformation Ordinance,
+and it is recorded under its own name. The STAC collection field
+"license": "proprietary" is a separate metadata artefact and is evidenced
+separately (ev_swisstopo_stac_proprietary_01); it is not this instrument and
+is not the licence identity.

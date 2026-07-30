@@ -1,0 +1,312 @@
+{
+  "checks": [
+    {
+      "detail": "paged /items over collection 'ch.swisstopo.swissimage-dop10' returned items for every AOI; sample swissimage-dop10_2019_2683-1247 in EPSG:2056 at 0.1 m acquired 2019-01-01 (year), asset selected by its own declared eo:gsd. The entire STAC catalogue was paged on 2026-07-30 (6 pages of limit=100 following rel=next): 502 collections, 32 of which declare an eo:gsd summary. THREE carry aerial photography: ch.swisstopo.swissimage-dop10 (eo:gsd [2.0, 0.1], EPSG:2056), ch.swisstopo.swissimage (eo:gsd [0.5], EPSG:3857) and ch.swisstopo.spezialbefliegungen (eo:gsd 0.05-0.5, EPSG:2056). This CORRECTS the Wave A plan, which asserted that only two imagery collections exist and that no 0.25 m asset exists anywhere in the API: spezialbefliegungen is a third, and 0.25 does appear among its declared gsds. It is a partial-extent set of mandate flights ([6.9456, 45.9607, 10.3625, 47.3988]), not a national mosaic, and is not used. What survives the correction is the point that mattered for admission: SWISSIMAGE's NATIONAL coverage is published at 0.1 m and 2.0 m only, so the withdrawn V1.2 0.25 m floor rejected these native COGs while admitting a rendered copy of the same photography. That rendered copy is ch.swisstopo.swissimage - a Web-Mercator JPEG WMTS pyramid shipped as the single asset ch.swisstopo.swissimage_3857_0.5.tar (application/x-tar), per its own description - and is deliberately not used.",
+      "metrics": {
+        "collection": "ch.swisstopo.swissimage-dop10",
+        "endpoint": "https://data.geo.admin.ch/api/stac/v0.9",
+        "per_aoi_counts": {
+          "alpine_zermatt": 5,
+          "arable_seeland": 5,
+          "urban_zurich": 5
+        },
+        "sample_crs": "EPSG:2056",
+        "sample_href": "https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2019_2683-1247/swissimage-dop10_2019_2683-1247_0.1_2056.tif",
+        "sample_precision": "year",
+        "sample_tile_id": "swissimage-dop10_2019_2683-1247",
+        "selected_asset_gsd_m": 0.1
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "anonymous ranged GET to https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2017_2623-1096/swissimage-dop10_2017_2623-1096_0.1_2056.tif returned 1024 bytes beginning 49492a00 (TIFF); no credential was sent",
+      "metrics": {
+        "bytes": 1024,
+        "href": "https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2017_2623-1096/swissimage-dop10_2017_2623-1096_0.1_2056.tif",
+        "magic": "49492a00"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_zermatt: ",
+      "metrics": {
+        "aoi": "alpine_zermatt",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          5120,
+          5120,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_zermatt: [40.674094081831434, 39.44743692551391, 36.66791612647014]",
+      "metrics": {
+        "aoi": "alpine_zermatt",
+        "band_std": [
+          40.674094081831434,
+          39.44743692551391,
+          36.66791612647014
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_zermatt: 95.9379082361857",
+      "metrics": {
+        "aoi": "alpine_zermatt",
+        "dark_fraction": 1.7038981119791666e-06,
+        "mean": 95.9379082361857,
+        "saturated_fraction": 1.3440450032552084e-05,
+        "std": 40.62170984476669
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_zermatt: ",
+      "metrics": {
+        "aoi": "alpine_zermatt",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:2056"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_seeland: ",
+      "metrics": {
+        "aoi": "arable_seeland",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          5120,
+          5120,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_seeland: [39.05399990805878, 43.734058331194944, 32.536384984990214]",
+      "metrics": {
+        "aoi": "arable_seeland",
+        "band_std": [
+          39.05399990805878,
+          43.734058331194944,
+          32.536384984990214
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_seeland: 68.32120657602945",
+      "metrics": {
+        "aoi": "arable_seeland",
+        "dark_fraction": 0.0012534459431966145,
+        "mean": 68.32120657602945,
+        "saturated_fraction": 1.068115234375e-06,
+        "std": 39.87271216512871
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_seeland: ",
+      "metrics": {
+        "aoi": "arable_seeland",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:2056"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_zurich: ",
+      "metrics": {
+        "aoi": "urban_zurich",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          5120,
+          5120,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_zurich: [51.16243269723869, 48.329414059482986, 45.866605356313386]",
+      "metrics": {
+        "aoi": "urban_zurich",
+        "band_std": [
+          51.16243269723869,
+          48.329414059482986,
+          45.866605356313386
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_zurich: 79.03843795776368",
+      "metrics": {
+        "aoi": "urban_zurich",
+        "dark_fraction": 9.679158528645834e-05,
+        "mean": 79.03843795776368,
+        "saturated_fraction": 0.00023199717203776043,
+        "std": 48.5348462982265
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_zurich: ",
+      "metrics": {
+        "aoi": "urban_zurich",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:2056"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "alpine_zermatt: PSNR 33.50 dB, SSIM 0.9913 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so comparing them measures registration error rather than overview fidelity. Task 1 measured that trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file.",
+      "metrics": {
+        "aoi": "alpine_zermatt",
+        "classification": "lossy",
+        "compared_shape": [
+          2560,
+          2560
+        ],
+        "max_value": 255.0,
+        "psnr_db": 33.504581399758536,
+        "snapped_bbox": [
+          2623244.0,
+          1096244.0,
+          2623756.0,
+          1096756.0
+        ],
+        "ssim": 0.9912877315809477,
+        "target_gsd_m": 0.2
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_seeland: PSNR 29.07 dB, SSIM 0.9731 -> unusable. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so comparing them measures registration error rather than overview fidelity. Task 1 measured that trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file.",
+      "metrics": {
+        "aoi": "arable_seeland",
+        "classification": "unusable",
+        "compared_shape": [
+          2560,
+          2560
+        ],
+        "max_value": 255.0,
+        "psnr_db": 29.070845385252237,
+        "snapped_bbox": [
+          2600244.0,
+          1210244.0,
+          2600756.0,
+          1210756.0
+        ],
+        "ssim": 0.9731065438556339,
+        "target_gsd_m": 0.2
+      },
+      "name": "overview_fidelity",
+      "status": "fail"
+    },
+    {
+      "detail": "urban_zurich: PSNR 31.35 dB, SSIM 0.9896 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so comparing them measures registration error rather than overview fidelity. Task 1 measured that trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file.",
+      "metrics": {
+        "aoi": "urban_zurich",
+        "classification": "lossy",
+        "compared_shape": [
+          2560,
+          2560
+        ],
+        "max_value": 255.0,
+        "psnr_db": 31.348142145939846,
+        "snapped_bbox": [
+          2683244.0,
+          1247244.0,
+          2683756.0,
+          1247756.0
+        ],
+        "ssim": 0.9896111295832482,
+        "target_gsd_m": 0.2
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "single 1 MiB ranged GET of https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2017_2623-1096/swissimage-dop10_2017_2623-1096_0.1_2056.tif: 1048576 bytes in 0.183 s. km2_per_hour uses ONE probe window's ground area (0.262144 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 1048576,
+        "href": "https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2017_2623-1096/swissimage-dop10_2017_2623-1096_0.1_2056.tif",
+        "km2_per_hour": 5163.301024854312,
+        "mb_per_s": 5.737001138727013,
+        "seconds": 0.18277423598919995
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "5813e0ad457112915720cae10024c715fef041b9dcfc14c5d2f0e21b197a9315"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "Acquisition date on this route is YEAR precision, not day. Measured 2026-07-30, every item reports properties.datetime == \"YYYY-01-01T00:00:00Z\" - a year-start sentinel that the item id repeats (swissimage-dop10_2019_2680-1246). The trust layer (data.aerial.acquisition.trust_date, applied inside stac_item_to_tile) recognises the 1-January-midnight placeholder and downgrades the tile to `year`, spanning 1 January to 31 December of that year, so nothing downstream can read the literal value as a flight day. The registry declares `precision: year` for the same reason. Consequence, recorded rather than worked around: this product cannot fill parent \u00a78 season quota cells - season_for returns \"unknown\" for it, never winter - and the corpus allocator must not treat 1 January as a flight date.",
+      "metrics": {
+        "precision": "year"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "The STAC collection declares \"license\": \"proprietary\". That is a STAC-0.9 metadata artefact meaning 'no SPDX identifier applies', not a restriction and not the licence identity (ev_swisstopo_stac_proprietary_01; all 502 collections in this catalogue declare the same value). The governing instrument is swisstopo's Terms of use for free geodata and geoservices, a Swiss statutory open-data licence under the Geoinformation Act and Ordinance, whose operative sentence grants use, distribution, accessibility, enrichment, processing and commercial use (ev_swisstopo_ogd_01). It is recorded under its own name and is NOT Creative Commons.",
+      "metrics": {
+        "instrument_evidence": "ev_swisstopo_ogd_01",
+        "stac_license_field": "proprietary"
+      },
+      "name": "licence_identity_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Acquisition date on this route is YEAR precision, not day. Measured 2026-07-30, every item reports properties.datetime == \"YYYY-01-01T00:00:00Z\" - a year-start sentinel that the item id repeats (swissimage-dop10_2019_2680-1246). The trust layer (data.aerial.acquisition.trust_date, applied inside stac_item_to_tile) recognises the 1-January-midnight placeholder and downgrades the tile to `year`, spanning 1 January to 31 December of that year, so nothing downstream can read the literal value as a flight day. The registry declares `precision: year` for the same reason. Consequence, recorded rather than worked around: this product cannot fill parent \u00a78 season quota cells - season_for returns \"unknown\" for it, never winter - and the corpus allocator must not treat 1 January as a flight date.",
+      "metrics": {
+        "alpine_zermatt": "2017-01-01",
+        "arable_seeland": "2018-01-01",
+        "urban_zurich": "2019-01-01"
+      },
+      "name": "acquisition_precision_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The entire STAC catalogue was paged on 2026-07-30 (6 pages of limit=100 following rel=next): 502 collections, 32 of which declare an eo:gsd summary. THREE carry aerial photography: ch.swisstopo.swissimage-dop10 (eo:gsd [2.0, 0.1], EPSG:2056), ch.swisstopo.swissimage (eo:gsd [0.5], EPSG:3857) and ch.swisstopo.spezialbefliegungen (eo:gsd 0.05-0.5, EPSG:2056). This CORRECTS the Wave A plan, which asserted that only two imagery collections exist and that no 0.25 m asset exists anywhere in the API: spezialbefliegungen is a third, and 0.25 does appear among its declared gsds. It is a partial-extent set of mandate flights ([6.9456, 45.9607, 10.3625, 47.3988]), not a national mosaic, and is not used. What survives the correction is the point that mattered for admission: SWISSIMAGE's NATIONAL coverage is published at 0.1 m and 2.0 m only, so the withdrawn V1.2 0.25 m floor rejected these native COGs while admitting a rendered copy of the same photography. That rendered copy is ch.swisstopo.swissimage - a Web-Mercator JPEG WMTS pyramid shipped as the single asset ch.swisstopo.swissimage_3857_0.5.tar (application/x-tar), per its own description - and is deliberately not used.",
+      "metrics": {},
+      "name": "catalogue_survey_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "swissimage_dop10",
+  "route_id": "stac_cog",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-14-45Z",
+  "source_id": "ch_swisstopo",
+  "started_utc": "2026-07-30T09:15:24Z"
+}

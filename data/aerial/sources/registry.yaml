@@ -131,6 +131,48 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  ch_swisstopo_free_geodata:
+    id: ch_swisstopo_free_geodata
+    # Recorded verbatim under its own name and NEVER upgraded to CC-BY
+    # (design §6.5). This is a Swiss statutory instrument under the
+    # Geoinformation Act / Ordinance, not a Creative Commons licence.
+    instrument: swisstopo Terms of use for free geodata and geoservices (Geoinformation Act GeoIA 510.62 / Geoinformation Ordinance 510.620)
+    spdx: null
+    # Deliberately NOT asserting CC compatibility: the grant is broader in
+    # some respects and narrower in others, and no such analysis has been
+    # done. cc_compatible_claim would need its own evidence (design §6.5).
+    cc_compatible_claim: null
+    snapshot_id: ch_swisstopo_free_geodata@2026-07-30
+    source_url: https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices
+    text_sha256: 082a5fc87b8d1abbe751a5e6767cb4046d7fa85e12ec77d3167cdfabc63a4eba
+    attribution:
+      required: true
+      # One of the five permitted source references listed verbatim in the
+      # archived instrument, reproduced exactly. The other four are the
+      # German, French, Italian and Romansh forms plus "©swisstopo"; any one
+      # of them satisfies the instrument, so the string is not composed or
+      # paraphrased here.
+      string: "Federal Office of Topography swisstopo"
+      condition: >
+        The instrument states "A reference to the source is mandatory" for
+        digital and analogue representations, publications AND dissemination,
+        and lists five acceptable verbatim forms (four language variants plus
+        "©swisstopo"); it also notes that certain geodata require a different
+        wording given in that dataset's own documentation. Some SWISSIMAGE
+        vintages carry Planet-derived material with a distinct attribution
+        (ev_swisstopo_planet_01).
+    rights:
+      # The swisstopo instrument itself (ev_swisstopo_ogd_01) - NOT the STAC
+      # "license":"proprietary" field, which is a metadata artefact
+      # (ev_swisstopo_stac_proprietary_01, cited on the transport instead),
+      # and not any CC notice.
+      train_research:             {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -375,6 +417,80 @@ sources:
             # (arable_meppen). All sit between the 30 dB `lossy` and 45 dB
             # `safe` thresholds, which is what a JPEG source looks like.
             raster: {driver: cog, overview_fidelity: lossy}
+
+  - id: ch_swisstopo
+    name: Bundesamt für Landestopografie swisstopo - SWISSIMAGE 10 cm
+    block: si_neighbours
+    countries: [CH]
+    notes: >
+      STAC collection ch.swisstopo.swissimage-dop10: native COG at 0.1 m in
+      EPSG:2056, 1 km x 1 km per item, internal JPEG with overviews
+      [2,4,8,16,32]. Admissible only because parent §4 (V1.3)
+      removed the 0.25 m native-GSD floor; the entire 502-collection STAC
+      catalogue was paged on 2026-07-30 and SWISSIMAGE's national coverage is
+      published at 0.1 m and 2.0 m only, with no 0.25 m product. The sibling
+      collection ch.swisstopo.swissimage is a RENDERED EPSG:3857 JPEG WMTS
+      pyramid shipped as one .tar and is deliberately not encoded here; the
+      third aerial collection, ch.swisstopo.spezialbefliegungen, is a
+      partial-extent set of mandate flights and is likewise not encoded
+      (ev_swisstopo_stac_proprietary_01).
+    products:
+      - id: swissimage_dop10
+        geometry: ortho
+        native_gsd_m: {min: 0.1, max: 0.1}
+        bands: [R, G, B]
+        bit_depth: 8
+        # Measured with rasterio over /vsicurl on
+        # swissimage-dop10_2019_2683-1247_0.1_2056.tif: EPSG:2056, 3 bands
+        # uint8, 10000x10000, res 0.1 m, compress=jpeg photometric=ycbcr,
+        # block 256, overviews [2,4,8,16,32], bounds exactly 1 km^2,
+        # nodata None.
+        compression: {codec: jpeg, lossy: true}
+        licence: ch_swisstopo_free_geodata@2026-07-30
+        acquisition:
+          level: asset
+          # Measured: every item reports datetime YYYY-01-01T00:00:00Z.
+          # That is a year-start sentinel, not a flight day; the item id
+          # carries the same year. Declaring `day` would let parent §8's
+          # season quotas be computed from a fabricated date. The trust layer
+          # (acquisition.trust_date, via stac_item_to_tile) independently
+          # downgrades these tiles to `year` at read time, so the declaration
+          # here and the tiles agree.
+          precision: year
+          provenance: stac_datetime
+        training_suitability:
+          rating: preferred
+          reasons:
+            - "no credential; native COG in native EPSG:2056, range-readable"
+            - "0.1 m native carries far more real information into the 1.0 m grid than 0.5 m does"
+            - "acquisition date is year-precision only, so this product cannot fill parent §8 season quota cells"
+            - "JPEG at source; overview_fidelity measured, not assumed"
+        access_routes:
+          - id: stac_cog
+            rendered: false
+            verification: verified_2026-07-30   # measure_swisstopo.py, run_2026-07-30T09-14-45Z
+            delivered_gsd_m: 0.1
+            preference: 1
+            discovery: {driver: stac_items, endpoint: "https://data.geo.admin.ch/api/stac/v0.9"}
+            transport:
+              driver: https
+              auth: none
+              host_pin: "data.geo.admin.ch"
+              # A metadata/route observation, NOT licence evidence - the STAC
+              # collection's "license":"proprietary" is not the instrument.
+              evidence: [ev_swisstopo_stac_proprietary_01]
+            # overview_fidelity MEASURED, not assumed, by probe run
+            # run_2026-07-30T09-14-45Z: level-0 (0.2 m) against a 2x
+            # area-average of full resolution, over a window snapped onto the
+            # overview pixel grid (so this is NOT the registration-error
+            # artefact Task 1 found on NAIP) - 33.50 dB (alpine_zermatt),
+            # 31.35 dB (urban_zurich), 29.07 dB (arable_seeland). The worst
+            # window falls below the 30 dB `lossy` floor, so the conservative
+            # route-level value is `unusable`: read this route at full
+            # resolution and area-downsample, never off its overviews. The
+            # 4x bandwidth saving is forfeited on measurement, not assumed
+            # away.
+            raster: {driver: cog, overview_fidelity: unusable}
 
 stratification_sources:
   - id: esa_worldcover

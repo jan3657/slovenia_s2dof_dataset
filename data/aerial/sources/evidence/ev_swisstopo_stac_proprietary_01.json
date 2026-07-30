@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_swisstopo_stac_proprietary_01",
+  "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10",
+  "quote": "It is not a restriction, and it is not a licence identity.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "cbaac20ad250dedceb9a3c3ebd3173a6543f4235157f5f685349d2d458e5933f",
+  "archived_path": "data/aerial/sources/evidence/ev_swisstopo_stac_proprietary_01.txt"
+}

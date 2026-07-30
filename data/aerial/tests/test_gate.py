@@ -254,11 +254,12 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     [("si_dof", "dof050")] alone, which was true only while si_dof/gurs_wms
     was the registry's single verified route. us_naip/naip_pc/pc_blob_cog is
     now verified_2026-07-30 against a live probe, so it joins the list.
-    Re-pointed again by Wave A Task 3 for de_niedersachsen/dop20/stac_cog,
-    verified_2026-07-30 against probe run_2026-07-30T09-05-13Z. The RULE this
-    test exists for is unchanged and is asserted directly as well as through
-    the enumeration: a `pending` route stays unusable however good its probe
-    record."""
+    Re-pointed again by Wave A Task 3 for de_niedersachsen/dop20/stac_cog
+    (probe run_2026-07-30T09-05-13Z) and Task 4 for
+    ch_swisstopo/swissimage_dop10/stac_cog (probe run_2026-07-30T09-14-45Z),
+    both verified_2026-07-30. The RULE this test exists for is unchanged and
+    is asserted directly as well as through the enumeration: a `pending`
+    route stays unusable however good its probe record."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -271,7 +272,8 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
                     route_probed=True))
 
     got = usable_products(reg, store, DEFAULT_USES)
-    assert sorted((s.id, p.id) for s, p in got) == [("de_niedersachsen", "dop20"),
+    assert sorted((s.id, p.id) for s, p in got) == [("ch_swisstopo", "swissimage_dop10"),
+                                                    ("de_niedersachsen", "dop20"),
                                                     ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 

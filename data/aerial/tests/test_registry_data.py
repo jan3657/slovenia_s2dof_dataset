@@ -35,11 +35,12 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    """Re-pointed by Wave A Task 3: `de_niedersachsen` joins the planned set.
-    The rule the test encodes - the shipped source list is exactly what was
-    planned, never a superset that grew by accident - is unchanged."""
+    """Re-pointed by Wave A Task 3 (`de_niedersachsen`) and Task 4
+    (`ch_swisstopo`). The rule the test encodes - the shipped source list is
+    exactly what was planned, never a superset that grew by accident - is
+    unchanged."""
     assert {s.id for s in registry.sources} == {
-        "us_naip", "si_dof", "at_basemap", "de_niedersachsen"}
+        "us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -316,3 +317,127 @@ def test_the_niedersachsen_overview_fidelity_is_the_measured_value_not_unknown(r
     prod = next(p for p in ni.products if p.id == "dop20")
     route = next(r for r in prod.access_routes if r.id == "stac_cog")
     assert route.raster.overview_fidelity == "lossy"
+
+
+# --- Wave A, Task 4: swisstopo SWISSIMAGE 10 cm ------------------------------
+
+def test_swisstopo_licence_is_the_statutory_instrument_not_creative_commons(registry):
+    """Design §6.5: instruments are recorded verbatim and never upgraded.
+    swisstopo's is a Swiss statutory open-data licence, and the STAC
+    "license":"proprietary" field is a metadata artefact, not an identity."""
+    lic = registry.licences["ch_swisstopo_free_geodata"]
+    assert lic.spdx is None
+    assert "Creative Commons" not in lic.instrument
+    assert "proprietary" not in lic.instrument.lower()
+    assert lic.attribution.required is True
+    assert "swisstopo" in (lic.attribution.string or "")
+
+
+def test_swisstopo_rights_cite_the_swisstopo_instrument_and_nothing_else(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["ch_swisstopo_free_geodata"]
+    for name, right in lic.rights.items():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_swisstopo_ogd_01"], name
+    assert ev.load("ev_swisstopo_ogd_01").quote in lic_store.load(lic.snapshot_id).text
+
+
+def test_the_swisstopo_grant_evidence_actually_grants_commercial_use_and_redistribution(stores):
+    """The `allow` on train_commercial and redistribute_pixels_* rests on this
+    one archived sentence; if the archive ever stops containing it verbatim,
+    the permission stops being backed. Checked here rather than assumed from
+    the licence's name."""
+    _, ev = stores
+    rec = ev.load("ev_swisstopo_ogd_01")
+    assert rec.archived_path
+    raw = Path(rec.archived_path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == rec.sha256
+    text = raw.decode("utf-8")
+    assert rec.quote in text
+    assert "used commercially" in rec.quote
+    assert "distributed and made accessible" in rec.quote
+
+
+def test_the_stac_proprietary_field_is_evidenced_separately_from_the_licence(registry, stores):
+    """The "license":"proprietary" observation is real and worth recording,
+    but it is a transport/metadata note - it must never appear as evidence for
+    a rights `allow`, which is what would silently turn a STAC field into a
+    licence identity."""
+    _, ev = stores
+    rec = ev.load("ev_swisstopo_stac_proprietary_01")
+    raw = Path(rec.archived_path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == rec.sha256
+    assert rec.quote in raw.decode("utf-8")
+    lic = registry.licences["ch_swisstopo_free_geodata"]
+    for name, right in lic.rights.items():
+        assert "ev_swisstopo_stac_proprietary_01" not in right.evidence, name
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    route = next(r for p in ch.products for r in p.access_routes if r.id == "stac_cog")
+    assert route.transport.evidence == ["ev_swisstopo_stac_proprietary_01"]
+
+
+def test_swisstopo_is_admitted_only_because_v13_removed_the_gsd_floor(registry):
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    prod = next(p for p in ch.products if p.id == "swissimage_dop10")
+    assert prod.native_gsd_m.min == 0.1 and prod.native_gsd_m.max == 0.1
+    assert prod.native_gsd_m.max <= 1.0
+    assert ch.block == "si_neighbours"
+
+
+def test_swisstopo_route_is_the_native_cog_not_the_web_mercator_tarball(registry):
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    route = next(r for p in ch.products for r in p.access_routes if r.id == "stac_cog")
+    assert route.rendered is False
+    assert route.discovery.driver == "stac_items"
+    assert route.discovery.endpoint == "https://data.geo.admin.ch/api/stac/v0.9"
+    assert route.raster.driver == "cog"
+    assert route.transport.auth == "none"
+    assert "swissimage-dop10" in (ch.notes or "")
+
+
+def test_swisstopo_acquisition_precision_is_year_not_day(registry):
+    """Every item reports datetime YYYY-01-01T00:00:00Z - a year-start
+    sentinel, not a flight day. Declaring `day` would let §8 season quotas be
+    computed from a fabricated date."""
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    prod = next(p for p in ch.products if p.id == "swissimage_dop10")
+    assert prod.acquisition.precision == "year"
+    assert prod.acquisition.level == "asset"
+
+
+def test_swisstopo_is_release_ready(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    prod = next(p for p in ch.products if p.id == "swissimage_dop10")
+    assert next(r for r in prod.access_routes
+                if r.id == "stac_cog").verification == "verified_2026-07-30"
+    res = release_ready(registry, ch, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+
+
+def test_swisstopo_route_is_not_an_upsample(registry):
+    """delivered 0.1 m == native 0.1 m; _upsample_reason must stay silent."""
+    from data.aerial.gate import _upsample_reason
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    prod = next(p for p in ch.products if p.id == "swissimage_dop10")
+    for route in prod.access_routes:
+        assert _upsample_reason(route, prod) is None
+
+
+def test_the_swisstopo_overview_fidelity_is_the_measured_value_and_it_is_bad(registry):
+    """Design §8.2: measured per route, never assumed - and the measurement is
+    recorded even when it costs a 4x bandwidth saving. Probe
+    run_2026-07-30T09-14-45Z compared level-0 (0.2 m) against a 2x
+    area-average of full resolution over a window SNAPPED onto the overview
+    pixel grid (so this is not the registration-error artefact Task 1 found):
+    33.50 dB (alpine_zermatt), 31.35 dB (urban_zurich), 29.07 dB
+    (arable_seeland). The worst window falls below the 30 dB `lossy` floor, so
+    the conservative route-level classification is `unusable` and overview
+    reads must not be taken on this route."""
+    ch = next(s for s in registry.sources if s.id == "ch_swisstopo")
+    prod = next(p for p in ch.products if p.id == "swissimage_dop10")
+    route = next(r for r in prod.access_routes if r.id == "stac_cog")
+    assert route.raster.overview_fidelity == "unusable"

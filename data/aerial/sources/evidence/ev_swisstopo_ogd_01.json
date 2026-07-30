@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_swisstopo_ogd_01",
+  "url": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+  "quote": "The free geodata and geoservices of swisstopo may be used, distributed and made accessible. Furthermore, they may be enriched and processed and also used commercially.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "082a5fc87b8d1abbe751a5e6767cb4046d7fa85e12ec77d3167cdfabc63a4eba",
+  "archived_path": "data/aerial/sources/licences/ch_swisstopo_free_geodata@2026-07-30.txt"
+}
