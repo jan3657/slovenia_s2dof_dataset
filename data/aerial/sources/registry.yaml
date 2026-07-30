@@ -363,7 +363,14 @@ licences:
         Clause 3 requires modified data to be marked as modified; we derive
         region labels from the polygons, so the change note is mandatory.
     rights:
-      train_research:             {decision: allow, evidence: [ev_bkg_vg250_free_01], reviewed_on: "2026-07-30"}
+      # Cites the INSTRUMENT, like its four siblings. It previously cited
+      # ev_bkg_vg250_free_01, which quotes the BKG product page ("Die Daten
+      # werden geldleistungsfrei ... zur Verfuegung gestellt") - that binds
+      # VG250 to dl-de/by-2.0 but is not the text that GRANTS the right, and
+      # is not a substring of this licence's archived instrument. Same class
+      # of error a Phase 0 review caught when Austria's rights cited a
+      # watermark probe. The binding evidence stays cited on the source.
+      train_research:             {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
       train_commercial:           {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
       redistribute_pixels_source: {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
       redistribute_pixels_crops:  {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
