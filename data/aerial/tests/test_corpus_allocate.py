@@ -234,3 +234,158 @@ def test_admit_refuses_a_blocked_candidate():
     ledger.admit(C(crop_id="a", tile_id="t1", spatial_cell_id="c1"))
     with pytest.raises(ValueError, match="min_separation"):
         ledger.admit(C(crop_id="b", tile_id="t2", spatial_cell_id="c2"))
+
+
+# --- fill and shortfall -------------------------------------------------
+from data.aerial.corpus.allocate import QuotaCell, allocate
+
+
+@dataclass(frozen=True)
+class Cov:
+    usable: bool = True
+    is_transition: bool = False
+
+
+@dataclass(frozen=True)
+class Sc:
+    primary_family: str = "agriculture"
+    disputed: bool = False
+
+
+def pool(n, *, block="naip", family="agriculture", step_m=3_000.0,
+         transition=False, **over):
+    """`n` candidates on a 20-wide grid `step_m` apart, quality descending."""
+    cands, cover, scene = [], {}, {}
+    for i in range(n):
+        cid = f"{block}_{family}_{i:04d}"
+        lat = 46.0 + (i // 20) * step_m / _M_PER_DEG
+        lon = 15.0 + (i % 20) * step_m / (_M_PER_DEG * math.cos(math.radians(46.0)))
+        cands.append(C(crop_id=cid, block=block, centroid_lonlat=(lon, lat),
+                       tile_id=f"{block}_{family}_tile{i // 4}",
+                       spatial_cell_id=f"{block}_{family}_cell{i // 8}",
+                       quality_score=1.0 - i / (10.0 * n), **over))
+        cover[cid] = Cov(is_transition=transition)
+        scene[cid] = Sc(primary_family=family)
+    return cands, cover, scene
+
+
+def merge(*pools):
+    cands, cover, scene = [], {}, {}
+    for cc, cv, sc in pools:
+        cands.extend(cc)
+        cover.update(cv)
+        scene.update(sc)
+    return cands, cover, scene
+
+
+def quotas(targets):
+    return tuple(QuotaCell(b, f, t) for (b, f), t in targets.items())
+
+
+def test_a_cell_fills_in_quality_order():
+    cands, cover, scene = pool(20)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 5}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert len(res.selected) == 5
+    assert res.selected == tuple(sorted(c.crop_id for c in cands[:5]))
+
+
+def test_ineligible_crops_are_excluded_with_a_reason():
+    cands, cover, scene = pool(6)
+    scene[cands[0].crop_id] = Sc(disputed=True)
+    cands[1] = replace(cands[1], qc_status="reject_cloud")
+    cands[2] = replace(cands[2], dedup_survivor=False)
+    cover[cands[3].crop_id] = Cov(usable=False)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.excluded[cands[0].crop_id] == "family_disputed"
+    assert res.excluded[cands[1].crop_id] == "qc:reject_cloud"
+    assert res.excluded[cands[2].crop_id] == "dedup_non_survivor"
+    assert res.excluded[cands[3].crop_id] == "cover_incomplete"
+    assert len(res.selected) == 2
+
+
+def test_the_shortfall_report_names_the_binding_cap_and_counts_it():
+    cands, cover, scene = pool(40)
+    cands = [replace(c, tile_id="one_tile") for c in cands]
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 20}),
+                   family_shares=FAMILY_SHARES,
+                   caps=replace(LOOSE, per_source_tile=4))
+    cell = res.cells[0]
+    assert cell.filled == 4
+    assert cell.deficit == 16
+    assert cell.binding_caps == ("source_tile",)
+    assert dict(cell.rejections)["source_tile"] == 36
+    assert res.shortfall_cells == (cell,)
+
+
+def test_an_exhausted_pool_is_reported_without_a_cap():
+    cands, cover, scene = pool(3)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.cells[0].deficit == 7
+    assert res.cells[0].eligible == 3
+    assert res.cells[0].eligible_exhausted is True
+    assert res.cells[0].rejections == ()
+
+
+def test_a_shortfall_is_reapportioned_inside_its_block_only():
+    """Design D6 step 3: a scene shortfall must never move the block shares."""
+    cands, cover, scene = merge(
+        pool(2, block="naip", family="agriculture"),
+        pool(40, block="naip", family="forest"),
+        pool(40, block="eu_rest", family="agriculture"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10,
+                                  ("naip", "forest"): 10,
+                                  ("eu_rest", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    by = {(c.block, c.family): c for c in res.cells}
+    assert by[("naip", "agriculture")].filled == 2
+    assert by[("naip", "forest")].filled == 18
+    assert by[("naip", "forest")].absorbed == 8
+    assert by[("eu_rest", "agriculture")].filled == 10
+    assert by[("eu_rest", "agriculture")].absorbed == 0
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["naip"].filled == 20
+    assert blocks["naip"].deficit == 0
+
+
+def test_a_block_that_cannot_be_filled_reports_a_block_deficit():
+    cands, cover, scene = pool(3, block="southern", family="agriculture")
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["southern"].target == 10
+    assert blocks["southern"].filled == 3
+    assert blocks["southern"].deficit == 7
+
+
+def test_allocation_is_deterministic_and_seed_sensitive():
+    cands, cover, scene = pool(20)
+    cands = [replace(c, quality_score=0.5) for c in cands]
+    kw = dict(cover=cover, scene=scene,
+              quotas=quotas({("naip", "agriculture"): 5}),
+              family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert allocate(cands, seed="one", **kw).selected == \
+        allocate(cands, seed="one", **kw).selected
+    assert allocate(cands, seed="one", **kw).selected != \
+        allocate(cands, seed="two", **kw).selected
+
+
+def test_every_selected_crop_is_recorded_against_its_cell():
+    cands, cover, scene = merge(pool(6, family="agriculture"),
+                                pool(6, family="forest"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 3,
+                                  ("naip", "forest"): 3}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert sorted(cid for ids in res.by_cell.values() for cid in ids) == \
+        list(res.selected)
+    assert len(res.by_cell[("naip", "agriculture")]) == 3
+    assert len(res.by_cell[("naip", "forest")]) == 3
