@@ -505,3 +505,67 @@ z19 only) is unaffected. No version bump. Revisit only with a multi-stack z17 su
 Follow-up recorded: `measure_austria.py` still passes one tile per level/AOI, so it now
 correctly records those levels as unmeasured rather than clean. It must be switched to
 stacks before any rendered route is certified.
+
+## 2026-07-30 — Wave A complete. All four blocks have a credential-free release_ready product.
+
+**681 passing** (from 383 at the start of the day). Registry: 10 licences, 9 sources,
+8 release_ready products, every one reachable with **no credential and no cost**.
+
+| block | release_ready products |
+|---|---|
+| si_neighbours | si_dof/dof050, ch_swisstopo/swissimage_dop10, it_fvg/trueorto_1720 |
+| eu_rest | de_niedersachsen/dop20, es_pnoa/pnoa_ma, nl_pdok/ortho25 |
+| naip | us_naip/naip_pc |
+| southern | nz_linz/nz_imagery |
+
+Every route carries a real probe record written *before* any `verified_` flip, and
+`compute_route_probed` is derived, never trusted from the registry.
+
+**Merge method.** Branch-at-a-time merges, not commit-by-commit cherry-picks: the seven
+source tasks all append to `registry.yaml`, `test_gate.py` and `test_registry_data.py`, so
+sequential picking re-conflicts on every commit. One caution learned the hard way: a naive
+union of the YAML silently strips the shared `redistribute_model_outputs` /
+`redistribute_weights` trailer from the HEAD-side licence, which the strict schema then
+rejects as missing rights. Each side must be closed explicitly, and the result validated by
+loading the registry rather than by trusting the merge. A regex-based resolution of the test
+docstrings also mangled one into a syntax error - repaired by hand. Automated conflict
+resolution is fine for list/set literals and wrong for prose.
+
+**Findings the implementers produced by measuring rather than trusting the plan:**
+- NAIP: the plan's overview-fidelity block measured *window registration error*, not
+  fidelity - 27.28 dB "unusable" on a file scoring 44.47 dB once the window is snapped to
+  the overview grid. Uncorrected this would have downgraded the corpus's largest source.
+- NAIP season skew re-measured rather than inherited: **61% Jun-Aug over 525 items**, not the
+  64%/440 figure I had quoted.
+- swisstopo overview fidelity **29.07 dB** at one of three AOIs on a properly snapped window,
+  below the 30 dB floor, so the route is recorded `overview_fidelity: unusable` and reads at
+  native 0.1 m. The threshold did its job; it was not nudged. Possibly vintage-dependent (the
+  failing AOI is the 2018 one of 2017/2018/2019).
+- ES PNOA declares its CRS list only on the ROOT WMS Layer, relying on inheritance - the
+  plan's discovery check could never have passed.
+- **The blank-image trap nearly survived again**: a near-blank PNOA response (std 0.50, mean
+  254.5) *passes* `check_pixel_semantics`. The blank guard now fails the gating check itself
+  rather than reporting beside it.
+- NZ licensors: **37 across 436 collections**, not 29, and LINZ is itself licensor for only
+  279 - so blanket "LINZ" attribution is wrong for 157 collections.
+- NZ reads are **3 bands**, not 4: `split_footprint` folds the alpha band into `valid`.
+- SI `nomenkla` is **ignored by the server** - `"ZZZZZ"` returns D0642's byte-identical body.
+  Pixels are addressed by bbox alone. Recorded as `sheet_addressing_note`; it matters because
+  the re-fetch record must not imply the sheet name is the addressing key.
+- `it_fvg` is genuinely **dateless** (fails non-gating `metadata_completeness`), so every FVG
+  crop is season `unknown`. Its licence binding is catalogue-level, not in-band - weaker than
+  Niedersachsen's, recorded as such and needing explicit reviewer acceptance.
+
+**Two driver defects found by using the drivers, fixed here:**
+- `StacStaticDiscovery` capped the walk by slicing child links in catalog order *before* the
+  bbox test, so with 823 children and a cap of 40 coverage was an accident of link ordering
+  and an AOI served by collection 500 returned nothing. The cap now bounds *matching*
+  collections and the walk reports `children_total / examined / matched / cap_reached /
+  unexamined` (`27b1fa3`).
+- The same driver re-walked the whole catalog on every `search()`: ~620 collection fetches,
+  ~20 minutes on nz-imagery, which aborted a probe run once. Now memoised per instance
+  (`0aca6c2`).
+
+**Open, recorded, not lost:** `measure_austria.py` still samples one tile per level/AOI, so
+it now correctly records those levels as *unmeasured* rather than clean - it must move to
+stacks before any rendered route is certified.
