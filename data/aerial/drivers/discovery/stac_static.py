@@ -121,13 +121,26 @@ class StacStaticDiscovery:
         # the coverage report so a truncated walk is never mistaken for a
         # complete one.
         self.last_walk_stats: dict = {}
+        # A static catalog is immutable for the life of a run, but
+        # selected_collections re-walked it on every call: one search per AOI
+        # cost ~620 collection fetches each time (~20 min, measured on
+        # nz-imagery, which has 823 children). Memoise per instance.
+        self._doc_cache: dict[str, dict] = {}
+        self._child_url_cache: list[str] | None = None
 
-    def _get_json(self, url: str) -> dict:
+    def _fetch_json(self, url: str) -> dict:
         resp = requests.get(url, timeout=60, verify=certifi.where())
         resp.raise_for_status()
         return resp.json()
 
+    def _get_json(self, url: str) -> dict:
+        if url not in self._doc_cache:
+            self._doc_cache[url] = self._fetch_json(url)
+        return self._doc_cache[url]
+
     def _child_urls(self) -> list[str]:
+        if self._child_url_cache is not None:
+            return self._child_url_cache
         catalog = self._get_json(self.endpoint)
         urls = []
         for link in catalog.get("links", []):
@@ -137,6 +150,7 @@ class StacStaticDiscovery:
             if self.href_prefixes and not any(p in href for p in self.href_prefixes):
                 continue
             urls.append(resolve_href(self.endpoint, href))
+        self._child_url_cache = urls
         return urls
 
     def selected_collections(self, aoi_wgs84) -> list[tuple[str, dict]]:

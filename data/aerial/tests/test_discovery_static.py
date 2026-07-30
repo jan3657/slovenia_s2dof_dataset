@@ -47,3 +47,33 @@ def test_walk_reports_what_the_cap_dropped(monkeypatch):
     assert stats["cap_reached"] is True
     assert stats["children_total"] == 10
     assert stats["examined"] == 4
+
+
+def test_catalog_and_collection_documents_are_fetched_once(monkeypatch):
+    """selected_collections re-walked the whole catalog on every call, so an
+    ingest doing one search per AOI paid ~620 collection fetches each time
+    (~20 minutes, measured on nz-imagery). The documents are immutable for
+    the life of a run; fetch each at most once."""
+    from data.aerial.drivers.discovery.stac_static import StacStaticDiscovery
+
+    near = {"type": "Collection", "gsd": 0.3,
+            "extent": {"spatial": {"bbox": [[174.0, -41.5, 175.0, -40.5]]}}}
+    catalog = {"type": "Catalog", "links": [
+        {"rel": "child", "href": f"./c{i}/collection.json"} for i in range(5)]}
+    docs = {f"https://x/c{i}/collection.json": near for i in range(5)}
+    calls: list[str] = []
+
+    d = StacStaticDiscovery(endpoint="https://x/catalog.json", max_collections=5)
+
+    def counting(url):
+        calls.append(url)
+        return catalog if url == "https://x/catalog.json" else docs[url]
+
+    # Patch the NETWORK layer, not the caching wrapper above it - patching
+    # _get_json would replace the very cache under test.
+    monkeypatch.setattr(d, "_fetch_json", counting)
+    aoi = (174.2, -41.4, 174.9, -40.6)
+    d.selected_collections(aoi)
+    d.selected_collections(aoi)
+    d.selected_collections((174.3, -41.3, 174.8, -40.7))
+    assert len(calls) == len(set(calls)) == 6, f"refetched: {calls}"
