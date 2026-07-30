@@ -40,12 +40,16 @@ Copied verbatim from the authorities. Every task's requirements implicitly inclu
 | `data/aerial/corpus/lattice.py` | crop / spatial-cell / split-block lattices, reversible ids. Pure, no I/O, no network. |
 | `data/aerial/corpus/candidate.py` | the `CropCandidate` boundary record, its invariants, its Parquet schema and round-trip |
 | `data/aerial/corpus/attribution.py` | provider, survey id, administrative region — resolved or fail-closed, never invented |
+| `data/aerial/corpus/boundaries.py` | the two admin boundary layers behind the centroid lookup (Natural Earth, plus BKG Kreise for Germany) |
 | `data/aerial/corpus/plan_pool.py` | gate-filtered, seeded, cap-respecting candidate pool |
-| `data/aerial/corpus/fetch.py` | one crop: native read → 1.0 m target grid → PNG + re-fetch record; plus the resumable parallel driver |
+| `data/aerial/corpus/fetch.py` | one crop: native read → 1.0 m target grid → PNG + re-fetch record; plus the tile-grouped resumable parallel driver |
+| `data/aerial/corpus/tile_cache.py` | byte-bounded single-flight LRU of whole-tile reads, and native-window slicing |
 | `data/aerial/corpus/qc.py` | parent §9 rejection checks and `quality_score` |
 | `data/aerial/corpus/dedup.py` | geographic then perceptual dedup, first-wins survivor |
 | `data/aerial/corpus/ingest.py` | end-to-end wiring, writes `candidates.parquet` |
 | `data/aerial/gate.py` (modify) | add `selectable_routes` so pool route choice cannot drift from `release_ready` |
+| `scripts/fetch_admin_boundaries.py` | download, checksum, normalise and licence-archive the boundary layers |
+| `data/aerial/sources/registry.yaml` (modify) | register both boundary layers under `stratification_sources` with their licences |
 
 Test files, one per module: `data/aerial/tests/test_corpus_{lattice,candidate,attribution,plan_pool,fetch,qc,dedup,ingest}.py`, plus additions to `data/aerial/tests/test_gate.py`.
 
@@ -58,8 +62,10 @@ Three chains can run at once. Within a chain, order is mandatory.
 - **Chain C (dedup):** 10 → 11. Both import `candidate.CropCandidate`, so the chain starts after Task 2.
 - **Tasks 3 and 4 are independent of every other task** and of each other — **parallel-safe**, but Task 5 needs both.
 - Task 12 requires all of 1–11.
+- **Task 13 (tile grouping + whole-file cache)** requires 6, 7 and 12 — it modifies `fetch.py` and adds one line to `ingest.py`'s report. Independent of chains B and C.
+- **Task 14 (admin boundary layer)** requires only Task 3's `attribution` API and Task 12's `ingest.run_ingest` signature. It is otherwise **parallel-safe with everything**, including chain A — but Tasks 5 and 12 pool zero crops for the six sources without a region field until it lands, so run it early if you want a non-empty European pool while developing.
 
-Parallel-safe starting set: **1, 3, 4, 8**. After Task 1: **2**. After Task 2: **5** (once 3 and 4 are done) and **10**.
+Parallel-safe starting set: **1, 3, 4, 8**. After Task 1: **2**. After Task 2: **5** (once 3 and 4 are done), **10**, and **14** (once 3 is done). After Task 12: **13**.
 
 ---
 
@@ -913,7 +919,7 @@ So the centroid point-in-polygon path is the primary mechanism, not a garnish: i
 
 **Interfaces:**
 - Consumes: `data.aerial.types.SourceTile`.
-- Produces: `UnknownProviderError`, `AdminRegionUnresolvedError`, `PROVIDER_BY_SOURCE`, `provider_for(source_id) -> str`, `AdminRegionResolver` (Protocol with `region_for(tile, centroid_lonlat) -> str | None`), `TileIdPatternRegion(pattern)`, `StacPropertyRegion(property_name)`, `CentroidRegion(features, property_name)`, `load_admin_boundaries(path, property_name) -> CentroidRegion`, `REQUIRED_GRANULARITY`, `ADMIN_DECODERS: dict[str, AdminRegionResolver]`, `admin_region_for(source_id, tile, centroid_lonlat, *, country, boundaries=None) -> str`, `survey_id_for(product_id, admin_region, acquired_start) -> str`.
+- Produces: `UnknownProviderError`, `AdminRegionUnresolvedError`, `PROVIDER_BY_SOURCE`, `provider_for(source_id) -> str`, `AdminRegionResolver` (Protocol with `region_for(tile, centroid_lonlat) -> str | None`), `TileIdPatternRegion(pattern)`, `StacPropertyRegion(property_name)`, `CentroidRegion(features, property_name)`, `load_admin_boundaries(path, property_name) -> CentroidRegion`, `REQUIRED_GRANULARITY`, `ADMIN_DECODERS: dict[str, AdminRegionResolver]`, `admin_region_for(source_id, tile, centroid_lonlat, *, country, boundaries: AdminRegionResolver | None = None) -> str`, `survey_id_for(product_id, admin_region, acquired_start) -> str`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1282,7 +1288,7 @@ ADMIN_DECODERS: dict[str, AdminRegionResolver] = {
 
 def admin_region_for(source_id: str, tile: SourceTile,
                      centroid_lonlat: tuple[float, float], *, country: str,
-                     boundaries: CentroidRegion | None = None) -> str:
+                     boundaries: AdminRegionResolver | None = None) -> str:
     """`<country>-<sub-national unit>`.
 
     Tries the source's own decode first, then the centroid boundary layer.
@@ -2184,14 +2190,14 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `python -m pytest data/aerial/tests/test_corpus_plan_pool.py -q`
-Expected: PASS, 21 passed.
+Expected: PASS, 22 passed.
 
 If `test_source_tile_cap_is_four` reports fewer than 24 entries, the cause is the survey/region cap binding first (all six tiles share one survey when their dates match). The fixture gives every tile the same date deliberately; with `targets={"si_neighbours": 1000}` the fraction caps are 500/150/200 and cannot bind before 24. Do not relax a cap to make a test pass — re-read the arithmetic.
 
 - [ ] **Step 5: Run the full suite**
 
 Run: `python -m pytest data/aerial -q`
-Expected: all pass, total up 21.
+Expected: all pass, total up 22.
 
 - [ ] **Step 6: Commit**
 
@@ -5005,12 +5011,1576 @@ git commit -m "corpus: end-to-end ingest to candidates.parquet with a full rejec
 
 ---
 
+### Task 13: Group work by source tile, and cache whole-file reads
+
+`GeoTiffFileRaster` (Wave A Task 8, commit `51cbaaa`) is a **whole-file** driver: every `read_native` downloads the entire source sheet whatever window it is asked for. Slovenia's native route returns a **113 MB** GeoTIFF per sheet, and a sheet covers 6.75 km² ≈ **6 crops**. Task 7's `fetch_pool` dispatches one work item per crop, so it would refetch that sheet once per crop — roughly **1 TB of redundant transfer for ~19 GB of real data** on the `si_neighbours` block alone.
+
+Two mechanisms, in this order of importance:
+
+1. **Order the work by source tile.** `fetch_pool` groups entries by tile key and submits one work item per *group*, so every crop from one tile is cut from a single read. Because `lattice.crop_cells_within` only ever emits cells fully inside one tile, each crop belongs to exactly one tile, so grouping alone makes "one fetch per tile" a guarantee rather than a cache-timing gamble.
+2. **A byte-bounded LRU cache with single-flight**, keyed on the tile, for the cases grouping cannot cover: a resumed run, a second product or route over the same sheet, and any caller using `fetch_crop` directly.
+
+The cache lives in the fetch loop and dispatches on `raster.name`, which the `RasterDriver` protocol already requires. No driver learns about it, and range-read drivers (`cog`, `wms_getmap`, `wmts_tile`) are never routed through it — they already fetch only the window, and forcing a whole-sheet read on them would make things worse, not better.
+
+**The byte bound is `DEFAULT_CACHE_BYTES = 2 GiB`, and it counts DECODED bytes** (`pixels.nbytes + valid.nbytes`), not download bytes, because decoded arrays are what occupy RAM. Justification: one SI DOF sheet is 6.75 km² at 0.5 m = 27.0 Mpx, which decodes to 81 MB of `uint8` RGB plus a 27 MB `bool` valid mask ≈ **108 MB resident**. At `DEFAULT_WORKERS = 8` at most eight sheets are being cut from at once ≈ **0.85 GiB**. 2 GiB leaves room for roughly ten further resident sheets, so a worker starting its next tile never evicts a sheet another worker is still cutting from, while staying well inside an 8 GB node's budget alongside numpy's own working buffers. An entry count would be meaningless here: 8 entries is 0.85 GiB of DOF sheets but under 2 MB of small WMS tiles.
+
+**Files:**
+- Create: `data/aerial/corpus/tile_cache.py`
+- Modify: `data/aerial/corpus/fetch.py` (`fetch_crop` gains `tile_cache`; `fetch_pool` groups by tile; `FETCH_REJECT_REASONS` gains `tile_window_error`; `FetchReport` gains `cache_stats`)
+- Modify: `data/aerial/corpus/ingest.py` (`write_ingest_report` publishes `cache_stats`)
+- Test: `data/aerial/tests/test_corpus_tile_cache.py`, plus additions to `data/aerial/tests/test_corpus_fetch.py`
+
+**Interfaces:**
+- Consumes: `types.NativeRead`, `NativeRequest`, `Provenance`.
+- Produces: `DEFAULT_CACHE_BYTES = 2 * 1024**3`, `TileWindowError`, `CacheStats`, `NativeReadCache(max_bytes=DEFAULT_CACHE_BYTES)` with `.get_or_load(key, loader)`, `.discard(key)`, `.stats`, `window_native_read(read, bbox) -> NativeRead`, `WHOLE_FILE_RASTER_DRIVERS`, `tile_cache_key(entry) -> str`.
+
+- [ ] **Step 1: Write the failing test for the cache and the windowing**
+
+Create `data/aerial/tests/test_corpus_tile_cache.py`:
+
+```python
+"""Byte-bounded, single-flight tile cache and native-window slicing.
+
+    python -m pytest data/aerial/tests/test_corpus_tile_cache.py -v
+"""
+from __future__ import annotations
+
+import threading
+
+import numpy as np
+import pytest
+
+from data.aerial.corpus.tile_cache import (
+    DEFAULT_CACHE_BYTES, WHOLE_FILE_RASTER_DRIVERS, NativeReadCache, TileWindowError,
+    window_native_read,
+)
+from data.aerial.types import NativeRead, Provenance, Radiometry
+
+
+def _read(n=64, origin=(460_800.0, 101_376.0), gsd=1.0, fill=7):
+    pixels = np.full((n, n, 3), fill, np.uint8)
+    pixels[:, :, 0] = np.arange(n, dtype=np.uint8)[None, :]
+    valid = np.ones((n, n), bool)
+    rad = Radiometry(dtype="uint8", bit_depth=8, nodata=None,
+                     band_order=("R", "G", "B"), colour_space="sRGB",
+                     scale=(1.0,) * 3, offset=(0.0,) * 3, codec="deflate")
+    prov = Provenance(source_id="si_dof", product_id="dof050", route_id="native",
+                      tile_id="D0510", native_window=(0, 0, n, n), level=None,
+                      transform=(gsd, 0.0, origin[0], 0.0, -gsd, origin[1]),
+                      crs="EPSG:3794", source_file_sha256="b" * 64,
+                      licence_ref="lic@2026-07-29", route_rendered=False,
+                      delivered_gsd_m=gsd)
+    return NativeRead(pixels=pixels, valid=valid, radiometry=rad, provenance=prov)
+
+
+def _nbytes(read):
+    return read.pixels.nbytes + read.valid.nbytes
+
+
+# ── constants ─────────────────────────────────────────────────────────────────
+def test_the_byte_bound_is_two_gibibytes():
+    assert DEFAULT_CACHE_BYTES == 2 * 1024 ** 3
+
+
+def test_range_read_drivers_are_not_whole_file():
+    assert "cog" not in WHOLE_FILE_RASTER_DRIVERS
+    assert "wms_getmap" not in WHOLE_FILE_RASTER_DRIVERS
+    assert "wmts_tile" not in WHOLE_FILE_RASTER_DRIVERS
+    assert "geotiff" in WHOLE_FILE_RASTER_DRIVERS
+
+
+# ── windowing ─────────────────────────────────────────────────────────────────
+def test_window_slices_the_requested_ground():
+    whole = _read(n=64)
+    # rows 8..24 from the top, columns 16..48
+    bbox = (460_800.0 + 16.0, 101_376.0 - 24.0, 460_800.0 + 48.0, 101_376.0 - 8.0)
+    cut = window_native_read(whole, bbox)
+    assert cut.pixels.shape == (16, 32, 3)
+    assert np.array_equal(cut.pixels, whole.pixels[8:24, 16:48, :])
+    assert np.array_equal(cut.valid, whole.valid[8:24, 16:48])
+
+
+def test_window_rewrites_the_transform_and_the_native_window():
+    whole = _read(n=64)
+    bbox = (460_800.0 + 16.0, 101_376.0 - 24.0, 460_800.0 + 48.0, 101_376.0 - 8.0)
+    cut = window_native_read(whole, bbox)
+    assert cut.provenance.transform == (1.0, 0.0, 460_816.0, 0.0, -1.0, 101_368.0)
+    assert cut.provenance.native_window == (16, 8, 32, 16)
+    assert cut.provenance.source_file_sha256 == "b" * 64   # still the same file
+
+
+def test_window_keeps_the_radiometry_of_the_whole_read():
+    whole = _read()
+    cut = window_native_read(whole, (460_800.0, 101_312.0, 460_832.0, 101_376.0))
+    assert cut.radiometry == whole.radiometry
+
+
+def test_window_refuses_a_rotated_transform():
+    whole = _read()
+    rotated = whole.provenance.__class__(
+        **{**whole.provenance.__dict__, "transform": (1.0, 0.3, 0.0, 0.2, -1.0, 0.0)})
+    read = NativeRead(pixels=whole.pixels, valid=whole.valid,
+                      radiometry=whole.radiometry, provenance=rotated)
+    with pytest.raises(TileWindowError, match="rotated"):
+        window_native_read(read, (0.0, 0.0, 8.0, 8.0))
+
+
+def test_window_refuses_ground_outside_the_read():
+    whole = _read(n=64)
+    with pytest.raises(TileWindowError, match="outside"):
+        window_native_read(whole, (500_000.0, 0.0, 500_064.0, 64.0))
+
+
+# ── cache ─────────────────────────────────────────────────────────────────────
+def test_a_second_get_is_a_hit_and_does_not_call_the_loader():
+    cache = NativeReadCache(max_bytes=DEFAULT_CACHE_BYTES)
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return _read()
+
+    a = cache.get_or_load("k", loader)
+    b = cache.get_or_load("k", loader)
+    assert a is b
+    assert len(calls) == 1
+    assert cache.stats.hits == 1 and cache.stats.misses == 1
+
+
+def test_eviction_is_by_bytes_and_actually_evicts():
+    one = _nbytes(_read(n=64))
+    cache = NativeReadCache(max_bytes=2 * one + 1)
+    for key in ("a", "b", "c"):
+        cache.get_or_load(key, lambda: _read(n=64))
+    assert cache.stats.evictions >= 1
+    assert cache.stats.bytes_held <= 2 * one + 1
+
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return _read(n=64)
+
+    cache.get_or_load("a", loader)          # 'a' was the least recent -> evicted
+    assert calls == [1]
+
+
+def test_a_hit_refreshes_recency():
+    one = _nbytes(_read(n=64))
+    cache = NativeReadCache(max_bytes=2 * one + 1)
+    cache.get_or_load("a", lambda: _read(n=64))
+    cache.get_or_load("b", lambda: _read(n=64))
+    cache.get_or_load("a", lambda: _read(n=64))   # 'a' becomes most recent
+    cache.get_or_load("c", lambda: _read(n=64))   # evicts 'b', not 'a'
+    calls = []
+    cache.get_or_load("a", lambda: calls.append(1) or _read(n=64))
+    assert calls == []
+
+
+def test_an_object_larger_than_the_bound_is_returned_but_not_stored():
+    cache = NativeReadCache(max_bytes=1024)
+    got = cache.get_or_load("big", lambda: _read(n=64))
+    assert got.pixels.shape == (64, 64, 3)
+    assert cache.stats.bytes_held == 0
+    assert cache.stats.oversized == 1
+
+
+def test_discard_frees_the_entry():
+    cache = NativeReadCache(max_bytes=DEFAULT_CACHE_BYTES)
+    cache.get_or_load("k", lambda: _read())
+    assert cache.stats.bytes_held > 0
+    cache.discard("k")
+    assert cache.stats.bytes_held == 0
+
+
+def test_single_flight_loads_a_key_once_under_concurrency():
+    """Two workers hitting one cold key must not both download the sheet."""
+    cache = NativeReadCache(max_bytes=DEFAULT_CACHE_BYTES)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow_loader():
+        calls.append(1)
+        started.set()
+        assert release.wait(timeout=5.0)
+        return _read()
+
+    results = {}
+
+    def worker(name):
+        results[name] = cache.get_or_load("k", slow_loader)
+
+    t1 = threading.Thread(target=worker, args=("a",))
+    t1.start()
+    assert started.wait(timeout=5.0)
+    t2 = threading.Thread(target=worker, args=("b",))
+    t2.start()
+    release.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert len(calls) == 1
+    assert results["a"] is results["b"]
+
+
+def test_a_failing_loader_does_not_wedge_the_key():
+    cache = NativeReadCache(max_bytes=DEFAULT_CACHE_BYTES)
+    with pytest.raises(OSError):
+        cache.get_or_load("k", lambda: (_ for _ in ()).throw(OSError("boom")))
+    got = cache.get_or_load("k", lambda: _read())
+    assert got.pixels.shape[0] == 64
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_tile_cache.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.tile_cache'`
+
+- [ ] **Step 3: Write `tile_cache.py`**
+
+Create `data/aerial/corpus/tile_cache.py`:
+
+```python
+"""Whole-file source-tile reuse (Wave A driver `GeoTiffFileRaster`, concern 3).
+
+`GeoTiffFileRaster` downloads the ENTIRE source sheet on every `read_native`,
+whatever window it is asked for. SI DOF sheets are 113 MB and cover 6.75 km2 -
+about six 1.024 km crops. Fetching per crop would move ~1 TB to obtain ~19 GB
+of real data for the si_neighbours block.
+
+Two mechanisms fix that, and they are deliberately separate:
+
+  * `fetch.fetch_pool` GROUPS work by tile, so one sheet is read once and all
+    its crops are cut from that read. Since `lattice.crop_cells_within` only
+    emits cells fully inside a tile, each crop belongs to exactly one tile -
+    so grouping makes one-fetch-per-tile a guarantee, not a cache-timing
+    gamble.
+  * `NativeReadCache` covers what grouping cannot: a resumed run, a second
+    product or route over the same sheet, and direct `fetch_crop` callers.
+
+The cache is bounded in BYTES, not entries: one decoded DOF sheet is ~108 MB
+(27.0 Mpx uint8 RGB + a bool valid mask) while a WMS tile is a few hundred KB,
+so an entry count would bound nothing. It measures DECODED bytes, because
+decoded arrays are what occupy RAM.
+
+Nothing here is known to any driver. Dispatch is on `raster.name`, which the
+`RasterDriver` protocol already requires, so range-read drivers keep fetching
+only their window.
+"""
+from __future__ import annotations
+
+import dataclasses
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+
+import numpy as np
+
+from data.aerial.types import NativeRead
+
+# 2 GiB. One decoded SI DOF sheet is ~108 MB; DEFAULT_WORKERS = 8 means at
+# most ~0.85 GiB is being cut from at once, so this leaves room for roughly
+# ten further resident sheets without a worker's next tile evicting a sheet
+# another worker is still using - and stays well inside an 8 GB node.
+DEFAULT_CACHE_BYTES = 2 * 1024 ** 3
+
+# Drivers that download the whole file however small a window is requested.
+# The complement (cog, wms_getmap, wmts_tile) issues range or bbox requests
+# and must NOT be routed through a whole-sheet read.
+WHOLE_FILE_RASTER_DRIVERS = frozenset({"geotiff", "jpeg2000", "ecw", "mrf"})
+
+
+class TileWindowError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class CacheStats:
+    hits: int
+    misses: int
+    evictions: int
+    oversized: int
+    bytes_held: int
+
+
+def tile_cache_key(entry) -> str:
+    """Identity of one source tile as delivered by one route.
+
+    Route id is part of the key because two routes can serve the same tile at
+    different resolutions or with different rendering; source and product ids
+    are included because tile id spaces are only unique within a product.
+    """
+    return f"{entry.source_id}/{entry.product_id}/{entry.route_id}/{entry.tile_id}"
+
+
+def _read_nbytes(read: NativeRead) -> int:
+    return int(read.pixels.nbytes + read.valid.nbytes)
+
+
+def window_native_read(read: NativeRead,
+                       bbox: tuple[float, float, float, float]) -> NativeRead:
+    """Cut the ground covered by `bbox` out of an already-decoded whole-tile
+    read, rewriting the transform and the native pixel window so the re-fetch
+    record still describes exactly these pixels."""
+    a, b, c, d, e, f = read.provenance.transform
+    if b != 0.0 or d != 0.0:
+        raise TileWindowError(
+            f"transform {read.provenance.transform} is rotated or sheared; "
+            f"windowing a rotated read would silently mis-place the crop")
+    if a <= 0.0 or e >= 0.0:
+        raise TileWindowError(
+            f"transform {read.provenance.transform} is not north-up east-right")
+
+    xmin, ymin, xmax, ymax = bbox
+    col0 = int(round((xmin - c) / a))
+    col1 = int(round((xmax - c) / a))
+    row0 = int(round((ymax - f) / e))
+    row1 = int(round((ymin - f) / e))
+
+    h, w = read.pixels.shape[:2]
+    if col0 < 0 or row0 < 0 or col1 > w or row1 > h or col1 <= col0 or row1 <= row0:
+        raise TileWindowError(
+            f"bbox {bbox} maps to pixel window ({col0}, {row0}, {col1}, {row1}) "
+            f"which is empty or outside the {w}x{h} read")
+
+    prov = dataclasses.replace(
+        read.provenance,
+        native_window=(col0, row0, col1 - col0, row1 - row0),
+        transform=(a, b, c + a * col0, d, e, f + e * row0))
+    return NativeRead(
+        pixels=np.ascontiguousarray(read.pixels[row0:row1, col0:col1, :]),
+        valid=np.ascontiguousarray(read.valid[row0:row1, col0:col1]),
+        radiometry=read.radiometry, provenance=prov)
+
+
+class NativeReadCache:
+    """Byte-bounded LRU of whole-tile reads, with single-flight per key.
+
+    Single-flight matters because the objects are 100 MB-scale downloads: two
+    workers arriving at one cold key must not both fetch it. The follower
+    waits on the leader's event rather than holding the cache lock, so an
+    in-flight 113 MB download never blocks hits on other keys.
+    """
+
+    def __init__(self, max_bytes: int = DEFAULT_CACHE_BYTES) -> None:
+        self.max_bytes = int(max_bytes)
+        self._lock = threading.Lock()
+        self._entries: "OrderedDict[str, NativeRead]" = OrderedDict()
+        self._sizes: dict[str, int] = {}
+        self._inflight: dict[str, threading.Event] = {}
+        self._bytes = 0
+        self._hits = self._misses = self._evictions = self._oversized = 0
+
+    @property
+    def stats(self) -> CacheStats:
+        with self._lock:
+            return CacheStats(hits=self._hits, misses=self._misses,
+                              evictions=self._evictions, oversized=self._oversized,
+                              bytes_held=self._bytes)
+
+    def discard(self, key: str) -> None:
+        with self._lock:
+            self._drop(key)
+
+    def _drop(self, key: str) -> None:
+        if key in self._entries:
+            del self._entries[key]
+            self._bytes -= self._sizes.pop(key, 0)
+
+    def _store(self, key: str, value: NativeRead) -> None:
+        size = _read_nbytes(value)
+        if size > self.max_bytes:
+            self._oversized += 1
+            return
+        self._drop(key)
+        while self._bytes + size > self.max_bytes and self._entries:
+            oldest, _ = self._entries.popitem(last=False)
+            self._bytes -= self._sizes.pop(oldest, 0)
+            self._evictions += 1
+        self._entries[key] = value
+        self._sizes[key] = size
+        self._bytes += size
+
+    def get_or_load(self, key: str, loader) -> NativeRead:
+        while True:
+            with self._lock:
+                if key in self._entries:
+                    self._entries.move_to_end(key)
+                    self._hits += 1
+                    return self._entries[key]
+                waiter = self._inflight.get(key)
+                if waiter is None:
+                    event = threading.Event()
+                    self._inflight[key] = event
+                    break
+            # Someone else is already fetching this sheet. Wait outside the
+            # lock, then retry: the value may be cached, or the leader may
+            # have failed and left the key free for us to take.
+            waiter.wait()
+            with self._lock:
+                if key in self._entries:
+                    self._entries.move_to_end(key)
+                    self._hits += 1
+                    return self._entries[key]
+                if key in self._inflight:
+                    continue
+            # The leader failed; fall through and try to become the leader.
+
+        try:
+            value = loader()
+        except BaseException:
+            with self._lock:
+                self._inflight.pop(key, None)
+            event.set()
+            raise
+        with self._lock:
+            self._misses += 1
+            self._store(key, value)
+            self._inflight.pop(key, None)
+        event.set()
+        return value
+```
+
+- [ ] **Step 4: Run the cache tests**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_tile_cache.py -q`
+Expected: PASS, 13 passed.
+
+Note on `test_a_second_get_is_a_hit_and_does_not_call_the_loader` asserting `a is b`: the cache returns the stored object, not a copy. That is intentional — copying a 108 MB array per crop would defeat the point — and safe because `NativeRead` is frozen and `window_native_read` slices into new arrays via `ascontiguousarray`.
+
+- [ ] **Step 5: Write the failing test for tile-grouped fetching**
+
+Append to `data/aerial/tests/test_corpus_fetch.py`:
+
+```python
+# ── whole-file tiles are read once per tile, not once per crop ────────────────
+from data.aerial.corpus.tile_cache import NativeReadCache  # noqa: E402
+
+
+class _CountingWholeFileRaster:
+    """Stands in for GeoTiffFileRaster: ignores the requested window and
+    returns the WHOLE tile every time, counting each download."""
+    name = "geotiff"
+
+    def __init__(self):
+        self.reads = 0
+
+    def read_native(self, req, *, transport):
+        self.reads += 1
+        whole = dataclasses.replace(req, bbox_native=req.tile.bbox)
+        return CogRaster().read_native(whole, transport=transport)
+
+
+class _CountingCog(CogRaster):
+    name = "cog"
+
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+
+    def read_native(self, req, *, transport):
+        self.reads += 1
+        return super().read_native(req, transport=transport)
+
+
+def _four_crops_over_one_tile(tif_href):
+    """Four crop cells inside one 4096x1024 m tile."""
+    tile_bbox = (BBOX[0], BBOX[1], BBOX[0] + 4 * 1024.0, BBOX[3])
+    base = _entry(tif_href)
+    tile = dataclasses.replace(base.tile, bbox=tile_bbox)
+    out = []
+    for i in range(4):
+        bbox = (BBOX[0] + i * 1024.0, BBOX[1], BBOX[0] + (i + 1) * 1024.0, BBOX[3])
+        out.append(dataclasses.replace(
+            base, crop_id=f"dof050__epsg3794__{450 + i}_98", bbox=bbox, tile=tile))
+    return out
+
+
+def _wide_tif(path):
+    """One 4096 x 1024 m sheet at 0.5 m: 8192 x 2048 native pixels."""
+    a = np.zeros((2048, 8192, 3), np.uint8)
+    a[0::2, 0::2, :] = 100
+    a[1::2, 1::2, :] = 100
+    return _write_tif(path, a, gsd=0.5)
+
+
+def test_four_crops_over_one_whole_file_tile_cause_exactly_one_fetch(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    assert raster.reads == 1
+
+
+def test_a_range_read_route_is_not_routed_through_the_whole_file_cache(tmp_path):
+    """cog already fetches only the window; forcing a whole-sheet read on it
+    would make transfer worse, not better."""
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingCog()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    assert raster.reads == 4
+
+
+def test_fetch_pool_reports_cache_statistics(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_four_crops_over_one_tile(href),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.cache_stats.misses == 1
+    assert report.cache_stats.hits == 3
+    assert report.cache_stats.bytes_held == 0      # discarded after the group
+
+
+def test_a_shared_cache_survives_between_calls(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    cache = NativeReadCache()
+    entries = _four_crops_over_one_tile(href)
+    fetch_pool(entries[:2], driver_for=lambda e: (raster, _LocalTransport()),
+               out_root=tmp_path / "corpus", workers=1, tile_cache=cache,
+               discard_after_group=False)
+    fetch_pool(entries[2:], driver_for=lambda e: (raster, _LocalTransport()),
+               out_root=tmp_path / "corpus", workers=1, tile_cache=cache,
+               discard_after_group=False)
+    assert raster.reads == 1
+
+
+def test_a_crop_outside_its_tile_is_rejected_with_a_reason(tmp_path):
+    href = _wide_tif(tmp_path / "sheet.tif")
+    raster = _CountingWholeFileRaster()
+    stray = dataclasses.replace(
+        _four_crops_over_one_tile(href)[0],
+        crop_id="dof050__epsg3794__900_98",
+        bbox=(921_600.0, 100_352.0, 922_624.0, 101_376.0))
+    report = fetch_pool([stray], driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=1)
+    assert report.rejected == 1
+    assert report.rejections["tile_window_error"] == 1
+```
+
+- [ ] **Step 6: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
+Expected: FAIL — `TypeError: fetch_pool() got an unexpected keyword argument 'tile_cache'`
+
+- [ ] **Step 7: Wire the cache into `fetch.py`**
+
+In `data/aerial/corpus/fetch.py`, add to the imports:
+
+```python
+from data.aerial.corpus.tile_cache import (
+    DEFAULT_CACHE_BYTES, WHOLE_FILE_RASTER_DRIVERS, CacheStats, NativeReadCache,
+    TileWindowError, tile_cache_key, window_native_read,
+)
+```
+
+Add `"tile_window_error"` to `FETCH_REJECT_REASONS`, after `"coarser_than_target"`:
+
+```python
+FETCH_REJECT_REASONS = (
+    "read_failed",                  # the driver raised; the crop is skipped, not lost
+    "unsupported_bit_depth",        # rescaling would be §5 harmonisation
+    "band_identity_unresolved",     # split_footprint refused to guess
+    "coarser_than_target",          # would require upsampling (parent §4)
+    "tile_window_error",            # the crop is not inside the tile it was paired with
+    "valid_fraction_below_minimum",  # design §5 invariant 3
+    "missing_rgb_bands",
+    "wrong_crop_size",
+)
+```
+
+Add the read helper immediately above `fetch_crop`:
+
+```python
+def _read_crop(entry: PoolEntry, raster, transport, tile_cache) -> "NativeRead":
+    """The crop's native pixels, however the route delivers them.
+
+    A range-read driver is asked for the crop window directly. A whole-file
+    driver downloads the entire sheet whatever window it is given, so it is
+    asked ONCE for the whole tile and the crop is cut out of that read - the
+    difference between ~19 GB and ~1 TB for the si_neighbours block.
+    """
+    if getattr(raster, "name", "") not in WHOLE_FILE_RASTER_DRIVERS:
+        return raster.read_native(
+            NativeRequest(tile=entry.tile, bbox_native=entry.bbox,
+                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
+            transport=transport)
+
+    def load():
+        return raster.read_native(
+            NativeRequest(tile=entry.tile, bbox_native=entry.tile.bbox,
+                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
+            transport=transport)
+
+    whole = (tile_cache.get_or_load(tile_cache_key(entry), load)
+             if tile_cache is not None else load())
+    return window_native_read(whole, entry.bbox)
+```
+
+Change `fetch_crop`'s signature and its read block:
+
+```python
+def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
+               tile_cache: NativeReadCache | None = None) -> FetchOutcome:
+```
+
+```python
+    try:
+        read = _read_crop(entry, raster, transport, tile_cache)
+    except TileWindowError as exc:
+        return _reject(entry, reject_path, "tile_window_error", str(exc))
+    except Exception as exc:            # noqa: BLE001 - one bad tile must not
+        # abort a 85,000-crop run; the reason is persisted and the crop can be
+        # retried by deleting its reject sidecar.
+        return _reject(entry, reject_path, "read_failed", repr(exc))
+```
+
+(The `req = NativeRequest(...)` line that preceded the old `try` is deleted — `_read_crop` builds the request now.)
+
+Add `cache_stats` to `FetchReport`:
+
+```python
+@dataclass(frozen=True)
+class FetchReport:
+    outcomes: tuple[FetchOutcome, ...]
+    records: tuple[IngestRecord, ...]
+    written: int
+    skipped: int
+    rejected: int
+    rejections: dict          # reason -> count, for the QC report (§5 invariant 5)
+    cache_stats: CacheStats
+```
+
+Replace `fetch_pool` entirely:
+
+```python
+def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
+               workers: int = DEFAULT_WORKERS,
+               tile_cache: NativeReadCache | None = None,
+               max_cache_bytes: int = DEFAULT_CACHE_BYTES,
+               discard_after_group: bool = True) -> FetchReport:
+    """Ingest every entry, resumably and in parallel, ONE SOURCE TILE AT A TIME.
+
+    Work is grouped by tile and dispatched per group, not per crop. Every crop
+    from a tile is cut from a single read, which is what makes one-fetch-per-
+    tile a guarantee rather than a cache-timing gamble: `crop_cells_within`
+    only emits cells fully inside a tile, so a crop belongs to exactly one
+    tile and no group can steal another's work.
+
+    `discard_after_group` drops a tile as soon as its group is finished, so
+    peak memory is bounded by `workers x tile size` (~0.85 GiB at 8 workers on
+    SI DOF) rather than by the cache bound. Pass False to keep a cache warm
+    across calls - a resumed run, or two products over one sheet.
+
+    Resumability is carried entirely by the per-crop sidecars, so this needs
+    no shared mutable state beyond the cache and an interrupted run is
+    restarted by calling it again with the same entries.
+    """
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    if tile_cache is None:
+        tile_cache = NativeReadCache(max_bytes=max_cache_bytes)
+
+    groups: dict[str, list[PoolEntry]] = {}
+    for entry in entries:
+        groups.setdefault(tile_cache_key(entry), []).append(entry)
+    ordered = [(key, sorted(groups[key], key=lambda e: e.crop_id))
+               for key in sorted(groups)]
+
+    def one_group(item) -> list[FetchOutcome]:
+        key, group = item
+        # One driver pair per tile, not per crop: a rasterio handle and an
+        # HTTP session are not safe to share across threads, but a group runs
+        # entirely in one thread.
+        raster, transport = driver_for(group[0])
+        try:
+            return [fetch_crop(entry, raster=raster, transport=transport,
+                               out_root=out_root, tile_cache=tile_cache)
+                    for entry in group]
+        finally:
+            if discard_after_group:
+                tile_cache.discard(key)
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        outcomes = [o for chunk in pool.map(one_group, ordered) for o in chunk]
+
+    outcomes.sort(key=lambda o: o.crop_id)
+    rejections = Counter(o.reason for o in outcomes if o.status == "rejected")
+    return FetchReport(
+        outcomes=tuple(outcomes),
+        records=tuple(o.record for o in outcomes if o.record is not None),
+        written=sum(1 for o in outcomes if o.status == "written"),
+        skipped=sum(1 for o in outcomes if o.status == "skipped"),
+        rejected=sum(1 for o in outcomes if o.status == "rejected"),
+        rejections=dict(rejections),
+        cache_stats=tile_cache.stats)
+```
+
+- [ ] **Step 8: Publish the cache statistics in the ingest report**
+
+In `data/aerial/corpus/ingest.py`, inside `write_ingest_report`'s `payload`, add after `"fetch_rejections"`:
+
+```python
+        "cache_stats": {
+            "hits": result.fetch.cache_stats.hits,
+            "misses": result.fetch.cache_stats.misses,
+            "evictions": result.fetch.cache_stats.evictions,
+            "oversized": result.fetch.cache_stats.oversized,
+        },
+```
+
+and extend the ingest report test in `data/aerial/tests/test_corpus_ingest.py`:
+
+```python
+def test_the_report_publishes_tile_cache_statistics(tmp_path):
+    payload = json.loads(_run(tmp_path).report_path.read_text())
+    assert set(payload["cache_stats"]) == {"hits", "misses", "evictions", "oversized"}
+```
+
+- [ ] **Step 9: Run the affected suites**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_tile_cache.py data/aerial/tests/test_corpus_fetch.py data/aerial/tests/test_corpus_ingest.py -q`
+Expected: PASS — 13 + 29 + 8.
+
+- [ ] **Step 10: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 19 (13 cache + 5 fetch + 1 ingest).
+
+- [ ] **Step 11: Commit**
+
+```bash
+git add data/aerial/corpus/tile_cache.py data/aerial/corpus/fetch.py \
+        data/aerial/corpus/ingest.py data/aerial/tests/test_corpus_tile_cache.py \
+        data/aerial/tests/test_corpus_fetch.py data/aerial/tests/test_corpus_ingest.py
+git commit -m "corpus: group fetch work by source tile and cache whole-file reads (2 GiB LRU, single-flight)"
+```
+
+---
+
+### Task 14: Source, licence and register the admin boundary layer
+
+Task 3 makes `admin_region` a sub-national unit derived from the crop centroid where the source carries no region field. **Six of the nine Wave A sources have no such field**, so without a boundary layer they pool zero crops. That makes the layer a pilot blocker, not a caller-supplied nicety, and it carries its own licence that must enter the licence manifest.
+
+**What was verified live on 2026-07-30, not recalled:**
+
+| Layer | Verdict | Evidence |
+|---|---|---|
+| **Natural Earth 1:10m Admin 1 – States/Provinces** | **USE.** Public domain, commercial use explicit: *"renounce all financial claim to the maps and invites you to use them for personal, educational, and commercial purposes."* Attribution not required. v5.1.1, 4,596 features, EPSG:4326, zip sha256 `efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05` | `https://www.naturalearthdata.com/about/terms-of-use/` (HTTP 200) |
+| **Eurostat GISCO NUTS** | **REJECTED — non-commercial.** The download terms state verbatim: *"the data will not be used for commercial purposes"*, and *"If you intend to use the data commercially, please contact EuroGeographics"*. Same disqualification as GADM. Europe-only anyway. | `https://ec.europa.eu/eurostat/web/gisco/geodata/statistical-units` (HTTP 200) |
+| **GADM** | **REJECTED — explicitly non-commercial** (coordinator's standing instruction; not re-probed). | — |
+| **BKG VG250 (Verwaltungsgebiete 1:250 000), Kreise layer** | **USE for Germany only.** *"Die Daten werden geldleistungsfrei gemäß der Datenlizenz Deutschland Namensnennung 2.0 zur Verfügung gestellt."*, and dl-de/by-2-0 permits *"die kommerzielle und nicht kommerzielle Nutzung"* including modification, derived datasets and transfer to third parties. Attribution required. | `https://gdz.bkg.bund.de/.../verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html` and `https://www.govdata.de/dl-de/by-2-0` (both HTTP 200) |
+
+**Which countries Natural Earth resolves, measured against the real shapefile** (`geopandas.read_file`, point-in-polygon at one real centroid per country):
+
+| Country | Required unit | NE attribute | Verified value | Verdict |
+|---|---|---|---|---|
+| US | state | `name` | Minnesota @ (-93.20, 44.90) | ✅ 51 features |
+| CH | canton | `name` | Zürich @ (8.54, 47.37) | ✅ 26 features |
+| AT | Bundesland | `name` | Tirol @ (11.40, 47.27) | ✅ 9 features |
+| IT | provincia | `name` | Udine @ (13.24, 45.97) | ✅ 110 features; FVG = Gorizia, Pordenone, Trieste, Udine |
+| ES | provincia | `name` | Madrid @ (-3.70, 40.42) | ✅ 50 provinces + 2 autonomous cities (NE's `type_en` mislabels them "Autonomous Community"; the geometries and names are the provinces) |
+| NL | provincie | `name` | Utrecht @ (5.12, 52.09) | ✅ 12 provinces + 3 special municipalities |
+| NZ | region | `name` | Auckland @ (174.77, -36.85) | ✅ 23 regional/unitary authorities |
+| SI | statistical region | **`region`** | Osrednjeslovenska @ (14.51, 46.06) | ✅ exactly the 12 NUTS-3 regions, 0 nulls, polygons partition (one hit per point). **`name` would return a municipality and is the wrong property.** |
+| DE | **Landkreis** | `name` → Bundesland; `region` is null | Niedersachsen @ (9.73, 52.37) | ❌ **TOO COARSE — 16 features. Niedersachsen is one unit, which is exactly the cap failure this field exists to prevent.** |
+
+**So Germany, and only Germany, needs a second layer.** With NE alone, `de_niedersachsen` would be one administrative region capped at 20% of `eu_rest`'s 15,000 = 3,000 crops, against the 5,712 capacity design §7.3 assigns it — a silent 2,712-crop shortfall. BKG VG250's `VG250_KRS` layer gives the ~400 Kreise/Landkreise, so Niedersachsen splits into ~45 units and the cap constrains spread instead of supply.
+
+Note for reviewers: parent §3 excludes *"DE BKG DOP20 nationwide (ZSGT/AdV fee schedules — not open data)"*. That is BKG's **imagery** product. VG250 is a different product, published `geldleistungsfrei` under dl-de/by-2-0; the exclusion does not reach it, and this task records the evidence for that separately rather than relying on the reader to notice.
+
+**Files:**
+- Create: `scripts/fetch_admin_boundaries.py`
+- Create: `data/aerial/corpus/boundaries.py`
+- Create: `data/aerial/sources/licences/natural_earth_pd@2026-07-30.{txt,json}`, `data/aerial/sources/licences/de_bkg_dlde_by20@2026-07-30.{txt,json}` (written by the script)
+- Create: `data/aerial/sources/evidence/ev_ne_pd_01.json`, `ev_ne_commercial_01.json`, `ev_bkg_vg250_free_01.json`, `ev_dlde_by20_commercial_01.json`
+- Modify: `data/aerial/sources/schema.py` (`StratificationSource.gsd_m` becomes optional)
+- Modify: `data/aerial/sources/registry.yaml` (two licences, two `stratification_sources`)
+- Test: `data/aerial/tests/test_corpus_boundaries.py`
+
+**Interfaces:**
+- Consumes: `attribution.REQUIRED_GRANULARITY`, `AdminRegionResolver`; `sources.loader.load_registry`; `sources.stores.LicenceStore`, `EvidenceStore`.
+- Produces: `BOUNDARIES_ROOT`, `NE_LAYER_FILENAME = "admin_ne10m.geojson"`, `DE_KREISE_LAYER_FILENAME = "admin_de_kreise.geojson"`, `LOCKFILE_NAME = "SOURCES.lock.json"`, `MissingBoundaryLayerError`, `WaveARegions(ne_features, de_features)`, `load_wave_a_boundaries(root=BOUNDARIES_ROOT) -> WaveARegions`, `NE_UNIT_PROPERTY_BY_COUNTRY`.
+
+- [ ] **Step 1: Make `gsd_m` optional for a vector stratification layer**
+
+A boundary polygon layer has no ground sampling distance. Inventing one would be exactly the fabrication design §9 forbids, so the field becomes optional rather than filled with a plausible number. This is additive: `esa_worldcover`'s existing `gsd_m: 10.0` still validates.
+
+In `data/aerial/sources/schema.py`, change `StratificationSource`:
+
+```python
+class StratificationSource(_Strict):
+    id: str
+    name: str
+    # None for a vector layer. A boundary polygon set has no ground sampling
+    # distance, and a plausible-looking number would be fabricated metadata.
+    gsd_m: float | None = None
+    licence: str
+    endpoint: str
+    versions: list[str]
+    attribution_string: str
+```
+
+- [ ] **Step 2: Write the failing tests**
+
+Create `data/aerial/tests/test_corpus_boundaries.py`:
+
+```python
+"""The admin boundary layer: licence hygiene, dispatch logic, real units.
+
+The two normalised GeoJSON layers are DERIVED data and are not committed;
+`scripts/fetch_admin_boundaries.py` reproduces them. Tests that need them skip
+when they are absent. Everything else - the dispatch logic, the registry
+entries, the archived licences and the evidence quotes - runs offline and
+always.
+
+    python -m pytest data/aerial/tests/test_corpus_boundaries.py -v
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from data.aerial.corpus.attribution import REQUIRED_GRANULARITY, admin_region_for
+from data.aerial.corpus.boundaries import (
+    BOUNDARIES_ROOT, DE_KREISE_LAYER_FILENAME, NE_LAYER_FILENAME,
+    NE_UNIT_PROPERTY_BY_COUNTRY, MissingBoundaryLayerError, WaveARegions,
+    load_wave_a_boundaries,
+)
+from data.aerial.sources.loader import DEFAULT_REGISTRY_PATH, load_registry
+from data.aerial.sources.stores import EvidenceStore, LicenceStore
+from data.aerial.types import SourceTile
+
+LICENCE_ROOT = Path("data/aerial/sources/licences")
+EVIDENCE_ROOT = Path("data/aerial/sources/evidence")
+
+# One real centroid per Wave A country, and the unit that must come back.
+# Values measured against ne_10m_admin_1_states_provinces v5.1.1 on 2026-07-30.
+REAL_CENTROIDS = {
+    "US": ((-93.20, 44.90), "Minnesota"),
+    "CH": ((8.54, 47.37), "Zürich"),
+    "AT": ((11.40, 47.27), "Tirol"),
+    "IT": ((13.24, 45.97), "Udine"),
+    "ES": ((-3.70, 40.42), "Madrid"),
+    "NL": ((5.12, 52.09), "Utrecht"),
+    "NZ": ((174.77, -36.85), "Auckland"),
+    "SI": ((14.51, 46.06), "Osrednjeslovenska"),
+}
+DE_CENTROID = (9.73, 52.37)          # Hannover; must NOT come back as "Niedersachsen"
+
+
+def _tile(source_id="si_dof", product_id="dof050"):
+    return SourceTile(source_id=source_id, product_id=product_id, tile_id="t",
+                      bbox=(0.0, 0.0, 1024.0, 1024.0), tile_crs="EPSG:3794",
+                      native_gsd_m=0.5, acquired_start=None, acquired_end=None,
+                      acquired_precision="year", href="https://example.invalid/x")
+
+
+def _layers_present():
+    return ((BOUNDARIES_ROOT / NE_LAYER_FILENAME).exists()
+            and (BOUNDARIES_ROOT / DE_KREISE_LAYER_FILENAME).exists())
+
+
+needs_layers = pytest.mark.skipif(
+    not _layers_present(),
+    reason="run `python scripts/fetch_admin_boundaries.py` to build the layers")
+
+
+# ── the property table, which is where SI and DE differ ───────────────────────
+def test_slovenia_reads_the_region_attribute_not_the_name():
+    """Natural Earth's SI `name` is a municipality; only `region` carries the
+    12 NUTS-3 statistical regions."""
+    assert NE_UNIT_PROPERTY_BY_COUNTRY["SI"] == "region"
+    assert NE_UNIT_PROPERTY_BY_COUNTRY["US"] == "name"
+
+
+def test_germany_is_not_served_by_natural_earth():
+    """NE admin-1 gives DE the 16 Bundesländer; Niedersachsen would be one
+    administrative region and the 20% cap would bind at 3,000 of eu_rest's
+    15,000. Germany must come from the Kreise layer."""
+    assert "DE" not in NE_UNIT_PROPERTY_BY_COUNTRY
+
+
+def test_every_wave_a_country_is_covered_by_one_layer_or_the_other():
+    countries = {"US", "SI", "CH", "AT", "IT", "ES", "NL", "NZ", "DE"}
+    assert countries - set(NE_UNIT_PROPERTY_BY_COUNTRY) == {"DE"}
+
+
+# ── dispatch logic, offline ───────────────────────────────────────────────────
+def _synthetic():
+    """Two NE-shaped features (one DE, one SI) and one DE Kreis inside the DE
+    polygon, so the dispatch can be exercised without the real layers."""
+    ne = {"type": "FeatureCollection", "features": [
+        {"type": "Feature",
+         "properties": {"unit": "Niedersachsen", "iso_a2": "DE"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[9.0, 52.0], [10.0, 52.0], [10.0, 53.0], [9.0, 53.0], [9.0, 52.0]]]}},
+        {"type": "Feature",
+         "properties": {"unit": "Osrednjeslovenska", "iso_a2": "SI"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[14.0, 45.8], [15.0, 45.8], [15.0, 46.5], [14.0, 46.5], [14.0, 45.8]]]}},
+    ]}
+    de = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"unit": "03241-Region Hannover"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[9.4, 52.2], [9.9, 52.2], [9.9, 52.6], [9.4, 52.6], [9.4, 52.2]]]}},
+    ]}
+    return WaveARegions(ne, de)
+
+
+def test_a_non_german_point_returns_the_natural_earth_unit():
+    assert _synthetic().region_for(_tile(), (14.5, 46.0)) == "Osrednjeslovenska"
+
+
+def test_a_german_point_returns_the_kreis_not_the_bundesland():
+    got = _synthetic().region_for(_tile(), (9.73, 52.37))
+    assert got == "03241-Region Hannover"
+    assert got != "Niedersachsen"
+
+
+def test_a_german_point_outside_the_kreise_layer_returns_none():
+    """Not a silent downgrade to the Bundesland: the caller counts a refusal."""
+    assert _synthetic().region_for(_tile(), (9.1, 52.9)) is None
+
+
+def test_a_point_outside_every_polygon_returns_none():
+    """Natural Earth 1:10m is land-only, so an offshore crop resolves to
+    nothing and becomes a counted refusal in plan_pool."""
+    assert _synthetic().region_for(_tile(), (0.0, 0.0)) is None
+
+
+def test_the_resolver_plugs_into_admin_region_for():
+    got = admin_region_for("ch_swisstopo", _tile("ch_swisstopo", "swissimage"),
+                           (14.5, 46.0), country="CH", boundaries=_synthetic())
+    assert got == "CH-Osrednjeslovenska"     # synthetic polygons; the wiring is the point
+
+
+def test_a_missing_layer_names_the_command_that_builds_it(tmp_path):
+    with pytest.raises(MissingBoundaryLayerError, match="fetch_admin_boundaries"):
+        load_wave_a_boundaries(tmp_path)
+
+
+# ── licence hygiene, offline ──────────────────────────────────────────────────
+def test_both_boundary_licences_resolve_and_verify():
+    registry = load_registry(DEFAULT_REGISTRY_PATH)
+    store = LicenceStore(LICENCE_ROOT)
+    for lid in ("natural_earth_pd", "de_bkg_dlde_by20"):
+        assert lid in registry.licences
+        assert store.verify(registry.licences[lid].snapshot_id) is True
+
+
+def test_natural_earth_is_not_upgraded_to_a_creative_commons_licence():
+    lic = load_registry(DEFAULT_REGISTRY_PATH).licences["natural_earth_pd"]
+    assert lic.spdx is None
+    assert "public domain" in lic.instrument.lower()
+
+
+def test_both_layers_permit_commercial_use_and_redistribution():
+    registry = load_registry(DEFAULT_REGISTRY_PATH)
+    for lid in ("natural_earth_pd", "de_bkg_dlde_by20"):
+        rights = registry.licences[lid].rights
+        for use in ("train_research", "train_commercial",
+                    "redistribute_pixels_crops", "redistribute_examples"):
+            assert rights[use].decision == "allow", (lid, use)
+
+
+def test_every_boundary_evidence_quote_is_a_substring_of_its_archive():
+    store = EvidenceStore(EVIDENCE_ROOT)
+    for ev_id in ("ev_ne_pd_01", "ev_ne_commercial_01",
+                  "ev_bkg_vg250_free_01", "ev_dlde_by20_commercial_01"):
+        record = store.load(ev_id)
+        assert record.archived_path, ev_id
+        text = Path(record.archived_path).read_text(encoding="utf-8")
+        assert record.quote in text, ev_id
+
+
+def test_both_layers_are_registered_as_stratification_sources():
+    registry = load_registry(DEFAULT_REGISTRY_PATH)
+    by_id = {s.id: s for s in registry.stratification_sources}
+    assert "natural_earth_admin1" in by_id
+    assert "de_bkg_vg250_kreise" in by_id
+    assert by_id["natural_earth_admin1"].gsd_m is None      # a vector layer has none
+    assert by_id["de_bkg_vg250_kreise"].licence == "de_bkg_dlde_by20@2026-07-30"
+    assert "dl-de/by-2-0" in by_id["de_bkg_vg250_kreise"].attribution_string
+
+
+def test_eurostat_nuts_is_recorded_as_excluded_and_why():
+    """Verified 2026-07-30: GISCO's own terms say the data will not be used
+    for commercial purposes. Recording the rejection stops it being
+    reconsidered from memory later."""
+    excluded = load_registry(DEFAULT_REGISTRY_PATH).excluded
+    assert "eurostat_gisco_nuts" in excluded
+    assert "commercial" in excluded["eurostat_gisco_nuts"].lower()
+
+
+# ── the real layers ───────────────────────────────────────────────────────────
+@needs_layers
+def test_the_required_unit_resolves_for_one_real_centroid_per_country():
+    regions = load_wave_a_boundaries()
+    for country, (centroid, expected) in REAL_CENTROIDS.items():
+        assert regions.region_for(_tile(), centroid) == expected, country
+
+
+@needs_layers
+def test_germany_resolves_to_a_kreis_and_never_to_the_bundesland():
+    got = load_wave_a_boundaries().region_for(_tile(), DE_CENTROID)
+    assert got is not None
+    assert "Niedersachsen" not in got
+    assert REQUIRED_GRANULARITY["de_niedersachsen"] == "landkreis"
+
+
+@needs_layers
+def test_the_lockfile_records_what_was_actually_downloaded():
+    lock = json.loads((BOUNDARIES_ROOT / "SOURCES.lock.json").read_text())
+    assert lock["natural_earth_admin1"]["sha256"] == (
+        "efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05")
+    assert lock["de_bkg_vg250_kreise"]["sha256"]
+```
+
+- [ ] **Step 3: Run the tests to verify they fail**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_boundaries.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.boundaries'`
+
+- [ ] **Step 4: Write `boundaries.py`**
+
+Create `data/aerial/corpus/boundaries.py`:
+
+```python
+"""The admin boundary layers behind `attribution.admin_region_for`.
+
+Six of the nine Wave A sources carry no administrative field of any kind, so
+without these layers they pool zero crops (Task 3). Two layers, because one
+does not do the job:
+
+  * NATURAL EARTH 1:10m ADMIN 1 (v5.1.1) - public domain, commercial use
+    explicit, no attribution required. Verified 2026-07-30. It resolves US
+    states, CH cantons, AT Bundeslaender, IT and ES provinces, NL provincies,
+    NZ regions, and - through its `region` attribute, NOT `name` - the 12
+    Slovenian NUTS-3 statistical regions.
+  * BKG VG250 KREISE - for GERMANY ONLY. Natural Earth gives Germany its 16
+    Bundeslaender, which would make Niedersachsen a single administrative
+    region capped at 20% of eu_rest's 15,000 = 3,000 crops against the 5,712
+    capacity design §7.3 assigns it. VG250's ~400 Kreise split it properly.
+    `geldleistungsfrei` under dl-de/by-2-0, which permits commercial use,
+    modification, derived datasets and redistribution with attribution.
+
+Eurostat GISCO NUTS was checked and REJECTED: its download terms state "the
+data will not be used for commercial purposes". GADM is likewise
+non-commercial. Neither may be used.
+
+The layers themselves are derived data and are not committed. Build them with
+
+    python scripts/fetch_admin_boundaries.py
+
+which downloads, checksums, normalises to a single `unit` property, archives
+both licence texts and writes SOURCES.lock.json.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Mapping
+
+from shapely.geometry import Point, shape
+from shapely.strtree import STRtree
+
+from data.aerial.types import SourceTile
+
+BOUNDARIES_ROOT = Path("data/aerial/corpus/boundaries")
+NE_LAYER_FILENAME = "admin_ne10m.geojson"
+DE_KREISE_LAYER_FILENAME = "admin_de_kreise.geojson"
+LOCKFILE_NAME = "SOURCES.lock.json"
+
+# Which Natural Earth attribute carries the unit each country needs. Slovenia
+# is the exception that matters: its `name` is a municipality or a city, and
+# only `region` holds the 12 NUTS-3 statistical regions. Germany is absent on
+# purpose - NE only has its Bundeslaender.
+NE_UNIT_PROPERTY_BY_COUNTRY: Mapping[str, str] = {
+    "US": "name",     # state
+    "CH": "name",     # canton
+    "AT": "name",     # Bundesland
+    "IT": "name",     # provincia
+    "ES": "name",     # provincia
+    "NL": "name",     # provincie
+    "NZ": "name",     # region
+    "SI": "region",   # statistical region (NUTS-3), 12 of them
+}
+
+
+class MissingBoundaryLayerError(FileNotFoundError):
+    pass
+
+
+class _PointIndex:
+    """Point-in-polygon over a GeoJSON FeatureCollection, returning the whole
+    property dict of the covering feature."""
+
+    def __init__(self, features: Mapping) -> None:
+        feats = list(features["features"])
+        self._props = [dict(f["properties"]) for f in feats]
+        self._geoms = [shape(f["geometry"]) for f in feats]
+        self._tree = STRtree(self._geoms) if self._geoms else None
+
+    def lookup(self, lon: float, lat: float) -> dict | None:
+        if self._tree is None:
+            return None
+        pt = Point(lon, lat)
+        for idx in self._tree.query(pt):
+            if self._geoms[int(idx)].covers(pt):
+                return self._props[int(idx)]
+        return None
+
+
+class WaveARegions:
+    """`attribution.AdminRegionResolver` over the two layers.
+
+    One lookup in Natural Earth yields both the country and, for eight of the
+    nine Wave A countries, the unit itself. Germany falls through to the
+    Kreise layer. A miss returns None - never a coarser unit, because a
+    coarser unit is precisely the cap failure this whole field exists to
+    prevent.
+    """
+
+    def __init__(self, ne_features: Mapping, de_features: Mapping) -> None:
+        self._ne = _PointIndex(ne_features)
+        self._de = _PointIndex(de_features)
+
+    def region_for(self, tile: SourceTile,
+                   centroid_lonlat: tuple[float, float]) -> str | None:
+        lon, lat = centroid_lonlat
+        hit = self._ne.lookup(lon, lat)
+        if hit is None:
+            return None
+        if hit.get("iso_a2") == "DE":
+            kreis = self._de.lookup(lon, lat)
+            return kreis["unit"] if kreis else None
+        return hit.get("unit") or None
+
+
+def load_wave_a_boundaries(root: Path = BOUNDARIES_ROOT) -> WaveARegions:
+    root = Path(root)
+    paths = [root / NE_LAYER_FILENAME, root / DE_KREISE_LAYER_FILENAME]
+    missing = [p for p in paths if not p.exists()]
+    if missing:
+        raise MissingBoundaryLayerError(
+            f"admin boundary layer(s) not built: {[str(p) for p in missing]}. "
+            f"Run `python scripts/fetch_admin_boundaries.py` to download, verify "
+            f"and normalise them. Without them, six of the nine Wave A sources "
+            f"pool zero crops by design (design §7.2).")
+    return WaveARegions(json.loads(paths[0].read_text(encoding="utf-8")),
+                        json.loads(paths[1].read_text(encoding="utf-8")))
+```
+
+- [ ] **Step 5: Write the fetch/verify script**
+
+Create `scripts/fetch_admin_boundaries.py`:
+
+```python
+"""Download, verify and normalise the admin boundary layers (corpus Task 14).
+
+    python scripts/fetch_admin_boundaries.py          # build
+    python scripts/fetch_admin_boundaries.py --check   # verify only, exit 1 on drift
+
+Writes, under data/aerial/corpus/boundaries/:
+
+    admin_ne10m.geojson      unit + iso_a2, one feature per admin-1 polygon
+    admin_de_kreise.geojson  unit, one feature per German Kreis
+    SOURCES.lock.json        url, sha256 and feature count of each download
+
+and, under data/aerial/sources/licences/, the two archived licence texts with
+their sha256 sidecars, in the same shape LicenceStore already expects.
+
+The German zip is published at a rolling "aktuell" URL, so its checksum
+changes when BKG republishes. The lockfile makes that visible in git rather
+than silent; the Natural Earth zip is version-pinned and its sha256 is
+asserted.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import io
+import json
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+import certifi
+import geopandas as gpd
+import requests
+
+from data.aerial.corpus.boundaries import (
+    BOUNDARIES_ROOT, DE_KREISE_LAYER_FILENAME, LOCKFILE_NAME, NE_LAYER_FILENAME,
+    NE_UNIT_PROPERTY_BY_COUNTRY,
+)
+
+LICENCE_ROOT = Path("data/aerial/sources/licences")
+EVIDENCE_ROOT = Path("data/aerial/sources/evidence")
+RETRIEVED_ON = "2026-07-30"
+
+NE_URL = ("https://naciscdn.org/naturalearth/10m/cultural/"
+          "ne_10m_admin_1_states_provinces.zip")
+NE_SHA256 = "efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05"
+NE_TERMS_URL = "https://www.naturalearthdata.com/about/terms-of-use/"
+
+BKG_URL = ("https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/"
+           "vg250_01-01.utm32s.shape.ebenen.zip")
+BKG_MD5_URL = BKG_URL + ".md5"
+BKG_PRODUCT_URL = ("https://gdz.bkg.bund.de/index.php/default/digitale-geodaten/"
+                   "verwaltungsgebiete/verwaltungsgebiete-1-250-000-stand-01-01-"
+                   "vg250-01-01.html")
+DLDE_URL = "https://www.govdata.de/dl-de/by-2-0"
+
+
+def _get(url: str) -> bytes:
+    resp = requests.get(url, timeout=300, verify=certifi.where())
+    resp.raise_for_status()
+    return resp.content
+
+
+def page_text(raw: bytes) -> str:
+    """Tag-stripped, whitespace-collapsed page text.
+
+    The evidence quotes are literal substrings of THIS output, so the
+    normalisation must stay byte-stable - do not 'improve' it.
+    """
+    t = raw.decode("utf-8", errors="replace")
+    t = re.sub(r"<script.*?</script>|<style.*?</style>", "", t, flags=re.S)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def archive_licence(snapshot_id: str, url: str, text: str) -> str:
+    LICENCE_ROOT.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    (LICENCE_ROOT / f"{snapshot_id}.txt").write_text(text, encoding="utf-8")
+    (LICENCE_ROOT / f"{snapshot_id}.json").write_text(
+        json.dumps({"snapshot_id": snapshot_id, "source_url": url,
+                    "retrieved_on": RETRIEVED_ON, "sha256": digest},
+                   indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return digest
+
+
+def build_natural_earth(raw: bytes) -> int:
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        names = [n for n in zf.namelist() if n.endswith(".shp")]
+        target = BOUNDARIES_ROOT / "_ne_src"
+        target.mkdir(parents=True, exist_ok=True)
+        zf.extractall(target)
+    gdf = gpd.read_file(target / Path(names[0]).name).to_crs("EPSG:4326")
+    keep = gdf[gdf["iso_a2"].isin(NE_UNIT_PROPERTY_BY_COUNTRY)].copy()
+    keep["unit"] = [row[NE_UNIT_PROPERTY_BY_COUNTRY[row["iso_a2"]]]
+                    for _, row in keep.iterrows()]
+    missing = keep["unit"].isna().sum()
+    if missing:
+        raise SystemExit(f"{missing} Natural Earth features have no unit value; "
+                         f"a null unit would silently become an unresolved region")
+    out = keep[["unit", "iso_a2", "geometry"]]
+    out.to_file(BOUNDARIES_ROOT / NE_LAYER_FILENAME, driver="GeoJSON")
+    return len(out)
+
+
+def build_bkg_kreise(raw: bytes) -> int:
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        names = [n for n in zf.namelist() if n.upper().endswith("VG250_KRS.SHP")]
+        if not names:
+            raise SystemExit("VG250_KRS.shp not found in the BKG archive")
+        target = BOUNDARIES_ROOT / "_de_src"
+        target.mkdir(parents=True, exist_ok=True)
+        zf.extractall(target)
+    shp = next(p for p in target.rglob("*") if p.name.upper() == "VG250_KRS.SHP")
+    gdf = gpd.read_file(shp).to_crs("EPSG:4326")
+    # AGS is the 5-digit official key and is unique; GEN alone is not (two
+    # "Muenchen" Kreise exist). Both, so the dataset card stays readable.
+    gdf["unit"] = gdf["AGS"].astype(str) + "-" + gdf["GEN"].astype(str)
+    out = gdf[["unit", "geometry"]]
+    out.to_file(BOUNDARIES_ROOT / DE_KREISE_LAYER_FILENAME, driver="GeoJSON")
+    return len(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true",
+                        help="verify checksums and layer presence only")
+    args = parser.parse_args()
+    BOUNDARIES_ROOT.mkdir(parents=True, exist_ok=True)
+    lock_path = BOUNDARIES_ROOT / LOCKFILE_NAME
+
+    if args.check:
+        if not lock_path.exists():
+            print("no SOURCES.lock.json; run without --check first", file=sys.stderr)
+            return 1
+        lock = json.loads(lock_path.read_text())
+        ne_raw = _get(NE_URL)
+        actual = hashlib.sha256(ne_raw).hexdigest()
+        if actual != lock["natural_earth_admin1"]["sha256"]:
+            print(f"Natural Earth zip changed: {actual}", file=sys.stderr)
+            return 1
+        print("boundary sources unchanged")
+        return 0
+
+    ne_raw = _get(NE_URL)
+    ne_sha = hashlib.sha256(ne_raw).hexdigest()
+    if ne_sha != NE_SHA256:
+        raise SystemExit(
+            f"Natural Earth zip sha256 {ne_sha} != pinned {NE_SHA256}; the "
+            f"licence and the per-country unit table were verified against the "
+            f"pinned build, so refuse rather than silently use a different one")
+    ne_count = build_natural_earth(ne_raw)
+
+    bkg_raw = _get(BKG_URL)
+    published_md5 = _get(BKG_MD5_URL).decode().split()[0]
+    actual_md5 = hashlib.md5(bkg_raw).hexdigest()
+    if actual_md5 != published_md5:
+        raise SystemExit(f"BKG zip md5 {actual_md5} != published {published_md5}")
+    bkg_sha = hashlib.sha256(bkg_raw).hexdigest()
+    de_count = build_bkg_kreise(bkg_raw)
+
+    ne_licence_sha = archive_licence("natural_earth_pd@2026-07-30", NE_TERMS_URL,
+                                     page_text(_get(NE_TERMS_URL)))
+    bkg_licence_sha = archive_licence("de_bkg_dlde_by20@2026-07-30", DLDE_URL,
+                                      page_text(_get(DLDE_URL)))
+    (EVIDENCE_ROOT / "ev_bkg_vg250_free_01.txt").write_text(
+        page_text(_get(BKG_PRODUCT_URL)), encoding="utf-8")
+
+    lock_path.write_text(json.dumps({
+        "natural_earth_admin1": {"url": NE_URL, "sha256": ne_sha,
+                                 "features": ne_count, "version": "5.1.1"},
+        "de_bkg_vg250_kreise": {"url": BKG_URL, "sha256": bkg_sha,
+                                "md5": actual_md5, "features": de_count},
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    print(f"natural_earth_admin1: {ne_count} features")
+    print(f"de_bkg_vg250_kreise:  {de_count} features")
+    print("paste into registry.yaml:")
+    print(f"  natural_earth_pd.text_sha256:   {ne_licence_sha}")
+    print(f"  de_bkg_dlde_by20.text_sha256:   {bkg_licence_sha}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+Add `data/aerial/corpus/boundaries/` to `.gitignore` except the lockfile:
+
+```gitignore
+data/aerial/corpus/boundaries/*
+!data/aerial/corpus/boundaries/SOURCES.lock.json
+```
+
+- [ ] **Step 6: Run the script and write the evidence records**
+
+Run: `python scripts/fetch_admin_boundaries.py`
+Expected: prints `natural_earth_admin1: <n> features` (n is the count of features in the eight covered countries), `de_bkg_vg250_kreise: ~400 features`, and the two `text_sha256` values.
+
+Then create the four evidence records. The quotes below are verbatim substrings of the archives the script just wrote — copy them exactly.
+
+`data/aerial/sources/evidence/ev_ne_pd_01.json`:
+
+```json
+{
+  "evidence_id": "ev_ne_pd_01",
+  "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+  "quote": "All versions of Natural Earth raster + vector map data found on this website are in the public domain.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "<the natural_earth_pd text_sha256 the script printed>",
+  "archived_path": "data/aerial/sources/licences/natural_earth_pd@2026-07-30.txt"
+}
+```
+
+`data/aerial/sources/evidence/ev_ne_commercial_01.json`:
+
+```json
+{
+  "evidence_id": "ev_ne_commercial_01",
+  "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+  "quote": "renounce all financial claim to the maps and invites you to use them for personal, educational, and commercial purposes.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "<the natural_earth_pd text_sha256 the script printed>",
+  "archived_path": "data/aerial/sources/licences/natural_earth_pd@2026-07-30.txt"
+}
+```
+
+`data/aerial/sources/evidence/ev_dlde_by20_commercial_01.json`:
+
+```json
+{
+  "evidence_id": "ev_dlde_by20_commercial_01",
+  "url": "https://www.govdata.de/dl-de/by-2-0",
+  "quote": "Die bereitgestellten Daten und Metadaten dürfen für die kommerzielle und nicht kommerzielle Nutzung insbesondere vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden",
+  "retrieved_on": "2026-07-30",
+  "sha256": "<the de_bkg_dlde_by20 text_sha256 the script printed>",
+  "archived_path": "data/aerial/sources/licences/de_bkg_dlde_by20@2026-07-30.txt"
+}
+```
+
+`data/aerial/sources/evidence/ev_bkg_vg250_free_01.json` — this one proves VG250 specifically is free, which parent §3's exclusion of BKG's *imagery* makes worth stating separately:
+
+```json
+{
+  "evidence_id": "ev_bkg_vg250_free_01",
+  "url": "https://gdz.bkg.bund.de/index.php/default/digitale-geodaten/verwaltungsgebiete/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html",
+  "quote": "Die Daten werden geldleistungsfrei gemäß der Datenlizenz Deutschland Namensnennung 2.0 zur Verfügung gestellt.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "<sha256 of ev_bkg_vg250_free_01.txt>",
+  "archived_path": "data/aerial/sources/evidence/ev_bkg_vg250_free_01.txt"
+}
+```
+
+Compute that last digest with:
+
+```bash
+python -c "import hashlib,pathlib;p=pathlib.Path('data/aerial/sources/evidence/ev_bkg_vg250_free_01.txt');print(hashlib.sha256(p.read_text(encoding='utf-8').encode()).hexdigest())"
+```
+
+- [ ] **Step 7: Register both layers in `registry.yaml`**
+
+Add to `licences:` (paste the two `text_sha256` values the script printed):
+
+```yaml
+  natural_earth_pd:
+    id: natural_earth_pd
+    instrument: Public Domain (Natural Earth Terms of Use)   # NOT CC0 - design §6.5
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: natural_earth_pd@2026-07-30
+    source_url: https://www.naturalearthdata.com/about/terms-of-use/
+    text_sha256: <printed by scripts/fetch_admin_boundaries.py>
+    attribution:
+      # "Crediting the authors is unnecessary" - the string is the citation
+      # the terms page offers, carried in the dataset card as courtesy.
+      required: false
+      string: "Made with Natural Earth."
+    rights:
+      train_research:             {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_ne_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_ne_pd_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_ne_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  de_bkg_dlde_by20:
+    id: de_bkg_dlde_by20
+    instrument: Datenlizenz Deutschland - Namensnennung - Version 2.0
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: de_bkg_dlde_by20@2026-07-30
+    source_url: https://www.govdata.de/dl-de/by-2-0
+    text_sha256: <printed by scripts/fetch_admin_boundaries.py>
+    attribution:
+      required: true
+      string: "© BKG [year] dl-de/by-2-0"
+      condition: >
+        Clause 2 requires the provider name, the licence name with a link to
+        www.govdata.de/dl-de/by-2-0, and a reference to the dataset URI.
+        Clause 3 requires modified data to be marked as modified; we derive
+        region labels from the polygons, so the change note is mandatory.
+    rights:
+      train_research:             {decision: allow, evidence: [ev_bkg_vg250_free_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+```
+
+Add to `stratification_sources:`, after `esa_worldcover`:
+
+```yaml
+  - id: natural_earth_admin1
+    name: Natural Earth 1:10m Admin 1 - States, Provinces
+    # gsd_m omitted: a vector boundary layer has no ground sampling distance,
+    # and a plausible-looking number would be fabricated metadata.
+    licence: natural_earth_pd@2026-07-30
+    endpoint: "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip"
+    versions: ["5.1.1"]
+    attribution_string: "Made with Natural Earth."
+  - id: de_bkg_vg250_kreise
+    name: BKG Verwaltungsgebiete 1:250 000 (VG250) - Kreise
+    # Germany only. Natural Earth admin-1 gives DE its 16 Bundeslaender, which
+    # would make Niedersachsen a single administrative region and cap it at
+    # 20% of eu_rest (3,000 crops) against 5,712 capacity (design §7.3).
+    # NOTE: parent §3 excludes BKG's DOP20 IMAGERY on AdV fee grounds. VG250 is
+    # a different product, published geldleistungsfrei (ev_bkg_vg250_free_01).
+    licence: de_bkg_dlde_by20@2026-07-30
+    endpoint: "https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/vg250_01-01.utm32s.shape.ebenen.zip"
+    versions: ["0101-aktuell"]
+    attribution_string: "© BKG [year] dl-de/by-2-0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf. Verwaltungsgrenzen verändert: aus den Polygonen wurden Regionsbezeichnungen abgeleitet."
+```
+
+Add to `excluded:`, so the rejected candidates are not reconsidered from memory later:
+
+```yaml
+  eurostat_gisco_nuts: "boundary layer rejected: GISCO download terms state 'the data will not be used for commercial purposes' (verified 2026-07-30); Europe-only in any case"
+  gadm: "boundary layer rejected: explicitly non-commercial licence"
+```
+
+- [ ] **Step 8: Point the pilot at the real layers**
+
+In `data/aerial/corpus/ingest.py`, `run_ingest` already threads `boundaries` through to `build_pool`. Add the default so a production run does not silently pool nothing, immediately after `out_root = Path(out_root)`:
+
+```python
+    if boundaries is None:
+        # Not optional in practice: six of the nine Wave A sources carry no
+        # administrative field, so with no layer they refuse every crop.
+        from data.aerial.corpus.boundaries import load_wave_a_boundaries
+        boundaries = load_wave_a_boundaries()
+```
+
+The ingest tests all pass an explicit `boundaries=`, so they are unaffected and still never touch the filesystem outside `tmp_path`.
+
+- [ ] **Step 9: Run the tests**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_boundaries.py -q`
+Expected: PASS, 18 passed (3 skipped if the layers have not been built).
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 18. `test_registry_data.py` and `test_schema.py` must be unchanged and still green — the `gsd_m` change is additive.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add scripts/fetch_admin_boundaries.py data/aerial/corpus/boundaries.py \
+        data/aerial/sources/schema.py data/aerial/sources/registry.yaml \
+        data/aerial/sources/licences/natural_earth_pd@2026-07-30.txt \
+        data/aerial/sources/licences/natural_earth_pd@2026-07-30.json \
+        data/aerial/sources/licences/de_bkg_dlde_by20@2026-07-30.txt \
+        data/aerial/sources/licences/de_bkg_dlde_by20@2026-07-30.json \
+        data/aerial/sources/evidence/ev_ne_pd_01.json \
+        data/aerial/sources/evidence/ev_ne_commercial_01.json \
+        data/aerial/sources/evidence/ev_bkg_vg250_free_01.json \
+        data/aerial/sources/evidence/ev_bkg_vg250_free_01.txt \
+        data/aerial/sources/evidence/ev_dlde_by20_commercial_01.json \
+        data/aerial/corpus/boundaries/SOURCES.lock.json \
+        data/aerial/corpus/ingest.py .gitignore \
+        data/aerial/tests/test_corpus_boundaries.py
+git commit -m "corpus: Natural Earth + BKG VG250 admin boundary layers, licensed and registered"
+```
+
+---
+
 ## Definition of done
 
-- `python -m pytest data/aerial -q` passes, with roughly **+160 tests** over the 413 baseline and no existing test modified.
-- `data/aerial/corpus/` contains `lattice.py`, `candidate.py`, `attribution.py`, `plan_pool.py`, `fetch.py`, `qc.py`, `dedup.py`, `ingest.py`.
-- `run_ingest` on a gated registry produces `candidates.parquet` conforming to `CANDIDATE_SCHEMA`, one lossless 8-bit RGB PNG per ingested crop, a valid-mask sidecar for every partly covered crop, and `ingest_report.json` naming every refusal, cap bind, shortfall, fetch rejection and QC rejection reason.
+- `python -m pytest data/aerial -q` passes, with roughly **+215 tests** over the 413 baseline and no existing test weakened.
+- `data/aerial/corpus/` contains `lattice.py`, `candidate.py`, `attribution.py`, `boundaries.py`, `plan_pool.py`, `fetch.py`, `tile_cache.py`, `qc.py`, `dedup.py`, `ingest.py`; `scripts/fetch_admin_boundaries.py` builds and checksums the boundary layers.
+- `run_ingest` on a gated registry produces `candidates.parquet` conforming to `CANDIDATE_SCHEMA`, one lossless 8-bit RGB PNG per ingested crop, a valid-mask sidecar for every partly covered crop, and `ingest_report.json` naming every refusal, cap bind, shortfall, fetch rejection, QC rejection reason and the tile-cache statistics.
 - Nothing enters the pool from a product `gate.release_ready` refuses; nothing is upsampled; no crop below `MIN_VALID_FRACTION` is written; no candidate lacks a re-fetch record; no `admin_region` is country-level.
+- A whole-file route reads each source sheet **once**, not once per crop: `fetch_pool` groups by tile and the 2 GiB single-flight LRU covers the rest.
 
 ## Known gaps, recorded not hidden
 
@@ -5018,5 +6588,8 @@ git commit -m "corpus: end-to-end ingest to candidates.parquet with a full rejec
 2. **Orthorectification is only partly checked.** `check_orthorectification` measures georeferencing displacement. Building lean and mosaic smear need a reference image and are not detected.
 3. **`source_file_sha256` is `None` for windowed range reads.** The re-fetch record is still complete (href + window + transform + level reconstruct the window), but exact file identity is unavailable for COG routes that never fetch the whole file.
 4. **A featureless snowfield is rejected as cloud.** `check_cloud`'s texture term separates textured snow from cloud; genuinely flat white ground cannot be distinguished in one crop. Conservative direction, declared.
-5. **The admin boundary layer is caller-supplied data.** Its own licence and provenance must be recorded in the licence manifest alongside the imagery sources; without it, six of the nine Wave A sources produce zero pooled crops by design.
-6. **`canonical_native_window_hash` is not stored per crop.** Registry design §7.3 defines four identifiers; the `CropCandidate` boundary interface carries three of them (`source_file_sha256` inside the re-fetch record, `canonical_crop_hash`, `geo_identity`). The fourth detects a provider re-encoding the same window and is a probe-time signal about a route, not a property of a crop, so it stays in the probe records where it already lives.
+5. **The admin boundary layer needs two sources, and Germany is the reason.** Natural Earth 1:10m admin-1 (public domain, commercial use explicit) resolves the required unit for eight of nine Wave A countries — including Slovenia's 12 NUTS-3 statistical regions, via its `region` attribute rather than `name`. It gives Germany only the 16 Bundesländer, so `de_niedersachsen` would be one administrative region capped at 3,000 of `eu_rest`'s 15,000 against 5,712 capacity. BKG VG250's Kreise layer (dl-de/by-2-0, commercial use explicit) covers Germany. **Eurostat GISCO NUTS was checked and rejected: its terms state "the data will not be used for commercial purposes"** — the same disqualification as GADM. Both layers are registered under `stratification_sources` with archived instruments and evidence (Task 14).
+6. **Natural Earth 1:10m is land-only, so a coastal or offshore crop centroid resolves to no region** and becomes a counted `admin_region_unresolved` refusal rather than a crop. Measured: a point at (13.65, 45.55) in the northern Adriatic hits no polygon. Wave A sources are land surveys, so the loss is confined to shoreline crops; if it proves material, a coastal-buffered layer is the fix, not a country fallback.
+7. **The German layer is published at a rolling `aktuell` URL.** BKG republishes VG250 annually, so its checksum changes; `SOURCES.lock.json` makes that visible in git and `scripts/fetch_admin_boundaries.py --check` detects it. The Natural Earth zip is version-pinned to v5.1.1 and its sha256 is asserted, because the per-country unit table was verified against that exact build.
+8. **`canonical_native_window_hash` is not stored per crop.** Registry design §7.3 defines four identifiers; the `CropCandidate` boundary interface carries three of them (`source_file_sha256` inside the re-fetch record, `canonical_crop_hash`, `geo_identity`). The fourth detects a provider re-encoding the same window and is a probe-time signal about a route, not a property of a crop, so it stays in the probe records where it already lives.
+
