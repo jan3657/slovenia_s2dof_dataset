@@ -98,6 +98,44 @@ def _bbox_in_tile_crs(bbox_wgs84: tuple[float, float, float, float], epsg
     return tuple(bbox), crs
 
 
+def promote_declared_epsg(item: dict, epsg: int | None) -> dict:
+    """Copy a CALLER-DECLARED native EPSG into ``properties['proj:epsg']``,
+    but only when the item itself declares none.
+
+    This is the one promotion in this package whose value does NOT come off
+    the item, so it is the one that has to justify itself.
+
+    ``_bbox_in_tile_crs`` leaves a tile in EPSG:4326 when no ``proj:epsg`` is
+    found, and ``corpus.plan_pool`` then refuses that whole product with
+    ``tile_crs_not_projected`` - the crop lattice is metric and cannot be laid
+    on degrees. Measured live 2026-07-30, two release-ready Wave A products
+    publish no ``proj:epsg`` anywhere in item or asset: Niedersachsen's DOP20
+    (the registry's own notes record it) and every LINZ nz-imagery item. Both
+    would therefore pool ZERO crops while looking perfectly healthy, because
+    discovery succeeds and the refusal is charged to the tile CRS.
+
+    Unlike ``gsd``, a wrong value here cannot fabricate resolution: the bbox
+    is reprojected from the item's own spec-mandated WGS84 bbox, so a wrong
+    EPSG produces coordinates that do not contain the tile's ground at all
+    and every crop from it is rejected loudly at read time. It is still a
+    caller assertion, so it follows the precedent already set by
+    ``S3PrefixDiscovery.native_gsd_m``: a registry-declared constant, passed
+    in explicitly, never a default. ``epsg=None`` (the default) keeps the
+    previous behaviour exactly.
+
+    An item's own declaration always wins - this only ever fills a gap.
+    """
+    if epsg is None:
+        return item
+    props = dict(item.get("properties", {}))
+    if props.get("proj:epsg") is not None:
+        return item
+    props["proj:epsg"] = int(epsg)
+    out = dict(item)
+    out["properties"] = props
+    return out
+
+
 def stac_item_to_tile(item: dict, source_id: str, product_id: str,
                       asset_key: str) -> SourceTile:
     props = item.get("properties", {})

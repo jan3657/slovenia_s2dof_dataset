@@ -374,3 +374,34 @@ def test_entries_are_unique(tmp_path):
                      targets={"si_neighbours": 24}, seed=7, boundaries=_boundaries())
     ids = [e.crop_id for e in res.entries]
     assert len(ids) == len(set(ids))
+
+
+# --- a tile too small for the crop lattice (smoke build, 2026-07-30) ---------
+def test_a_product_whose_tiles_hold_no_whole_crop_cell_is_refused_with_a_reason(tmp_path):
+    """ch_swisstopo publishes 1 km items against a 1024 m crop cell, so no
+    cell is ever fully contained. Before this refusal existed the product
+    simply never appeared in the pool: route selectable, tiles discovered,
+    nothing recorded anywhere. An absent product must be explained."""
+    small = [SourceTile(
+        source_id="si_dof", product_id="dof050", tile_id=f"s{i}",
+        bbox=(400_000.0 + i * 1000.0, 80_000.0,
+              400_000.0 + i * 1000.0 + 1000.0, 81_000.0),
+        tile_crs="EPSG:3794", native_gsd_m=0.5, acquired_start=date(2023, 5, 4),
+        acquired_end=date(2023, 5, 4), acquired_precision="day",
+        href=f"https://example.invalid/{i}.tif") for i in range(3)]
+    result = build_pool(registry=_registry(), probe_store=_store(tmp_path),
+                        tiles_by_product={("si_dof", "dof050"): small},
+                        targets={"si_neighbours": 100}, seed=7,
+                        boundaries=_boundaries())
+    assert result.entries == ()
+    reasons = [r.reason for r in result.refusals]
+    assert any(r.startswith("no_crop_cells: 3 of 3 projected tile(s)") for r in reasons), reasons
+
+
+def test_tiles_that_do_hold_crop_cells_raise_no_no_crop_cells_refusal(tmp_path):
+    result = build_pool(registry=_registry(), probe_store=_store(tmp_path),
+                        tiles_by_product={("si_dof", "dof050"): _tiles(2)},
+                        targets={"si_neighbours": 10}, seed=7,
+                        boundaries=_boundaries())
+    assert result.entries
+    assert not any(r.reason.startswith("no_crop_cells") for r in result.refusals)

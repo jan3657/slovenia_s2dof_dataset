@@ -34,7 +34,7 @@ from urllib.parse import urljoin
 import certifi
 import requests
 
-from data.aerial.drivers.discovery.stac import stac_item_to_tile
+from data.aerial.drivers.discovery.stac import promote_declared_epsg, stac_item_to_tile
 from data.aerial.types import SourceTile
 
 
@@ -109,6 +109,7 @@ class StacStaticDiscovery:
     def __init__(self, endpoint: str = "", source_id: str = "", product_id: str = "",
                  asset_key: str = "visual", href_prefixes: tuple[str, ...] = (),
                  collection_gsd_max_m: float | None = None,
+                 tile_epsg: int | None = None,
                  max_collections: int = 40) -> None:
         self.endpoint = endpoint
         self.source_id = source_id
@@ -116,6 +117,11 @@ class StacStaticDiscovery:
         self.asset_key = asset_key
         self.href_prefixes = tuple(href_prefixes)
         self.collection_gsd_max_m = collection_gsd_max_m
+        # Caller-declared native EPSG, used only when the item declares none -
+        # see stac.promote_declared_epsg. Measured 2026-07-30, no nz-imagery
+        # item or asset carries proj:epsg, although every collection href
+        # encodes it (``.../rgb/2193/collection.json``).
+        self.tile_epsg = tile_epsg
         self.max_collections = max_collections
         # Populated by selected_collections(); read by the probe harness and
         # the coverage report so a truncated walk is never mistaken for a
@@ -220,7 +226,9 @@ class StacStaticDiscovery:
                 if not bbox_intersects(tuple(aoi_wgs84), tuple(item["bbox"][:4])):
                     continue
                 prepared = absolutize_asset_href(
-                    promote_collection_gsd(item, gsd), item_url, self.asset_key)
+                    promote_declared_epsg(promote_collection_gsd(item, gsd),
+                                          self.tile_epsg),
+                    item_url, self.asset_key)
                 tiles.append(stac_item_to_tile(prepared, self.source_id,
                                                self.product_id, self.asset_key))
         return tiles

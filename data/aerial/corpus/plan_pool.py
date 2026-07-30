@@ -40,8 +40,8 @@ from data.aerial.corpus.attribution import (
     provider_for, survey_id_for,
 )
 from data.aerial.corpus.lattice import (
-    cell_bbox, cell_centre, crop_cells_within, crop_id, spatial_cell_id_for,
-    split_block_id_for,
+    CROP_SIZE_M, cell_bbox, cell_centre, crop_cells_within, crop_id,
+    spatial_cell_id_for, split_block_id_for,
 )
 from data.aerial.gate import DEFAULT_USES, release_ready, selectable_routes
 from data.aerial.sources.schema import Registry
@@ -169,11 +169,23 @@ def _candidates_for_product(src, prod, route, tiles, refusals,
         refusals.append(PoolRefusal(src.id, prod.id, f"unknown_provider: {exc}"))
         return out
     unresolved_region = 0
+    no_cell_tiles = 0
+    projected_tiles = 0
     for tile in tiles:
         if not CRS.from_user_input(tile.tile_crs).is_projected:
             refusals.append(PoolRefusal(src.id, prod.id, "tile_crs_not_projected"))
             continue
-        for cell in crop_cells_within(tile.tile_crs, tile.bbox):
+        projected_tiles += 1
+        cells = crop_cells_within(tile.tile_crs, tile.bbox)
+        if not cells:
+            # A source tile smaller than the crop lattice cell yields nothing,
+            # and without this it yields nothing SILENTLY: the product keeps a
+            # selectable route, discovers tiles, raises no refusal, and simply
+            # never appears in the pool. Measured 2026-07-30, that is exactly
+            # what ch_swisstopo does - its items are 1 km squares against a
+            # 1024 m crop cell, so no cell is ever fully contained.
+            no_cell_tiles += 1
+        for cell in cells:
             bbox = cell_bbox(cell)
             cx, cy = cell_centre(cell)
             lon_min, lat_min, lon_max, lat_max = transform_bounds(
@@ -205,6 +217,13 @@ def _candidates_for_product(src, prod, route, tiles, refusals,
                 licence_ref=prod.licence, route_rendered=route.rendered,
                 geometry=prod.geometry, declared_bands=tuple(prod.bands),
                 href=tile.href, tile=tile))
+    if no_cell_tiles:
+        refusals.append(PoolRefusal(
+            src.id, prod.id,
+            f"no_crop_cells: {no_cell_tiles} of {projected_tiles} projected tile(s) "
+            f"contain no whole {int(CROP_SIZE_M)} m crop cell; a tile smaller than "
+            f"the crop lattice can never yield a crop, and without this refusal the "
+            f"product would be absent from the pool with nothing recorded"))
     if unresolved_region:
         refusals.append(PoolRefusal(
             src.id, prod.id,

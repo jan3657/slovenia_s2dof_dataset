@@ -15,6 +15,38 @@ from rasterio.io import MemoryFile
 from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
 
+
+class WmsServiceExceptionError(ValueError):
+    """The server answered HTTP 200 with an OGC ServiceExceptionReport.
+
+    A WMS reports refusals in-band: exceeded WIDTH/HEIGHT limits, an unknown
+    LAYERS value and an unsupported CRS all come back as XML with a 200
+    status. Handing that XML to rasterio produced "not recognized as being in
+    a supported file format", which ingest recorded as `read_failed` - an
+    unreadable raster - hiding a message that names both the service and the
+    reason. Measured 2026-07-30, `it_fvg/trueorto_1720` answers a
+    5120 x 5120 px request (the size a 1024 m crop needs at its declared
+    0.2 m delivered GSD) with exactly that report.
+    """
+
+
+def raise_for_service_exception(blob: bytes, url: str) -> None:
+    """Refuse an XML error document before it reaches the raster decoder.
+
+    Sniffed on the leading bytes only. Every raster format this driver can
+    receive (TIFF `II*`/`MM\\0*`, PNG, JPEG) has a binary magic number that
+    cannot begin with an XML prolog or an element open, so this cannot
+    misfire on a real image.
+    """
+    head = blob[:512].lstrip()
+    if not head.startswith(b"<?xml") and not head.startswith(b"<"):
+        return
+    text = blob[:4096].decode("utf-8", errors="replace")
+    raise WmsServiceExceptionError(
+        f"WMS GetMap to {url} returned XML, not an image - the service refused "
+        f"the request in-band with HTTP 200. Server said: {text.strip()}")
+
+
 class WmsGetMapRaster:
     name = "wms_getmap"
 
@@ -74,6 +106,7 @@ class WmsGetMapRaster:
                                     width, height, req.tile.tile_crs, self.version,
                                     self.image_format)
         blob = transport.get(url)
+        raise_for_service_exception(blob, url)
         with MemoryFile(blob) as mem, mem.open() as src:
             arr = src.read()
             pixels = np.transpose(arr, (1, 2, 0))

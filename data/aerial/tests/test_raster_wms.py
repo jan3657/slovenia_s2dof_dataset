@@ -273,3 +273,40 @@ def test_unexplained_band_count_is_refused():
     d = WmsGetMapRaster(layer="DOF5", band_order=("R",))
     with pytest.raises(ValueError, match="band count"):
         d.read_native(_band_req(), transport=_FootprintTransport(hole=False))
+
+
+# --- in-band service exceptions (smoke build, 2026-07-30) -------------------
+SERVICE_EXCEPTION = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<ServiceExceptionReport version="1.3.0" xmlns="http://www.opengis.net/ogc">'
+    b'<ServiceException>Image size limit exceeded: 5120x5120 &gt; 4096x4096'
+    b'</ServiceException></ServiceExceptionReport>')
+
+
+class _ServiceExceptionTransport:
+    name = "svcexc"
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        return SERVICE_EXCEPTION
+
+    def open_path(self, href):
+        return href
+
+
+def test_a_service_exception_report_is_refused_by_name_not_as_a_corrupt_raster():
+    """it_fvg answers an oversized GetMap with HTTP 200 and this XML. Handed
+    to rasterio it became "not recognized as being in a supported file
+    format", which ingest recorded as `read_failed` - losing both the fact
+    that the SERVICE refused and the reason it gave."""
+    from data.aerial.drivers.raster.wms_getmap import WmsServiceExceptionError
+
+    with pytest.raises(WmsServiceExceptionError) as exc:
+        WmsGetMapRaster(layer="L").read_native(_req(),
+                                               transport=_ServiceExceptionTransport())
+    assert "Image size limit exceeded" in str(exc.value)
+    assert "5120x5120" in str(exc.value)
+
+
+def test_a_real_image_response_is_not_mistaken_for_a_service_exception():
+    read = WmsGetMapRaster(layer="L").read_native(_req(), transport=_StubTransport())
+    assert read.pixels.shape == (128, 128, 3)

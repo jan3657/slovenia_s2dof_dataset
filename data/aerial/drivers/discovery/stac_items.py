@@ -33,7 +33,7 @@ from __future__ import annotations
 import certifi
 import requests
 
-from data.aerial.drivers.discovery.stac import stac_item_to_tile
+from data.aerial.drivers.discovery.stac import promote_declared_epsg, stac_item_to_tile
 from data.aerial.types import SourceTile
 
 
@@ -119,6 +119,7 @@ class StacItemsDiscovery:
                  source_id: str = "", product_id: str = "",
                  asset_key: str | None = None, asset_gsd_m: float | None = None,
                  gsd_property: str | None = None, gsd_property_scale: float = 1.0,
+                 tile_epsg: int | None = None,
                  page_size: int = 100, max_pages: int = 50) -> None:
         by_asset = asset_gsd_m is not None
         by_property = asset_key is not None and gsd_property is not None
@@ -137,6 +138,11 @@ class StacItemsDiscovery:
         self.asset_gsd_m = asset_gsd_m
         self.gsd_property = gsd_property
         self.gsd_property_scale = gsd_property_scale
+        # Caller-declared native EPSG, used only when the item declares none -
+        # see stac.promote_declared_epsg for why this exists and what it may
+        # not be used for. Niedersachsen's DOP20 needs it; swisstopo does not
+        # (its assets carry proj:epsg).
+        self.tile_epsg = tile_epsg
         self.page_size = page_size
         self.max_pages = max_pages
 
@@ -157,6 +163,7 @@ class StacItemsDiscovery:
             key = self.asset_key
             promoted = promote_property_gsd(item, self.gsd_property,
                                             self.gsd_property_scale)
+        promoted = promote_declared_epsg(promoted, self.tile_epsg)
         return stac_item_to_tile(promoted, self.source_id, self.product_id, key)
 
     def search(self, aoi_wgs84, *, vintage=None, limit: int = 50) -> list[SourceTile]:

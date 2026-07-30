@@ -201,3 +201,33 @@ def test_get_driver_returns_a_real_stac_items_driver():
                    source_id="s", product_id="p", asset_gsd_m=0.1)
     assert isinstance(d, StacItemsDiscovery)
     assert d.name == "stac_items"
+
+
+# --- caller-declared native EPSG (smoke build, 2026-07-30) -------------------
+def test_a_declared_tile_epsg_projects_an_item_that_carries_none(monkeypatch):
+    """Niedersachsen publishes no proj:epsg, so without this the whole product
+    is refused by plan_pool as `tile_crs_not_projected` and pools zero crops."""
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get",
+                        lambda url, **kw: _Resp({"features": [NDS_ITEM], "links": []}))
+    d = StacItemsDiscovery(endpoint="https://dop.stac.lgln.niedersachsen.de",
+                           collection="DOP", source_id="de_niedersachsen",
+                           product_id="dop20", asset_key="dop20_rgb",
+                           gsd_property="bodenpixelgroesse", gsd_property_scale=0.01,
+                           tile_epsg=25832)
+    t = d.search((9.70, 52.35, 9.76, 52.40), limit=1)[0]
+    assert t.tile_crs == "EPSG:25832"
+    # The bbox travelled with the CRS: metres, not relabelled degrees.
+    assert t.bbox[2] - t.bbox[0] > 100.0
+
+
+def test_an_items_own_proj_epsg_beats_the_declared_one(monkeypatch):
+    """The declared value only ever fills a gap; it never overrides the item."""
+    item = dict(NDS_ITEM)
+    item["properties"] = {**NDS_ITEM["properties"], "proj:epsg": 25833}
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get",
+                        lambda url, **kw: _Resp({"features": [item], "links": []}))
+    d = StacItemsDiscovery(endpoint="https://x", collection="DOP", source_id="s",
+                           product_id="p", asset_key="dop20_rgb",
+                           gsd_property="bodenpixelgroesse", gsd_property_scale=0.01,
+                           tile_epsg=25832)
+    assert d.search((9.70, 52.35, 9.76, 52.40), limit=1)[0].tile_crs == "EPSG:25833"

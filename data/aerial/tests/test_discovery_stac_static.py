@@ -228,3 +228,27 @@ def test_get_driver_returns_a_real_stac_static_driver():
                    product_id="p", asset_key="visual")
     assert isinstance(d, StacStaticDiscovery)
     assert d.name == "stac_static"
+
+
+# --- caller-declared native EPSG (smoke build, 2026-07-30) -------------------
+def test_a_declared_tile_epsg_projects_linz_items_that_carry_none(monkeypatch):
+    """No nz-imagery item or asset declares proj:epsg, so without this every
+    LINZ tile stays in EPSG:4326 and plan_pool refuses the whole product."""
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+                        _fake_get_factory([]))
+    d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
+                            product_id="nz_imagery", asset_key="visual",
+                            href_prefixes=("/southland/",), tile_epsg=2193)
+    tiles = d.search((167.89, -44.65, 167.91, -44.63), limit=5)
+    assert tiles and all(t.tile_crs == "EPSG:2193" for t in tiles)
+    assert tiles[0].bbox[2] - tiles[0].bbox[0] > 100.0
+
+
+def test_without_a_declared_tile_epsg_linz_items_stay_in_wgs84(monkeypatch):
+    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+                        _fake_get_factory([]))
+    d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
+                            product_id="nz_imagery", asset_key="visual",
+                            href_prefixes=("/southland/",))
+    assert all(t.tile_crs == "EPSG:4326"
+               for t in d.search((167.89, -44.65, 167.91, -44.63), limit=5))
