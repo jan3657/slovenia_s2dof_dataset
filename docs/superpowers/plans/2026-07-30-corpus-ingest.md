@@ -1982,3 +1982,2050 @@ Expected: all pass, total up 21.
 git add data/aerial/corpus/plan_pool.py data/aerial/tests/test_corpus_plan_pool.py
 git commit -m "corpus: deterministic candidate pool behind the release gate, under §7.2 caps (D3)"
 ```
+
+---
+
+### Task 6: `fetch.py` — one crop: native read → 1.0 m grid → PNG + re-fetch record
+
+**Files:**
+- Create: `data/aerial/corpus/fetch.py`
+- Test: `data/aerial/tests/test_corpus_fetch.py`
+
+**Interfaces:**
+- Consumes: `plan_pool.PoolEntry`; `types.NativeRequest`, `NativeRead`, `Provenance`, `Radiometry`; `grid.resample.grid_for_bbox`, `to_target_grid`, `MIN_VALID_FRACTION`, `ResampleError`; `identity.canonical_crop_hash`, `geo_identity`; `drivers.raster.footprint.split_footprint`, `FootprintBandError`; `candidate.CropCandidate`, `MissingRefetchRecordError`, `_validate_refetch_record`.
+- Produces: `TARGET_GSD_M = 1.0`, `CROP_PX = 1024`, `FETCH_REJECT_REASONS`, `MissingRgbBandsError`, `IngestRecord` (with `.to_candidate(...)`), `FetchOutcome`, `crop_png_path(entry) -> str`, `rgb_from(pixels, band_order) -> np.ndarray`, `fetch_crop(entry, *, raster, transport, out_root) -> FetchOutcome`, `write_ingest_record`, `read_ingest_record`, `load_records(out_root) -> tuple[IngestRecord, ...]`.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_fetch.py`:
+
+```python
+"""Single-crop ingest: read -> 1 m -> PNG -> re-fetch record.
+
+Rasters are real GeoTIFFs written into tmp_path and read through CogRaster
+with a stub transport, so nothing touches the network.
+
+    python -m pytest data/aerial/tests/test_corpus_fetch.py -v
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pytest
+import rasterio
+from PIL import Image
+from rasterio.transform import from_origin
+
+from data.aerial.corpus.fetch import (
+    CROP_PX, TARGET_GSD_M, IngestRecord, crop_png_path, fetch_crop, load_records,
+    read_ingest_record, rgb_from,
+)
+from data.aerial.corpus.plan_pool import PoolEntry
+from data.aerial.drivers.raster.cog import CogRaster
+from data.aerial.types import SourceTile
+
+CRS = "EPSG:3794"
+BBOX = (460_800.0, 100_352.0, 461_824.0, 101_376.0)   # crop cell ix=450, iy=98
+CROP_ID = "dof050__epsg3794__450_98"
+
+
+class _LocalTransport:
+    """open_path returns a local file; CogRaster does the rest."""
+    name = "local"
+
+    def __init__(self):
+        self.calls = 0
+
+    def open_path(self, href):
+        self.calls += 1
+        return href
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        raise AssertionError("fetch must not use byte-range GET for a COG route")
+
+
+def _write_tif(path, array, *, gsd=0.5, nodata=None, dtype="uint8"):
+    h, w, c = array.shape
+    with rasterio.open(path, "w", driver="GTiff", height=h, width=w, count=c,
+                       dtype=dtype, crs=CRS, nodata=nodata,
+                       transform=from_origin(BBOX[0], BBOX[3], gsd, gsd)) as dst:
+        for b in range(c):
+            dst.write(array[:, :, b], b + 1)
+    return str(path)
+
+
+def _checkerboard(n=2048, bands=3):
+    a = np.zeros((n, n, bands), np.uint8)
+    a[0::2, 0::2, :] = 100
+    a[1::2, 1::2, :] = 100
+    return a
+
+
+def _entry(href, *, tile_id="t000", declared_bands=("R", "G", "B"), native_gsd_m=0.5,
+           delivered_gsd_m=0.5, block="si_neighbours"):
+    tile = SourceTile(source_id="si_dof", product_id="dof050", tile_id=tile_id,
+                      bbox=BBOX, tile_crs=CRS, native_gsd_m=native_gsd_m,
+                      acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+                      acquired_precision="day", href=href)
+    return PoolEntry(
+        crop_id=CROP_ID, source_id="si_dof", product_id="dof050", route_id="gurs_cog",
+        tile_id=tile_id, block=block, provider="GURS", survey_id="dof050:SI-000:2023",
+        admin_region="SI-000", crs=CRS, bbox=BBOX, centroid_lonlat=(14.5, 46.05),
+        spatial_cell_id="epsg3794_10000_46_10", split_block_id="epsg3794_20000_23_5",
+        native_gsd_m=native_gsd_m, delivered_gsd_m=delivered_gsd_m,
+        acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+        acquired_precision="day", licence_ref="si_gurs_ccby40@2026-07-29",
+        route_rendered=False, geometry="ortho", declared_bands=declared_bands,
+        href=href, tile=tile)
+
+
+def test_png_path_is_scoped_by_block_and_split_block():
+    e = _entry("x")
+    assert crop_png_path(e) == (
+        "crops/si_neighbours/epsg3794_20000_23_5/dof050__epsg3794__450_98.png")
+
+
+def test_rgb_from_selects_the_declared_channels():
+    px = np.zeros((2, 2, 4), np.uint8)
+    px[..., 0], px[..., 1], px[..., 2], px[..., 3] = 1, 2, 3, 4
+    out = rgb_from(px, ("R", "G", "B", "N"))
+    assert out.shape == (2, 2, 3)
+    assert (out[..., 0] == 1).all() and (out[..., 2] == 3).all()
+
+
+def test_fetch_writes_a_1024_square_png_at_one_metre(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "written", out.reason
+    png = tmp_path / "corpus" / out.record.png_path
+    with Image.open(png) as im:
+        assert im.size == (CROP_PX, CROP_PX)
+        assert im.mode == "RGB"
+        assert im.format == "PNG"
+    assert out.record.valid_fraction == 1.0
+
+
+def test_fetch_area_averages_rather_than_subsampling(tmp_path):
+    """0.5 m checkerboard of 0 and 100 must become a flat 50 at 1.0 m. A
+    nearest-neighbour resample would give 0 or 100 (parent §4)."""
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    arr = np.asarray(Image.open(tmp_path / "corpus" / out.record.png_path))
+    assert abs(int(arr[512, 512, 0]) - 50) <= 1
+    assert arr.std() < 2.0
+
+
+def test_fetch_records_the_full_refetch_record(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    p = out.record.provenance
+    assert p.source_id == "si_dof" and p.product_id == "dof050"
+    assert p.route_id == "gurs_cog" and p.tile_id == "t000"
+    assert p.licence_ref == "si_gurs_ccby40@2026-07-29"
+    assert p.route_rendered is False
+    assert p.crs == CRS
+    assert len(p.native_window) == 4 and len(p.transform) == 6
+    assert p.delivered_gsd_m == 0.5
+
+
+def test_fetch_records_both_identity_hashes(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert len(out.record.canonical_crop_hash) == 64
+    assert len(out.record.geo_identity) == 64
+
+
+def test_a_crop_below_the_valid_fraction_minimum_is_rejected_with_a_reason(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0                    # 73% of the frame is nodata
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "rejected"
+    assert out.reason == "valid_fraction_below_minimum"
+    assert out.record is None
+
+
+def test_a_rejected_crop_is_never_padded_onto_disk(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    root = tmp_path / "corpus"
+    fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+               out_root=root)
+    assert not (root / crop_png_path(_entry(href))).exists()
+    reject = (root / crop_png_path(_entry(href))).with_name(
+        f"{CROP_ID}.reject.json")
+    assert reject.exists()
+
+
+def test_a_footprint_band_drives_valid_and_is_not_read_as_nir(tmp_path):
+    a = np.zeros((2048, 2048, 4), np.uint8)
+    a[..., :3] = 100
+    a[..., 3] = 255
+    a[:256, :, 3] = 0                     # 12.5% off-footprint
+    href = _write_tif(tmp_path / "src.tif", a)
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "written", out.reason
+    assert 0.85 < out.record.valid_fraction < 0.90
+
+
+def test_a_non_eight_bit_product_is_rejected_not_rescaled(tmp_path):
+    """Parent §5 forbids dataset-level radiometric harmonisation; silently
+    rescaling 16-bit into 8-bit would be exactly that."""
+    a = (np.ones((2048, 2048, 3), np.uint16) * 1000)
+    href = _write_tif(tmp_path / "src16.tif", a, dtype="uint16")
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "rejected" and out.reason == "unsupported_bit_depth"
+
+
+def test_fetch_is_resumable_and_does_not_re_read(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    t = _LocalTransport()
+    root = tmp_path / "corpus"
+    first = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    calls_after_first = t.calls
+    second = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    assert first.status == "written" and second.status == "skipped"
+    assert t.calls == calls_after_first
+    assert second.record == first.record
+
+
+def test_a_rejection_is_also_resumable(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    t = _LocalTransport()
+    root = tmp_path / "corpus"
+    fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    calls = t.calls
+    again = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    assert again.status == "skipped" and again.reason == "valid_fraction_below_minimum"
+    assert t.calls == calls
+
+
+def test_the_sidecar_round_trips(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    sidecar = (root / out.record.png_path).with_suffix(".json")
+    assert read_ingest_record(sidecar) == out.record
+    assert load_records(root) == (out.record,)
+
+
+def test_ingest_record_becomes_a_candidate_once_qc_and_dedup_have_run(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    c = out.record.to_candidate(qc_status="pass", qc_reasons=(), quality_score=0.7,
+                                dedup_group="g", dedup_survivor=True)
+    assert c.crop_id == CROP_ID and c.qc_status == "pass"
+    assert c.provenance == out.record.provenance
+    assert c.bbox == BBOX and c.crs == CRS
+
+
+def test_a_driver_failure_is_recorded_not_raised(tmp_path):
+    class _Boom:
+        name = "boom"
+
+        def read_native(self, req, *, transport):
+            raise OSError("connection reset")
+
+    out = fetch_crop(_entry("nowhere.tif"), raster=_Boom(),
+                     transport=_LocalTransport(), out_root=tmp_path / "corpus")
+    assert out.status == "rejected" and out.reason == "read_failed"
+    assert "connection reset" in out.detail
+
+
+def test_target_grid_constants_are_the_operating_point():
+    assert TARGET_GSD_M == 1.0 and CROP_PX == 1024
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.fetch'`
+
+- [ ] **Step 3: Write the implementation**
+
+Create `data/aerial/corpus/fetch.py`:
+
+```python
+"""Crop ingest: native read -> 1.0 m target grid -> lossless PNG (design D1, D8).
+
+Three rules shape this module.
+
+  * NEVER UPSAMPLE. `to_target_grid` refuses a read coarser than the target,
+    and that refusal is recorded as a rejection rather than swallowed.
+  * THE VALID MASK TRAVELS WITH THE PIXELS. The footprint band (if any) folds
+    into it before resampling, and a crop whose valid fraction falls below
+    `MIN_VALID_FRACTION` is REJECTED, never padded.
+  * A CROP WITH NO RE-FETCH RECORD IS A BUG. The record is validated before
+    anything is written, and a missing field raises rather than degrading the
+    crop.
+
+Resumability is per crop and lock-free: each crop writes a `<crop_id>.json`
+sidecar beside its PNG on success, or a `<crop_id>.reject.json` on rejection.
+Either file's presence means "this crop is done", so a thread pool needs no
+shared ledger and an interrupted run resumes exactly where it stopped.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import tempfile
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+from PIL import Image
+
+from data.aerial.corpus.candidate import (
+    CropCandidate, _validate_refetch_record,
+)
+from data.aerial.corpus.plan_pool import PoolEntry
+from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
+from data.aerial.grid.resample import (
+    MIN_VALID_FRACTION, ResampleError, grid_for_bbox, to_target_grid,
+)
+from data.aerial.identity import canonical_crop_hash, geo_identity
+from data.aerial.types import NativeRead, NativeRequest, Provenance
+
+TARGET_GSD_M = 1.0
+CROP_PX = 1024
+SUPPORTED_BIT_DEPTH = 8
+
+FETCH_REJECT_REASONS = (
+    "read_failed",                  # the driver raised; the crop is skipped, not lost
+    "unsupported_bit_depth",        # rescaling would be §5 harmonisation
+    "band_identity_unresolved",     # split_footprint refused to guess
+    "coarser_than_target",          # would require upsampling (parent §4)
+    "valid_fraction_below_minimum",  # design §5 invariant 3
+    "missing_rgb_bands",
+    "wrong_crop_size",
+)
+
+
+class MissingRgbBandsError(ValueError):
+    pass
+
+
+def crop_png_path(entry: PoolEntry) -> str:
+    """Relative path of the crop's PNG. Sharded by block and 20 km split
+    block so no directory holds more than a few thousand files."""
+    return f"crops/{entry.block}/{entry.split_block_id}/{entry.crop_id}.png"
+
+
+def rgb_from(pixels: np.ndarray, band_order: Sequence[str]) -> np.ndarray:
+    order = tuple(band_order)
+    try:
+        idx = [order.index(b) for b in ("R", "G", "B")]
+    except ValueError as exc:
+        raise MissingRgbBandsError(
+            f"band order {order} does not contain R, G and B; the corpus ships "
+            f"8-bit RGB (design D7)") from exc
+    return np.ascontiguousarray(pixels[:, :, idx])
+
+
+@dataclass(frozen=True)
+class IngestRecord:
+    """Everything fetch knows. QC and dedup fill the rest."""
+    crop_id: str
+    source_id: str
+    product_id: str
+    route_id: str
+    tile_id: str
+    block: str
+    provider: str
+    survey_id: str
+    admin_region: str
+    crs: str
+    bbox: tuple[float, float, float, float]
+    centroid_lonlat: tuple[float, float]
+    spatial_cell_id: str
+    split_block_id: str
+    geo_identity: str
+    canonical_crop_hash: str
+    native_gsd_m: float
+    delivered_gsd_m: float
+    acquired_start: date | None
+    acquired_end: date | None
+    acquired_precision: str
+    valid_fraction: float
+    png_path: str
+    provenance: Provenance
+    licence_ref: str
+    route_rendered: bool
+    geometry: str
+
+    def to_candidate(self, *, qc_status: str, qc_reasons: tuple[str, ...],
+                     quality_score: float, dedup_group: str,
+                     dedup_survivor: bool) -> CropCandidate:
+        return CropCandidate(
+            crop_id=self.crop_id, source_id=self.source_id, product_id=self.product_id,
+            route_id=self.route_id, tile_id=self.tile_id, block=self.block,
+            provider=self.provider, survey_id=self.survey_id,
+            admin_region=self.admin_region, crs=self.crs, bbox=self.bbox,
+            centroid_lonlat=self.centroid_lonlat,
+            spatial_cell_id=self.spatial_cell_id, split_block_id=self.split_block_id,
+            geo_identity=self.geo_identity,
+            canonical_crop_hash=self.canonical_crop_hash,
+            native_gsd_m=self.native_gsd_m, delivered_gsd_m=self.delivered_gsd_m,
+            acquired_start=self.acquired_start, acquired_end=self.acquired_end,
+            acquired_precision=self.acquired_precision,
+            valid_fraction=self.valid_fraction, qc_status=qc_status,
+            qc_reasons=qc_reasons, quality_score=quality_score,
+            dedup_group=dedup_group, dedup_survivor=dedup_survivor,
+            png_path=self.png_path, provenance=self.provenance,
+            licence_ref=self.licence_ref, route_rendered=self.route_rendered)
+
+
+@dataclass(frozen=True)
+class FetchOutcome:
+    crop_id: str
+    status: str          # "written" | "skipped" | "rejected"
+    reason: str = ""
+    detail: str = ""
+    record: IngestRecord | None = None
+
+
+def _atomic_write(path: Path, write_fn) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.",
+                                    suffix=".tmp")
+    os.close(fd)
+    try:
+        write_fn(Path(tmp_name))
+        os.replace(tmp_name, path)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
+        raise
+
+
+def _record_to_json(rec: IngestRecord) -> dict:
+    d = {f.name: getattr(rec, f.name) for f in dataclasses.fields(rec)}
+    d["bbox"] = list(rec.bbox)
+    d["centroid_lonlat"] = list(rec.centroid_lonlat)
+    d["acquired_start"] = rec.acquired_start.isoformat() if rec.acquired_start else None
+    d["acquired_end"] = rec.acquired_end.isoformat() if rec.acquired_end else None
+    prov = dataclasses.asdict(rec.provenance)
+    prov["native_window"] = list(rec.provenance.native_window)
+    prov["transform"] = list(rec.provenance.transform)
+    d["provenance"] = prov
+    return d
+
+
+def _record_from_json(d: dict) -> IngestRecord:
+    prov = dict(d["provenance"])
+    prov["native_window"] = tuple(prov["native_window"])
+    prov["transform"] = tuple(prov["transform"])
+    return IngestRecord(
+        **{**d,
+           "bbox": tuple(d["bbox"]),
+           "centroid_lonlat": tuple(d["centroid_lonlat"]),
+           "acquired_start": date.fromisoformat(d["acquired_start"])
+           if d["acquired_start"] else None,
+           "acquired_end": date.fromisoformat(d["acquired_end"])
+           if d["acquired_end"] else None,
+           "provenance": Provenance(**prov)})
+
+
+def write_ingest_record(rec: IngestRecord, path: Path) -> Path:
+    payload = json.dumps(_record_to_json(rec), indent=2, sort_keys=True) + "\n"
+    _atomic_write(Path(path), lambda p: p.write_text(payload))
+    return Path(path)
+
+
+def read_ingest_record(path: Path) -> IngestRecord:
+    return _record_from_json(json.loads(Path(path).read_text()))
+
+
+def load_records(out_root: Path) -> tuple[IngestRecord, ...]:
+    """Every successfully ingested crop under `out_root`, in sorted path order
+    so a rebuild of the table is deterministic."""
+    root = Path(out_root)
+    paths = sorted(p for p in root.rglob("*.json") if not p.name.endswith(".reject.json"))
+    return tuple(read_ingest_record(p) for p in paths)
+
+
+def _sidecar_paths(out_root: Path, entry: PoolEntry) -> tuple[Path, Path, Path]:
+    png = Path(out_root) / crop_png_path(entry)
+    return png, png.with_suffix(".json"), png.with_name(f"{entry.crop_id}.reject.json")
+
+
+def _reject(entry: PoolEntry, reject_path: Path, reason: str,
+            detail: str = "") -> FetchOutcome:
+    """Design §5 invariant 5: every rejection is recorded WITH ITS REASON, on
+    disk, so the QC report can be rebuilt without re-running the fetch."""
+    payload = json.dumps({"crop_id": entry.crop_id, "reason": reason,
+                          "detail": detail, "source_id": entry.source_id,
+                          "product_id": entry.product_id, "tile_id": entry.tile_id,
+                          "block": entry.block}, indent=2, sort_keys=True) + "\n"
+    _atomic_write(reject_path, lambda p: p.write_text(payload))
+    return FetchOutcome(entry.crop_id, "rejected", reason, detail)
+
+
+def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path) -> FetchOutcome:
+    png_path, sidecar_path, reject_path = _sidecar_paths(out_root, entry)
+
+    if sidecar_path.exists():
+        return FetchOutcome(entry.crop_id, "skipped", "already_ingested",
+                            record=read_ingest_record(sidecar_path))
+    if reject_path.exists():
+        prior = json.loads(reject_path.read_text())
+        return FetchOutcome(entry.crop_id, "skipped", prior["reason"],
+                            prior.get("detail", ""))
+
+    req = NativeRequest(tile=entry.tile, bbox_native=entry.bbox,
+                        delivered_gsd_m=entry.delivered_gsd_m, level=None)
+    try:
+        read = raster.read_native(req, transport=transport)
+    except Exception as exc:            # noqa: BLE001 - one bad tile must not
+        # abort a 85,000-crop run; the reason is persisted and the crop can be
+        # retried by deleting its reject sidecar.
+        return _reject(entry, reject_path, "read_failed", repr(exc))
+
+    if read.radiometry.bit_depth != SUPPORTED_BIT_DEPTH:
+        return _reject(entry, reject_path, "unsupported_bit_depth",
+                       f"bit_depth={read.radiometry.bit_depth}; rescaling would be "
+                       f"dataset-level radiometric harmonisation (parent §5)")
+
+    try:
+        pixels, footprint_valid = split_footprint(read.pixels, entry.declared_bands)
+    except FootprintBandError as exc:
+        return _reject(entry, reject_path, "band_identity_unresolved", str(exc))
+
+    provenance = dataclasses.replace(
+        read.provenance, source_id=entry.source_id, product_id=entry.product_id,
+        route_id=entry.route_id, tile_id=entry.tile_id,
+        licence_ref=entry.licence_ref, route_rendered=entry.route_rendered,
+        delivered_gsd_m=entry.delivered_gsd_m)
+    _validate_refetch_record(provenance)
+
+    radiometry = dataclasses.replace(read.radiometry,
+                                     band_order=tuple(entry.declared_bands))
+    native = NativeRead(pixels=pixels, valid=read.valid & footprint_valid,
+                        radiometry=radiometry, provenance=provenance)
+
+    target = grid_for_bbox(entry.crs, entry.bbox, TARGET_GSD_M)
+    if (target.width, target.height) != (CROP_PX, CROP_PX):
+        return _reject(entry, reject_path, "wrong_crop_size",
+                       f"grid is {target.width}x{target.height}, expected "
+                       f"{CROP_PX}x{CROP_PX}")
+    try:
+        result = to_target_grid([native], target)
+    except ResampleError as exc:
+        return _reject(entry, reject_path, "coarser_than_target", str(exc))
+
+    valid_fraction = float(result.valid.mean())
+    if valid_fraction < MIN_VALID_FRACTION:
+        return _reject(entry, reject_path, "valid_fraction_below_minimum",
+                       f"valid_fraction={valid_fraction:.4f} < {MIN_VALID_FRACTION}; "
+                       f"a crop below the minimum is rejected, never padded")
+
+    try:
+        rgb = rgb_from(result.pixels, radiometry.band_order)
+    except MissingRgbBandsError as exc:
+        return _reject(entry, reject_path, "missing_rgb_bands", str(exc))
+
+    _atomic_write(png_path, lambda p: Image.fromarray(rgb, mode="RGB").save(
+        p, format="PNG", compress_level=9))
+
+    record = IngestRecord(
+        crop_id=entry.crop_id, source_id=entry.source_id, product_id=entry.product_id,
+        route_id=entry.route_id, tile_id=entry.tile_id, block=entry.block,
+        provider=entry.provider, survey_id=entry.survey_id,
+        admin_region=entry.admin_region, crs=entry.crs, bbox=entry.bbox,
+        centroid_lonlat=entry.centroid_lonlat, spatial_cell_id=entry.spatial_cell_id,
+        split_block_id=entry.split_block_id,
+        geo_identity=geo_identity(entry.crs, entry.bbox, entry.acquired_start,
+                                  entry.acquired_end),
+        canonical_crop_hash=canonical_crop_hash(result),
+        native_gsd_m=entry.native_gsd_m, delivered_gsd_m=entry.delivered_gsd_m,
+        acquired_start=entry.acquired_start, acquired_end=entry.acquired_end,
+        acquired_precision=entry.acquired_precision, valid_fraction=valid_fraction,
+        png_path=crop_png_path(entry), provenance=provenance,
+        licence_ref=entry.licence_ref, route_rendered=entry.route_rendered,
+        geometry=entry.geometry)
+    write_ingest_record(record, sidecar_path)
+    return FetchOutcome(entry.crop_id, "written", record=record)
+```
+
+Note: `Image.fromarray(...).save(p, format="PNG")` is given an explicit `format` because the temp file has no `.png` extension.
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
+Expected: PASS, 15 passed.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 15.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/fetch.py data/aerial/tests/test_corpus_fetch.py
+git commit -m "corpus: single-crop ingest to 1 m PNG with the §6 re-fetch record (D1, D8)"
+```
+
+---
+
+### Task 7: `fetch.py` — the resumable, parallel pool driver
+
+**Files:**
+- Modify: `data/aerial/corpus/fetch.py` (append)
+- Test: `data/aerial/tests/test_corpus_fetch.py` (append)
+
+**Interfaces:**
+- Consumes: `fetch_crop`, `FetchOutcome`, `IngestRecord`; `drivers.registry.get_driver`; `sources.loader.iter_routes`.
+- Produces: `DEFAULT_WORKERS = 8`, `FetchReport`, `fetch_pool(entries, *, driver_for, out_root, workers=DEFAULT_WORKERS) -> FetchReport`, `registry_driver_factory(registry, **driver_kwargs) -> Callable[[PoolEntry], tuple[object, object]]`.
+
+- [ ] **Step 1: Write the failing test**
+
+Append to `data/aerial/tests/test_corpus_fetch.py`:
+
+```python
+# ── the pool driver ───────────────────────────────────────────────────────────
+from data.aerial.corpus.fetch import (  # noqa: E402
+    DEFAULT_WORKERS, FetchReport, fetch_pool, registry_driver_factory,
+)
+
+
+def _entries_for(hrefs):
+    """One entry per href, each on its own lattice cell so ids differ."""
+    out = []
+    for i, href in enumerate(hrefs):
+        e = _entry(href, tile_id=f"t{i:03d}")
+        out.append(dataclasses.replace(
+            e, crop_id=f"dof050__epsg3794__{450 + i}_98",
+            bbox=(BBOX[0] + i * 1024.0, BBOX[1], BBOX[2] + i * 1024.0, BBOX[3])))
+    return out
+
+
+def test_default_worker_count_is_the_measured_knee():
+    assert DEFAULT_WORKERS == 8
+
+
+def test_fetch_pool_writes_every_crop_and_reports_counts(tmp_path):
+    hrefs = [_write_tif(tmp_path / f"s{i}.tif", _checkerboard(), ) for i in range(3)]
+    entries = _entries_for(hrefs)
+    # each source tif is georeferenced at BBOX, so point every entry back at
+    # its own cell by rewriting the tile bbox too
+    entries = [dataclasses.replace(
+        e, tile=dataclasses.replace(e.tile, bbox=e.bbox), bbox=e.bbox)
+        for e in entries]
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert isinstance(report, FetchReport)
+    assert report.written == 3 and report.rejected == 0 and report.skipped == 0
+    assert len(report.records) == 3
+
+
+def test_fetch_pool_is_resumable(tmp_path):
+    hrefs = [_write_tif(tmp_path / f"s{i}.tif", _checkerboard()) for i in range(2)]
+    entries = [dataclasses.replace(
+        e, tile=dataclasses.replace(e.tile, bbox=e.bbox))
+        for e in _entries_for(hrefs)]
+    root = tmp_path / "corpus"
+    kw = dict(driver_for=lambda e: (CogRaster(), _LocalTransport()),
+              out_root=root, workers=2)
+    first = fetch_pool(entries, **kw)
+    second = fetch_pool(entries, **kw)
+    assert first.written == 2 and second.written == 0 and second.skipped == 2
+    assert len(second.records) == 2
+
+
+def test_fetch_pool_counts_every_rejection_by_reason(tmp_path):
+    good = _write_tif(tmp_path / "good.tif", _checkerboard())
+    holed = _checkerboard()
+    holed[:1500, :, :] = 0
+    bad = _write_tif(tmp_path / "bad.tif", holed, nodata=0)
+    entries = [dataclasses.replace(e, tile=dataclasses.replace(e.tile, bbox=e.bbox))
+               for e in _entries_for([good, bad])]
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.written == 1 and report.rejected == 1
+    assert report.rejections["valid_fraction_below_minimum"] == 1
+
+
+def test_fetch_pool_returns_outcomes_in_crop_id_order(tmp_path):
+    hrefs = [_write_tif(tmp_path / f"s{i}.tif", _checkerboard()) for i in range(3)]
+    entries = [dataclasses.replace(e, tile=dataclasses.replace(e.tile, bbox=e.bbox))
+               for e in _entries_for(hrefs)]
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    ids = [o.crop_id for o in report.outcomes]
+    assert ids == sorted(ids)
+
+
+def test_registry_driver_factory_builds_the_routes_declared_drivers():
+    from data.aerial.drivers.raster.wms_getmap import WmsGetMapRaster
+    from data.aerial.drivers.transport.https import HttpsTransport
+
+    reg = _wms_registry()
+    factory = registry_driver_factory(reg)
+    entry = dataclasses.replace(_entry("x"), route_id="gurs_wms")
+    raster, transport = factory(entry)
+    assert isinstance(raster, WmsGetMapRaster)
+    assert isinstance(transport, HttpsTransport)
+
+
+def test_registry_driver_factory_refuses_an_unknown_route():
+    reg = _wms_registry()
+    factory = registry_driver_factory(reg)
+    entry = dataclasses.replace(_entry("x"), route_id="not_a_route")
+    with pytest.raises(KeyError, match="not_a_route"):
+        factory(entry)
+```
+
+Add these imports and the registry helper at the top of the test file:
+
+```python
+import dataclasses
+
+from data.aerial.sources.schema import (
+    RIGHTS, AccessRoute, Licence, Product, Registry, Source,
+)
+
+
+def _wms_registry():
+    rights = {n: {"decision": "allow", "evidence": ["ev"], "reviewed_on": "2026-07-29"}
+              for n in RIGHTS}
+    rights["redistribute_model_outputs"] = {"decision": "unknown"}
+    rights["redistribute_weights"] = {"decision": "unknown"}
+    lic = Licence(id="lic", instrument="Test Licence", spdx=None,
+                  snapshot_id="lic@2026-07-29", source_url="https://x",
+                  text_sha256="a" * 64,
+                  attribution={"required": True, "string": "(c) Test"}, rights=rights)
+    route = AccessRoute(id="gurs_wms", rendered=True,
+                        verification="verified_2026-07-29", delivered_gsd_m=0.5,
+                        discovery={"driver": "ogc_wms_caps", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "wms_getmap"})
+    prod = Product(id="dof050", geometry="ortho", native_gsd_m={"min": 0.5, "max": 0.5},
+                   bands=["R", "G", "B"], bit_depth=8,
+                   compression={"codec": "jpeg", "quality": 90, "lossy": True},
+                   licence="lic@2026-07-29",
+                   acquisition={"level": "tile", "precision": "day",
+                                "provenance": "ttn5_formula"},
+                   training_suitability={"rating": "preferred", "reasons": ["x"]},
+                   access_routes=[route])
+    return Registry(licences={"lic": lic},
+                    sources=[Source(id="si_dof", name="GURS", block="si_neighbours",
+                                    countries=["SI"], products=[prod])])
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
+Expected: FAIL — `ImportError: cannot import name 'DEFAULT_WORKERS' from 'data.aerial.corpus.fetch'`
+
+- [ ] **Step 3: Write the implementation**
+
+Append to `data/aerial/corpus/fetch.py`:
+
+```python
+# ── pool driver ───────────────────────────────────────────────────────────────
+# 8 is the measured concurrency knee for OGC routes (Phase 0 throughput
+# probes); more connections queue at the server rather than moving more bytes.
+DEFAULT_WORKERS = 8
+
+
+@dataclass(frozen=True)
+class FetchReport:
+    outcomes: tuple[FetchOutcome, ...]
+    records: tuple[IngestRecord, ...]
+    written: int
+    skipped: int
+    rejected: int
+    rejections: dict          # reason -> count, for the QC report (§5 invariant 5)
+
+
+def registry_driver_factory(registry, **driver_kwargs):
+    """Build the raster and transport drivers a pool entry's route declares.
+
+    Drivers are constructed PER ENTRY, inside the worker thread: a rasterio
+    dataset handle and an HTTP session are not safe to share across threads,
+    and a per-entry pair costs nothing next to the read itself.
+    """
+    from data.aerial.drivers.registry import get_driver
+    from data.aerial.sources.loader import iter_routes
+
+    routes = {(s.id, p.id, r.id): r for s, p, r in iter_routes(registry)}
+
+    def factory(entry: PoolEntry):
+        key = (entry.source_id, entry.product_id, entry.route_id)
+        if key not in routes:
+            raise KeyError(
+                f"route {entry.route_id!r} is not declared for "
+                f"{entry.source_id}/{entry.product_id}")
+        route = routes[key]
+        raster = get_driver("raster", route.raster.driver,
+                            **driver_kwargs.get("raster", {}))
+        transport = get_driver("transport", route.transport.driver,
+                               **driver_kwargs.get("transport", {}))
+        return raster, transport
+
+    return factory
+
+
+def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
+               workers: int = DEFAULT_WORKERS) -> FetchReport:
+    """Ingest every entry, resumably and in parallel.
+
+    Resumability is carried entirely by the per-crop sidecars, so this needs
+    no shared mutable state and an interrupted run is restarted by calling it
+    again with the same entries.
+    """
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(entry: PoolEntry) -> FetchOutcome:
+        raster, transport = driver_for(entry)
+        return fetch_crop(entry, raster=raster, transport=transport,
+                          out_root=out_root)
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        outcomes = list(pool.map(one, entries))
+
+    outcomes.sort(key=lambda o: o.crop_id)
+    rejections = Counter(o.reason for o in outcomes if o.status == "rejected")
+    return FetchReport(
+        outcomes=tuple(outcomes),
+        records=tuple(o.record for o in outcomes if o.record is not None),
+        written=sum(1 for o in outcomes if o.status == "written"),
+        skipped=sum(1 for o in outcomes if o.status == "skipped"),
+        rejected=sum(1 for o in outcomes if o.status == "rejected"),
+        rejections=dict(rejections))
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
+Expected: PASS, 21 passed (15 from Task 6 plus 6).
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 6.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/fetch.py data/aerial/tests/test_corpus_fetch.py
+git commit -m "corpus: resumable parallel fetch driver, 8 workers, per-reason rejection counts"
+```
+
+---
+
+### Task 8: `qc.py` — coverage, colour and metadata rejections (parent §9, first half)
+
+**Files:**
+- Create: `data/aerial/corpus/qc.py`
+- Test: `data/aerial/tests/test_corpus_qc.py`
+
+**Interfaces:**
+- Consumes: `probe.checks.CheckResult`; `grid.resample.MIN_VALID_FRACTION`; `types.Provenance`.
+- Produces: `QC_REASONS`, `QC_GAPS`, `luma(rgb) -> np.ndarray`, `check_missing_pixels(valid)`, `check_source_border(rgb, valid)`, `check_false_colour(rgb, valid)`, `check_colour_failure(rgb, valid)`, `check_oblique(geometry)`, `check_orthorectification(provenance, bbox, *, tol_m=ORTHO_TOL_M)`, and the constants `MAX_INVALID_FRACTION`, `BORDER_RING_PX`, `MAX_BORDER_RING_INVALID_FRACTION`, `BORDER_FLAT_ROWS`, `BORDER_FLAT_STD`, `FALSE_COLOUR_RED_EXCESS_DN`, `FALSE_COLOUR_MAX_RG_CORR`, `MIN_BAND_STD`, `MAX_BAND_SATURATED_FRACTION`, `MAX_COLOUR_CAST`, `ORTHO_TOL_M`.
+
+Every check is named **exactly** for the reason string it emits, so `reasons = tuple(c.name for c in checks if c.status == "fail")` is mechanical and no reason can be lost in translation.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_qc.py`:
+
+```python
+"""Parent §9 quality rejection checks.
+
+Synthetic images only: every failure mode is constructed, so a threshold
+change shows up as a test failure rather than as a silent corpus change.
+
+    python -m pytest data/aerial/tests/test_corpus_qc.py -v
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from data.aerial.corpus.qc import (
+    MAX_INVALID_FRACTION, QC_GAPS, QC_REASONS, check_colour_failure,
+    check_false_colour, check_missing_pixels, check_oblique,
+    check_orthorectification, check_source_border, luma,
+)
+from data.aerial.types import Provenance
+
+N = 256
+
+
+def _rng():
+    return np.random.default_rng(0)
+
+
+def _natural(n=N):
+    """A plausible aerial frame: correlated channels, real texture."""
+    rng = _rng()
+    base = rng.integers(60, 190, size=(n, n), dtype=np.int32)
+    out = np.stack([np.clip(base + 12, 0, 255), base, np.clip(base - 12, 0, 255)],
+                   axis=2)
+    return out.astype(np.uint8)
+
+
+def _all_valid(n=N):
+    return np.ones((n, n), bool)
+
+
+def _prov(transform=(1.0, 0.0, 460_800.0, 0.0, -1.0, 101_376.0),
+          window=(0, 0, 1024, 1024)):
+    return Provenance(source_id="si_dof", product_id="dof050", route_id="r",
+                      tile_id="t", native_window=window, level=None,
+                      transform=transform, crs="EPSG:3794",
+                      source_file_sha256=None, licence_ref="lic@2026-07-29",
+                      route_rendered=False, delivered_gsd_m=1.0)
+
+
+def test_every_reason_a_check_can_emit_is_declared():
+    for name in ("missing_pixels", "source_border", "false_colour", "colour_failure",
+                 "oblique_imagery", "orthorectification_error"):
+        assert name in QC_REASONS
+
+
+def test_the_watermark_gap_is_declared_not_silently_skipped():
+    """Parent §9 lists watermarks; no detector exists (three failed attempts).
+    Recording it as a gap is the honest alternative to a check that pretends."""
+    joined = " ".join(QC_GAPS).lower()
+    assert "watermark" in joined
+    assert "orthorect" in joined
+
+
+def test_luma_is_the_standard_weighting():
+    px = np.zeros((1, 1, 3), np.uint8)
+    px[0, 0] = (255, 0, 0)
+    assert abs(float(luma(px)[0, 0]) - 76.245) < 0.01
+
+
+# ── missing pixels ────────────────────────────────────────────────────────────
+def test_a_fully_valid_crop_passes_the_missing_pixel_check():
+    assert check_missing_pixels(_all_valid()).status == "pass"
+
+
+def test_any_meaningful_invalid_area_is_rejected():
+    valid = _all_valid()
+    valid[:20, :] = False        # ~7.8% invalid, above the 2% tolerance
+    r = check_missing_pixels(valid)
+    assert r.status == "fail" and r.name == "missing_pixels"
+    assert r.metrics["invalid_fraction"] > MAX_INVALID_FRACTION
+
+
+def test_a_negligible_speckle_of_invalid_pixels_is_tolerated():
+    valid = _all_valid()
+    valid[0, :10] = False
+    assert check_missing_pixels(valid).status == "pass"
+
+
+# ── source borders ────────────────────────────────────────────────────────────
+def test_a_clean_frame_has_no_source_border():
+    assert check_source_border(_natural(), _all_valid()).status == "pass"
+
+
+def test_an_invalid_ring_at_the_frame_edge_is_a_source_border():
+    valid = _all_valid()
+    valid[:3, :] = False
+    valid[:, :3] = False
+    r = check_source_border(_natural(), valid)
+    assert r.status == "fail" and r.name == "source_border"
+
+
+def test_a_flat_burned_in_edge_band_is_a_source_border():
+    """Fully 'valid' pixels that are a constant strip along the frame edge are
+    a burned-in border, which the valid mask cannot see."""
+    img = _natural()
+    img[:6, :, :] = 0
+    r = check_source_border(img, _all_valid())
+    assert r.status == "fail"
+    assert r.metrics["flat_edge_rows"] >= 6
+
+
+# ── false colour ──────────────────────────────────────────────────────────────
+def test_natural_rgb_is_not_false_colour():
+    assert check_false_colour(_natural(), _all_valid()).status == "pass"
+
+
+def test_colour_infrared_is_rejected_as_false_colour():
+    """NIR in the red channel: red dominates and decorrelates from green."""
+    rng = _rng()
+    img = np.stack([rng.integers(150, 255, (N, N)),
+                    rng.integers(60, 110, (N, N)),
+                    rng.integers(50, 100, (N, N))], axis=2).astype(np.uint8)
+    r = check_false_colour(img, _all_valid())
+    assert r.status == "fail" and r.name == "false_colour"
+
+
+# ── colour failures ───────────────────────────────────────────────────────────
+def test_a_normal_frame_has_no_colour_failure():
+    assert check_colour_failure(_natural(), _all_valid()).status == "pass"
+
+
+def test_a_dead_channel_is_a_colour_failure():
+    img = _natural()
+    img[..., 2] = 128
+    r = check_colour_failure(img, _all_valid())
+    assert r.status == "fail" and r.name == "colour_failure"
+    assert "constant" in r.detail
+
+
+def test_a_clipped_channel_is_a_colour_failure():
+    rng = _rng()
+    img = _natural()
+    mask = rng.random((N, N)) < 0.4
+    img[..., 0][mask] = 255
+    r = check_colour_failure(img, _all_valid())
+    assert r.status == "fail" and "saturat" in r.detail
+
+
+def test_a_strong_global_cast_is_a_colour_failure():
+    rng = _rng()
+    img = np.stack([rng.integers(190, 230, (N, N)),
+                    rng.integers(80, 120, (N, N)),
+                    rng.integers(80, 120, (N, N))], axis=2).astype(np.uint8)
+    r = check_colour_failure(img, _all_valid())
+    assert r.status == "fail" and "cast" in r.detail
+
+
+# ── metadata-driven checks ────────────────────────────────────────────────────
+def test_ortho_geometry_passes_the_oblique_check():
+    assert check_oblique("ortho").status == "pass"
+    assert check_oblique("true_ortho").status == "pass"
+
+
+def test_frame_geometry_is_rejected_as_oblique():
+    r = check_oblique("frame")
+    assert r.status == "fail" and r.name == "oblique_imagery"
+
+
+def test_a_correctly_placed_read_passes_the_orthorectification_check():
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    assert check_orthorectification(_prov(), bbox).status == "pass"
+
+
+def test_a_displaced_read_is_an_orthorectification_error():
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    shifted = _prov(transform=(1.0, 0.0, 460_812.0, 0.0, -1.0, 101_376.0))
+    r = check_orthorectification(shifted, bbox)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["max_corner_delta_m"] >= 12.0
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_qc.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.qc'`
+
+- [ ] **Step 3: Write the implementation**
+
+Create `data/aerial/corpus/qc.py`:
+
+```python
+"""Per-crop quality rejection (parent §9), one named check per reason.
+
+Each check returns a `probe.checks.CheckResult` whose NAME IS THE REASON
+STRING, so the reason list is `tuple(c.name for c in checks if c.status ==
+"fail")` and a rejection can never be counted without being explained (design
+§5 invariant 5).
+
+Thresholds are deliberately conservative, in the same spirit as
+`probe.checks.MAX_SATURATED_FRACTION`: legitimate high-contrast aerial imagery
+- snow, deep alpine shadow, a bright quarry - must not be thrown away, so a
+check fires only on the signature of a genuine defect.
+
+WHAT THESE CHECKS DO NOT COVER (declared, not hidden - see `QC_GAPS`):
+
+  * WATERMARKS / LABELS / OVERLAYS. Parent §9 lists them; no reliable detector
+    exists after three failed attempts, and the failure is unresolved. Wave A
+    admits only unrendered native routes, where the failure mode does not
+    arise, so this does not block the pilot - but it does block ever admitting
+    a rendered route on QC evidence alone. There is deliberately no check
+    here that pretends otherwise.
+  * ORTHORECTIFICATION, fully. `check_orthorectification` measures
+    georeferencing displacement, which is the auditable part. Building lean
+    and seam smear need a reference image and are not detected.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from data.aerial.probe.checks import CheckResult
+from data.aerial.types import Provenance
+
+QC_REASONS = (
+    "missing_pixels", "source_border", "cloud", "shadow", "haze", "mosaic_seam",
+    "severe_compression", "sharpening_halo", "false_colour", "colour_failure",
+    "oblique_imagery", "orthorectification_error",
+)
+
+QC_GAPS = (
+    "watermarks / labels / overlays (parent §9): no reliable detector after three "
+    "failed attempts; unresolved. Wave A uses only unrendered native routes, where "
+    "the failure mode does not arise. No QC check depends on it.",
+    "orthorectification errors (parent §9): only georeferencing displacement is "
+    "measured. Building lean and mosaic smear require a reference image and are "
+    "not detected.",
+)
+
+# Parent §9 rejects missing pixels outright; 2% absorbs mask speckle at a
+# resample boundary without admitting a real hole.
+MAX_INVALID_FRACTION = 0.02
+BORDER_RING_PX = 8
+MAX_BORDER_RING_INVALID_FRACTION = 0.25
+BORDER_FLAT_ROWS = 4
+BORDER_FLAT_STD = 1.0
+FALSE_COLOUR_RED_EXCESS_DN = 40.0
+FALSE_COLOUR_MAX_RG_CORR = 0.30
+MIN_BAND_STD = 1.0
+MAX_BAND_SATURATED_FRACTION = 0.35
+MAX_COLOUR_CAST = 0.35
+ORTHO_TOL_M = 1.0
+
+
+def luma(rgb: np.ndarray) -> np.ndarray:
+    a = rgb.astype(np.float64)
+    return 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+
+
+def check_missing_pixels(valid: np.ndarray) -> CheckResult:
+    frac = float(1.0 - valid.mean())
+    metrics = {"invalid_fraction": frac}
+    if frac > MAX_INVALID_FRACTION:
+        return CheckResult("missing_pixels", "fail",
+                           f"invalid fraction {frac:.4f} exceeds "
+                           f"{MAX_INVALID_FRACTION}", metrics)
+    return CheckResult("missing_pixels", "pass", metrics=metrics)
+
+
+def _flat_edge_rows(l: np.ndarray) -> int:
+    """Longest run of constant lines starting at any frame edge. A burned-in
+    border is fully 'valid' and therefore invisible to the mask."""
+    best = 0
+    for arr in (l, l[::-1], l.T, l.T[::-1]):
+        run = 0
+        for i in range(min(BORDER_RING_PX * 4, arr.shape[0])):
+            if float(arr[i].std()) < BORDER_FLAT_STD:
+                run += 1
+            else:
+                break
+        best = max(best, run)
+    return best
+
+
+def check_source_border(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    ring = np.zeros(valid.shape, bool)
+    ring[:BORDER_RING_PX, :] = True
+    ring[-BORDER_RING_PX:, :] = True
+    ring[:, :BORDER_RING_PX] = True
+    ring[:, -BORDER_RING_PX:] = True
+    ring_invalid = float(1.0 - valid[ring].mean())
+    flat_rows = _flat_edge_rows(luma(rgb))
+    metrics = {"ring_invalid_fraction": ring_invalid, "flat_edge_rows": flat_rows}
+    if ring_invalid > MAX_BORDER_RING_INVALID_FRACTION:
+        return CheckResult("source_border", "fail",
+                           f"{ring_invalid:.3f} of the frame edge is invalid", metrics)
+    if flat_rows >= BORDER_FLAT_ROWS:
+        return CheckResult("source_border", "fail",
+                           f"{flat_rows} constant lines at the frame edge look like a "
+                           f"burned-in border", metrics)
+    return CheckResult("source_border", "pass", metrics=metrics)
+
+
+def _corr(a: np.ndarray, b: np.ndarray) -> float:
+    a = a.astype(np.float64).ravel()
+    b = b.astype(np.float64).ravel()
+    if a.std() < 1e-9 or b.std() < 1e-9:
+        return 0.0
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def check_false_colour(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    """Colour-infrared delivered as if it were RGB: near-infrared lands in the
+    red channel, so red dominates AND decorrelates from green (in natural
+    colour the two track each other closely)."""
+    px = rgb[valid]
+    means = [float(px[:, i].mean()) for i in range(3)]
+    excess = means[0] - max(means[1], means[2])
+    corr_rg = _corr(rgb[..., 0][valid], rgb[..., 1][valid])
+    metrics = {"band_means": means, "red_excess_dn": excess, "corr_rg": corr_rg}
+    if excess > FALSE_COLOUR_RED_EXCESS_DN and corr_rg < FALSE_COLOUR_MAX_RG_CORR:
+        return CheckResult("false_colour", "fail",
+                           f"red exceeds green/blue by {excess:.1f} DN with "
+                           f"red-green correlation {corr_rg:.3f}", metrics)
+    return CheckResult("false_colour", "pass", metrics=metrics)
+
+
+def check_colour_failure(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    px = rgb[valid].astype(np.float64)
+    stds = [float(px[:, i].std()) for i in range(3)]
+    sats = [float(np.mean(px[:, i] >= 254)) for i in range(3)]
+    means = [float(px[:, i].mean()) for i in range(3)]
+    grand = float(np.mean(means))
+    cast = max(abs(m - grand) for m in means) / grand if grand > 0 else 0.0
+    metrics = {"band_std": stds, "band_saturated_fraction": sats,
+               "band_means": means, "colour_cast": cast}
+    flat = [i for i, s in enumerate(stds) if s < MIN_BAND_STD]
+    if flat:
+        return CheckResult("colour_failure", "fail",
+                           f"constant band(s) at index {flat}", metrics)
+    clipped = [i for i, s in enumerate(sats) if s > MAX_BAND_SATURATED_FRACTION]
+    if clipped:
+        return CheckResult("colour_failure", "fail",
+                           f"saturated band(s) at index {clipped}", metrics)
+    if cast > MAX_COLOUR_CAST:
+        return CheckResult("colour_failure", "fail",
+                           f"global colour cast {cast:.3f} exceeds {MAX_COLOUR_CAST}",
+                           metrics)
+    return CheckResult("colour_failure", "pass", metrics=metrics)
+
+
+def check_oblique(geometry: str) -> CheckResult:
+    """Parent §9 rejects oblique imagery. Obliqueness is a product property
+    the registry already states (`geometry`), and it is not recoverable from a
+    single crop's pixels - so it is checked where it is actually known."""
+    if geometry in ("ortho", "true_ortho", "rendered_mosaic"):
+        return CheckResult("oblique_imagery", "pass", metrics={"geometry": geometry})
+    return CheckResult("oblique_imagery", "fail",
+                       f"product geometry {geometry!r} is not orthorectified",
+                       {"geometry": geometry})
+
+
+def check_orthorectification(provenance: Provenance,
+                             bbox: tuple[float, float, float, float], *,
+                             tol_m: float = ORTHO_TOL_M) -> CheckResult:
+    """Displacement between the ground the crop asked for and the ground the
+    source actually delivered. Same arithmetic as
+    `probe.checks.check_georeferencing`, applied per crop."""
+    a, _, c, _, e, f = provenance.transform
+    _, _, w, h = provenance.native_window
+    got = (c, f + e * h, c + a * w, f)
+    delta = max(abs(g - r) for g, r in zip(got, bbox))
+    metrics = {"max_corner_delta_m": delta, "got_bbox": list(got),
+               "expected_bbox": list(bbox)}
+    if delta > tol_m:
+        return CheckResult("orthorectification_error", "fail",
+                           f"corner displacement {delta:.3f} m exceeds {tol_m} m",
+                           metrics)
+    return CheckResult("orthorectification_error", "pass", metrics=metrics)
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_qc.py -q`
+Expected: PASS, 20 passed.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 20.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/qc.py data/aerial/tests/test_corpus_qc.py
+git commit -m "corpus: QC coverage, border, colour and geometry rejections (parent §9)"
+```
+
+---
+
+### Task 9: `qc.py` — cloud/shadow/haze, seams, compression, halos, and `quality_score`
+
+**Files:**
+- Modify: `data/aerial/corpus/qc.py` (append)
+- Test: `data/aerial/tests/test_corpus_qc.py` (append)
+
+**Interfaces:**
+- Consumes: everything from Task 8; `scipy.ndimage`.
+- Produces: `check_cloud(rgb, valid)`, `check_shadow(rgb, valid)`, `check_haze(rgb, valid)`, `check_mosaic_seam(rgb, valid)`, `check_severe_compression(rgb, valid)`, `check_sharpening_halo(rgb, valid)`, `QcResult`, `run_qc(rgb, valid, *, geometry, provenance, bbox) -> QcResult`, `quality_score(metrics, valid_fraction) -> float`, and the constants `MAX_CLOUD_FRACTION`, `CLOUD_MIN_CHANNEL_DN`, `CLOUD_MAX_SATURATION`, `MAX_CLOUD_LOCAL_STD`, `MAX_SHADOW_FRACTION`, `SHADOW_LUMA_DN`, `MAX_BLACK_POINT_DN`, `MIN_CONTRAST_DN`, `SNOW_MEDIAN_LUMA_DN`, `SEAM_MEDIAN_STEP_DN`, `SEAM_CONSISTENCY`, `MAX_BLOCKINESS`, `HALO_OVERSHOOT_DN`, `MAX_HALO_RATIO`, `DETAIL_REFERENCE_GRADIENT`, `BLACK_POINT_REFERENCE_DN`.
+
+- [ ] **Step 1: Write the failing test**
+
+Append to `data/aerial/tests/test_corpus_qc.py`:
+
+```python
+# ── pixel-artefact checks ─────────────────────────────────────────────────────
+import io  # noqa: E402
+
+from PIL import Image  # noqa: E402
+
+from data.aerial.corpus.qc import (  # noqa: E402
+    MAX_BLOCKINESS, MAX_CLOUD_FRACTION, QcResult, check_cloud, check_haze,
+    check_mosaic_seam, check_severe_compression, check_shadow,
+    check_sharpening_halo, quality_score, run_qc,
+)
+
+
+def _photo(n=N):
+    """Smooth, textured, plausible aerial content: low-frequency structure
+    plus mild sensor noise, unlike the uniform noise of `_natural`."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float64)
+    base = (100.0 + 30.0 * np.sin(x / 23.0) + 25.0 * np.cos(y / 17.0)
+            + 8.0 * np.sin((x + y) / 7.0))
+    base = base + np.random.default_rng(1).normal(0.0, 2.0, size=(n, n))
+    img = np.stack([base + 8.0, base, base - 8.0], axis=2)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def test_a_clear_frame_passes_cloud_shadow_and_haze():
+    img, valid = _photo(), _all_valid()
+    assert check_cloud(img, valid).status == "pass"
+    assert check_shadow(img, valid).status == "pass"
+    assert check_haze(img, valid).status == "pass"
+
+
+def test_a_flat_white_patch_is_a_cloud():
+    img = _photo()
+    img[:100, :, :] = (240, 242, 238)      # ~39% of the frame, textureless
+    r = check_cloud(img, _all_valid())
+    assert r.status == "fail" and r.name == "cloud"
+    assert r.metrics["cloud_fraction"] > MAX_CLOUD_FRACTION
+
+
+def test_textured_snow_is_not_counted_as_cloud():
+    """Parent §8 permits limited snow imagery, labelled. Snow keeps terrain
+    texture; cloud does not."""
+    rng = np.random.default_rng(3)
+    img = np.clip(np.stack([rng.normal(215, 10, (N, N))] * 3, axis=2), 0, 255
+                  ).astype(np.uint8)
+    assert check_cloud(img, _all_valid()).status == "pass"
+
+
+def test_a_deeply_shadowed_frame_is_rejected():
+    img = _photo()
+    img[:120, :, :] = 15
+    r = check_shadow(img, _all_valid())
+    assert r.status == "fail" and r.name == "shadow"
+
+
+def test_a_hazy_frame_is_rejected():
+    """Haze lifts the black point and crushes contrast at medium luma."""
+    img = np.clip(_photo().astype(np.float64) * 0.4 + 130.0, 0, 255).astype(np.uint8)
+    r = check_haze(img, _all_valid())
+    assert r.status == "fail" and r.name == "haze"
+
+
+def test_a_bright_snowfield_is_not_rejected_as_haze():
+    rng = np.random.default_rng(4)
+    img = np.clip(np.stack([rng.normal(215, 8, (N, N))] * 3, axis=2), 0, 255
+                  ).astype(np.uint8)
+    assert check_haze(img, _all_valid()).status == "pass"
+
+
+def test_a_clean_frame_has_no_mosaic_seam():
+    assert check_mosaic_seam(_photo(), _all_valid()).status == "pass"
+
+
+def test_a_tonal_step_across_the_whole_frame_is_a_mosaic_seam():
+    img = _photo().astype(np.int32)
+    img[:, N // 2:, :] += 25
+    r = check_mosaic_seam(np.clip(img, 0, 255).astype(np.uint8), _all_valid())
+    assert r.status == "fail" and r.name == "mosaic_seam"
+    assert r.metrics["seam_count"] >= 1
+
+
+def test_a_clean_frame_is_not_flagged_as_severely_compressed():
+    r = check_severe_compression(_photo(), _all_valid())
+    assert r.status == "pass"
+    assert r.metrics["blockiness"] < MAX_BLOCKINESS
+
+
+def test_heavy_jpeg_blocking_is_rejected():
+    buf = io.BytesIO()
+    Image.fromarray(_photo(), mode="RGB").save(buf, format="JPEG", quality=8)
+    buf.seek(0)
+    img = np.asarray(Image.open(buf).convert("RGB"))
+    r = check_severe_compression(img, _all_valid())
+    assert r.status == "fail" and r.name == "severe_compression"
+
+
+def test_a_clean_step_edge_is_not_a_sharpening_halo():
+    img = _photo()
+    img[:, N // 2:, :] = np.clip(img[:, N // 2:, :].astype(np.int32) + 90,
+                                 0, 255).astype(np.uint8)
+    assert check_sharpening_halo(img, _all_valid()).status == "pass"
+
+
+def test_unsharp_ringing_is_a_sharpening_halo():
+    from scipy.ndimage import gaussian_filter
+    base = _photo().astype(np.float64)
+    base[:, N // 2:, :] += 90.0
+    sharp = base + 2.5 * (base - gaussian_filter(base, sigma=(2.0, 2.0, 0.0)))
+    img = np.clip(sharp, 0, 255).astype(np.uint8)
+    r = check_sharpening_halo(img, _all_valid())
+    assert r.status == "fail" and r.name == "sharpening_halo"
+
+
+# ── the whole suite ───────────────────────────────────────────────────────────
+def _bbox():
+    return (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+
+
+def test_run_qc_passes_a_clean_crop():
+    res = run_qc(_photo(), _all_valid(), geometry="ortho", provenance=_prov(),
+                 bbox=_bbox())
+    assert isinstance(res, QcResult)
+    assert res.status == "pass" and res.reasons == ()
+    assert 0.0 < res.score <= 1.0
+
+
+def test_run_qc_runs_every_check_even_after_one_fails():
+    """A rejection report that stops at the first failure cannot say WHY a
+    crop was bad, only that it was."""
+    img = _photo()
+    img[:100, :, :] = (240, 242, 238)
+    res = run_qc(img, _all_valid(), geometry="ortho", provenance=_prov(),
+                 bbox=_bbox())
+    assert len(res.checks) == len(QC_REASONS)
+    assert {c.name for c in res.checks} == set(QC_REASONS)
+
+
+def test_run_qc_records_every_reason_and_scores_a_rejection_zero():
+    img = _photo()
+    img[:100, :, :] = (240, 242, 238)
+    res = run_qc(img, _all_valid(), geometry="frame", provenance=_prov(),
+                 bbox=_bbox())
+    assert res.status == "reject"
+    assert "cloud" in res.reasons and "oblique_imagery" in res.reasons
+    assert set(res.reasons) <= set(QC_REASONS)
+    assert res.score == 0.0
+
+
+def test_run_qc_reasons_are_exactly_the_failing_check_names():
+    img = _photo()
+    img[:120, :, :] = 15
+    res = run_qc(img, _all_valid(), geometry="ortho", provenance=_prov(),
+                 bbox=_bbox())
+    assert set(res.reasons) == {c.name for c in res.checks if c.status == "fail"}
+
+
+def test_quality_score_rewards_valid_coverage_and_detail():
+    low = quality_score({"cloud_fraction": 0.0, "black_point_dn": 20.0,
+                         "blockiness": 1.0, "halo_ratio": 0.0,
+                         "mean_gradient": 2.0}, valid_fraction=0.6)
+    high = quality_score({"cloud_fraction": 0.0, "black_point_dn": 20.0,
+                          "blockiness": 1.0, "halo_ratio": 0.0,
+                          "mean_gradient": 24.0}, valid_fraction=1.0)
+    assert 0.0 <= low < high <= 1.0
+
+
+def test_quality_score_is_penalised_by_every_artefact_metric():
+    clean = {"cloud_fraction": 0.0, "black_point_dn": 20.0, "blockiness": 1.0,
+             "halo_ratio": 0.0, "mean_gradient": 24.0}
+    for key, worse in (("cloud_fraction", 0.05), ("black_point_dn", 140.0),
+                       ("blockiness", MAX_BLOCKINESS), ("halo_ratio", 1.0)):
+        assert quality_score({**clean, key: worse}, valid_fraction=1.0) < \
+            quality_score(clean, valid_fraction=1.0)
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_qc.py -q`
+Expected: FAIL — `ImportError: cannot import name 'check_cloud' from 'data.aerial.corpus.qc'`
+
+- [ ] **Step 3: Write the implementation**
+
+Append to `data/aerial/corpus/qc.py`:
+
+```python
+# ── pixel-artefact checks ─────────────────────────────────────────────────────
+from dataclasses import dataclass  # noqa: E402
+
+from scipy.ndimage import median_filter, minimum_filter, sobel, uniform_filter  # noqa: E402
+
+MAX_CLOUD_FRACTION = 0.05
+CLOUD_MIN_CHANNEL_DN = 200.0
+CLOUD_MAX_SATURATION = 0.15
+# Cloud is bright, neutral AND textureless. The texture term is what keeps
+# snow - which parent §8 permits, labelled - out of the cloud count. A
+# genuinely featureless snowfield is indistinguishable from cloud in one crop
+# and is rejected; that conservative bias is declared in QC_GAPS.
+MAX_CLOUD_LOCAL_STD = 6.0
+
+SHADOW_LUMA_DN = 35.0
+MAX_SHADOW_FRACTION = 0.35
+
+# Haze lifts the black point and crushes contrast while leaving luma in the
+# mid range. All three must hold, so a bright snowfield (high black point,
+# low contrast, but very high median luma) is not mislabelled.
+MAX_BLACK_POINT_DN = 70.0
+MIN_CONTRAST_DN = 60.0
+SNOW_MEDIAN_LUMA_DN = 190.0
+
+SEAM_MEDIAN_STEP_DN = 8.0
+SEAM_CONSISTENCY = 0.90
+SEAM_EDGE_MARGIN_PX = 2
+
+MAX_BLOCKINESS = 1.6
+JPEG_BLOCK_PX = 8
+
+HALO_OVERSHOOT_DN = 20.0
+MAX_HALO_RATIO = 0.25
+HALO_EDGE_QUANTILE = 0.99
+HALO_MEDIAN_SIZE = 9
+
+DETAIL_REFERENCE_GRADIENT = 24.0
+BLACK_POINT_REFERENCE_DN = 140.0
+
+
+def _local_std(l: np.ndarray, size: int = 9) -> np.ndarray:
+    mean = uniform_filter(l, size=size)
+    mean_sq = uniform_filter(l * l, size=size)
+    return np.sqrt(np.clip(mean_sq - mean * mean, 0.0, None))
+
+
+def check_cloud(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    a = rgb.astype(np.float64)
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    saturation = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1.0), 0.0)
+    texture = _local_std(luma(rgb))
+    cloudy = ((mn > CLOUD_MIN_CHANNEL_DN) & (saturation < CLOUD_MAX_SATURATION)
+              & (texture < MAX_CLOUD_LOCAL_STD))
+    frac = float(cloudy[valid].mean()) if valid.any() else 0.0
+    metrics = {"cloud_fraction": frac}
+    if frac > MAX_CLOUD_FRACTION:
+        return CheckResult("cloud", "fail",
+                           f"cloud fraction {frac:.4f} exceeds {MAX_CLOUD_FRACTION}",
+                           metrics)
+    return CheckResult("cloud", "pass", metrics=metrics)
+
+
+def check_shadow(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    l = luma(rgb)
+    frac = float((l[valid] < SHADOW_LUMA_DN).mean()) if valid.any() else 0.0
+    metrics = {"shadow_fraction": frac}
+    if frac > MAX_SHADOW_FRACTION:
+        return CheckResult("shadow", "fail",
+                           f"deep-shadow fraction {frac:.4f} exceeds "
+                           f"{MAX_SHADOW_FRACTION}", metrics)
+    return CheckResult("shadow", "pass", metrics=metrics)
+
+
+def check_haze(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    l = luma(rgb)
+    mn = rgb.astype(np.float64).min(axis=2)
+    black_point = float(np.percentile(mn[valid], 2.0))
+    contrast = float(np.percentile(l[valid], 98.0) - np.percentile(l[valid], 2.0))
+    median_luma = float(np.median(l[valid]))
+    metrics = {"black_point_dn": black_point, "contrast_dn": contrast,
+               "median_luma_dn": median_luma}
+    if (black_point > MAX_BLACK_POINT_DN and contrast < MIN_CONTRAST_DN
+            and median_luma < SNOW_MEDIAN_LUMA_DN):
+        return CheckResult("haze", "fail",
+                           f"black point {black_point:.1f} DN with contrast "
+                           f"{contrast:.1f} DN at median luma {median_luma:.1f} DN",
+                           metrics)
+    return CheckResult("haze", "pass", metrics=metrics)
+
+
+def _seam_count(l: np.ndarray, axis: int) -> int:
+    """Boundaries where the tonal step is large AND consistent along the whole
+    frame. A natural feature rarely runs the full 1024 px with one sign."""
+    d = np.diff(l, axis=axis)
+    other = 1 - axis
+    med = np.median(d, axis=other)
+    consistency = np.mean(np.sign(d) == np.expand_dims(np.sign(med), axis=other),
+                          axis=other)
+    hit = (np.abs(med) >= SEAM_MEDIAN_STEP_DN) & (consistency >= SEAM_CONSISTENCY)
+    hit[:SEAM_EDGE_MARGIN_PX] = False
+    hit[-SEAM_EDGE_MARGIN_PX:] = False
+    return int(hit.sum())
+
+
+def check_mosaic_seam(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    l = luma(rgb)
+    count = _seam_count(l, axis=1) + _seam_count(l, axis=0)
+    metrics = {"seam_count": count}
+    if count > 0:
+        return CheckResult("mosaic_seam", "fail",
+                           f"{count} full-frame tonal discontinuit(ies)", metrics)
+    return CheckResult("mosaic_seam", "pass", metrics=metrics)
+
+
+def check_severe_compression(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    """JPEG blocking: absolute differences concentrated on the 8-pixel grid."""
+    l = luma(rgb)
+    ratios = []
+    for axis in (0, 1):
+        d = np.abs(np.diff(l, axis=axis))
+        idx = np.arange(1, l.shape[axis])
+        on_grid = (idx % JPEG_BLOCK_PX) == 0
+        if not on_grid.any() or on_grid.all():
+            continue
+        take = (lambda m: d[m, :]) if axis == 0 else (lambda m: d[:, m])
+        grid_mean = float(take(on_grid).mean())
+        other_mean = float(take(~on_grid).mean())
+        ratios.append(grid_mean / max(other_mean, 1e-6))
+    blockiness = max(ratios) if ratios else 1.0
+    metrics = {"blockiness": blockiness}
+    if blockiness > MAX_BLOCKINESS:
+        return CheckResult("severe_compression", "fail",
+                           f"8-pixel-grid blockiness {blockiness:.3f} exceeds "
+                           f"{MAX_BLOCKINESS}", metrics)
+    return CheckResult("severe_compression", "pass", metrics=metrics)
+
+
+def check_sharpening_halo(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    """Unsharp ringing: values that a median filter removes because they lie
+    outside the local structure. A clean step edge survives a median filter
+    unchanged; an overshoot ring does not."""
+    l = luma(rgb)
+    gx, gy = sobel(l, axis=1), sobel(l, axis=0)
+    magnitude = np.hypot(gx, gy)
+    threshold = float(np.quantile(magnitude, HALO_EDGE_QUANTILE))
+    edge = magnitude >= threshold
+    base = median_filter(l, size=HALO_MEDIAN_SIZE)
+    excess = np.abs(l - base)
+    ratio = float((excess[edge] > HALO_OVERSHOOT_DN).mean()) if edge.any() else 0.0
+    metrics = {"halo_ratio": ratio, "mean_gradient": float(magnitude.mean())}
+    if ratio > MAX_HALO_RATIO:
+        return CheckResult("sharpening_halo", "fail",
+                           f"{ratio:.3f} of edge pixels overshoot the local "
+                           f"structure by more than {HALO_OVERSHOOT_DN} DN", metrics)
+    return CheckResult("sharpening_halo", "pass", metrics=metrics)
+
+
+# ── the suite ─────────────────────────────────────────────────────────────────
+def _clamp01(v: float) -> float:
+    return float(min(1.0, max(0.0, v)))
+
+
+def quality_score(metrics: dict, valid_fraction: float) -> float:
+    """Higher is better; the allocator orders candidates by this.
+
+    Weights sum to 1.0 and every term is a bounded, measured quantity, so a
+    score is reproducible from the stored metrics without re-reading pixels.
+    """
+    detail = _clamp01(metrics.get("mean_gradient", 0.0) / DETAIL_REFERENCE_GRADIENT)
+    cloud = _clamp01(metrics.get("cloud_fraction", 0.0) / MAX_CLOUD_FRACTION)
+    haze = _clamp01(metrics.get("black_point_dn", 0.0) / BLACK_POINT_REFERENCE_DN)
+    block = _clamp01((metrics.get("blockiness", 1.0) - 1.0) / (MAX_BLOCKINESS - 1.0))
+    halo = _clamp01(metrics.get("halo_ratio", 0.0) / MAX_HALO_RATIO)
+    return _clamp01(0.30 * _clamp01(valid_fraction)
+                    + 0.25 * detail
+                    + 0.15 * (1.0 - cloud)
+                    + 0.10 * (1.0 - haze)
+                    + 0.10 * (1.0 - block)
+                    + 0.10 * (1.0 - halo))
+
+
+@dataclass(frozen=True)
+class QcResult:
+    status: str                       # "pass" | "reject"
+    reasons: tuple[str, ...]
+    score: float
+    checks: tuple[CheckResult, ...]
+    metrics: dict
+
+
+def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
+           provenance: Provenance, bbox: tuple[float, float, float, float]
+           ) -> QcResult:
+    """Every parent §9 check, every time. No short-circuit: a report that
+    stops at the first failure cannot say why a crop was bad."""
+    checks = (
+        check_missing_pixels(valid),
+        check_source_border(rgb, valid),
+        check_cloud(rgb, valid),
+        check_shadow(rgb, valid),
+        check_haze(rgb, valid),
+        check_mosaic_seam(rgb, valid),
+        check_severe_compression(rgb, valid),
+        check_sharpening_halo(rgb, valid),
+        check_false_colour(rgb, valid),
+        check_colour_failure(rgb, valid),
+        check_oblique(geometry),
+        check_orthorectification(provenance, bbox),
+    )
+    metrics: dict = {}
+    for c in checks:
+        metrics.update(c.metrics)
+    reasons = tuple(c.name for c in checks if c.status == "fail")
+    status = "reject" if reasons else "pass"
+    score = 0.0 if reasons else quality_score(metrics, float(valid.mean()))
+    return QcResult(status=status, reasons=reasons, score=score,
+                    checks=checks, metrics=metrics)
+```
+
+Note on `_seam_count`'s `axis` convention: `axis=1` differences neighbouring
+columns and produces one value per vertical boundary (a vertical seam);
+`axis=0` does the same for horizontal boundaries. `np.expand_dims(...,
+axis=other)` broadcasts the per-boundary median back over the perpendicular
+direction, which is what makes `consistency` a per-boundary fraction.
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_qc.py -q`
+Expected: PASS, 39 passed (20 from Task 8 plus 19).
+
+If `test_a_clean_frame_is_not_flagged_as_severely_compressed` or
+`test_a_clean_step_edge_is_not_a_sharpening_halo` fails, the fixture is the
+thing to inspect, not the threshold: both metrics are ratios calibrated so a
+smooth, mildly noisy frame sits near 1.0 and 0.0 respectively. Print
+`r.metrics` before touching a constant, and if a constant genuinely must move,
+say so in the commit message with the measured value.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 19.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/qc.py data/aerial/tests/test_corpus_qc.py
+git commit -m "corpus: cloud/shadow/haze, seam, compression and halo QC plus quality_score"
+```
+
+---
+
+### Task 10: `dedup.py` — geographic dedup (D4, stage 1)
+
+**Files:**
+- Create: `data/aerial/corpus/dedup.py`
+- Test: `data/aerial/tests/test_corpus_dedup.py`
+
+**Interfaces:**
+- Consumes: `candidate.CropCandidate`; `sources.schema.Registry`, `SUITABILITY_RATINGS`.
+- Produces: `RATING_ORDER`, `GROUND_KEY_CRS = "EPSG:6933"`, `GROUND_SNAP_M = 64.0`, `UnionFind`, `ground_key(crs, bbox, *, snap_m=GROUND_SNAP_M) -> str`, `ratings_from_registry(registry) -> dict[tuple[str, str], str]`, `first_wins_key(row, ratings) -> tuple`, `apply_geographic_dedup(rows, *, ratings) -> tuple[CropCandidate, ...]`.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_dedup.py`:
+
+```python
+"""Dedup stage 1: geographic (design D4).
+
+    python -m pytest data/aerial/tests/test_corpus_dedup.py -v
+"""
+from __future__ import annotations
+
+import dataclasses
+from datetime import date
+
+from data.aerial.corpus.candidate import CropCandidate
+from data.aerial.corpus.dedup import (
+    GROUND_SNAP_M, RATING_ORDER, apply_geographic_dedup, first_wins_key,
+    ground_key,
+)
+from data.aerial.types import Provenance
+
+# The same ground, expressed in two projected CRSs (verified with
+# rasterio.warp.transform_bounds, 2026-07-30).
+BBOX_3794 = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+BBOX_32633 = (460_811.7611764525, 5_098_821.741494745,
+              461_835.45394572103, 5_099_845.434264031)
+
+
+def _prov(source_id="si_dof", product_id="dof050"):
+    return Provenance(source_id=source_id, product_id=product_id, route_id="r",
+                      tile_id="t", native_window=(0, 0, 2048, 2048), level=None,
+                      transform=(0.5, 0.0, 460_800.0, 0.0, -0.5, 101_376.0),
+                      crs="EPSG:3794", source_file_sha256=None,
+                      licence_ref="lic@2026-07-29", route_rendered=False,
+                      delivered_gsd_m=0.5)
+
+
+def _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794, crs="EPSG:3794",
+         source_id="si_dof", product_id="dof050", native_gsd_m=0.5,
+         start=date(2023, 5, 4), qc_status="pass", qc_reasons=()):
+    return CropCandidate(
+        crop_id=crop_id, source_id=source_id, product_id=product_id, route_id="r",
+        tile_id="t", block="si_neighbours", provider="GURS",
+        survey_id="s", admin_region="SI-000", crs=crs, bbox=bbox,
+        centroid_lonlat=(14.5, 46.05), spatial_cell_id="epsg3794_10000_46_10",
+        split_block_id="epsg3794_20000_23_5",
+        geo_identity=f"{crs}|{bbox}|{start}", canonical_crop_hash="c" * 64,
+        native_gsd_m=native_gsd_m, delivered_gsd_m=native_gsd_m,
+        acquired_start=start, acquired_end=start, acquired_precision="day",
+        valid_fraction=1.0, qc_status=qc_status, qc_reasons=qc_reasons,
+        quality_score=0.5 if qc_status == "pass" else 0.0, dedup_group="",
+        dedup_survivor=False,
+        # the date is in the path so two vintages of one cell are two files,
+        # which is also what makes the dedup output totally ordered
+        png_path=f"crops/{crop_id}_{start.isoformat()}.png",
+        provenance=_prov(source_id, product_id), licence_ref="lic@2026-07-29",
+        route_rendered=False)
+
+
+RATINGS = {("si_dof", "dof050"): "preferred",
+           ("ch_swisstopo", "swissimage"): "good"}
+
+
+def test_rating_order_is_the_registry_order():
+    assert RATING_ORDER["preferred"] < RATING_ORDER["good"] \
+        < RATING_ORDER["fallback"] < RATING_ORDER["unsuitable"]
+
+
+def test_ground_key_is_crs_agnostic_for_the_same_ground():
+    """D4: geo_identity is metre-based but CRS-scoped; the ground key
+    normalises through one global equal-area CRS so a Slovenian and an
+    Italian tile over the same karst collapse."""
+    assert ground_key("EPSG:3794", BBOX_3794) == ground_key("EPSG:32633", BBOX_32633)
+
+
+def test_ground_key_separates_ground_a_kilometre_apart():
+    shifted = (BBOX_3794[0] + 2000.0, BBOX_3794[1],
+               BBOX_3794[2] + 2000.0, BBOX_3794[3])
+    assert ground_key("EPSG:3794", BBOX_3794) != ground_key("EPSG:3794", shifted)
+
+
+def test_ground_snap_is_the_declared_value():
+    assert GROUND_SNAP_M == 64.0
+
+
+def test_first_wins_orders_by_rating_then_finer_gsd_then_id():
+    a = _row(crop_id="dof050__epsg3794__450_98", native_gsd_m=0.5)
+    b = _row(crop_id="dof050__epsg3794__451_98", native_gsd_m=0.25,
+             bbox=(461_824.0, 100_352.0, 462_848.0, 101_376.0))
+    assert first_wins_key(b, RATINGS) < first_wins_key(a, RATINGS)
+
+
+def test_identical_geo_identity_collapses_to_one_survivor():
+    a = _row()
+    b = dataclasses.replace(a, crop_id="dof050__epsg3794__450_98",
+                            png_path="crops/other.png")
+    out = apply_geographic_dedup([a, b], ratings=RATINGS)
+    assert len(out) == 2
+    assert len({r.dedup_group for r in out}) == 1
+    assert sum(r.dedup_survivor for r in out) == 1
+
+
+def test_two_vintages_of_the_same_ground_collapse():
+    """Different dates give different geo_identity but the same ground; a
+    quota on UNIQUE ground must not count both."""
+    a = _row(start=date(2020, 6, 1))
+    b = _row(start=date(2023, 5, 4))
+    out = apply_geographic_dedup([a, b], ratings=RATINGS)
+    assert len({r.dedup_group for r in out}) == 1
+    assert sum(r.dedup_survivor for r in out) == 1
+
+
+def test_the_preferred_product_wins():
+    good = _row(crop_id="swissimage__epsg3794__450_98", source_id="ch_swisstopo",
+                product_id="swissimage", native_gsd_m=0.1)
+    preferred = _row()
+    out = apply_geographic_dedup([good, preferred], ratings=RATINGS)
+    survivor = [r for r in out if r.dedup_survivor][0]
+    assert survivor.source_id == "si_dof"
+
+
+def test_a_finer_native_gsd_breaks_a_rating_tie():
+    coarse = _row(crop_id="dof050__epsg3794__450_98", native_gsd_m=0.5)
+    fine = _row(crop_id="dof050__epsg3794__450_98", native_gsd_m=0.25,
+                start=date(2021, 4, 1))
+    out = apply_geographic_dedup([coarse, fine], ratings=RATINGS)
+    survivor = [r for r in out if r.dedup_survivor][0]
+    assert survivor.native_gsd_m == 0.25
+
+
+def test_distinct_ground_stays_distinct():
+    a = _row()
+    b = _row(crop_id="dof050__epsg3794__460_98",
+             bbox=(471_040.0, 100_352.0, 472_064.0, 101_376.0))
+    out = apply_geographic_dedup([a, b], ratings=RATINGS)
+    assert len({r.dedup_group for r in out}) == 2
+    assert all(r.dedup_survivor for r in out)
+
+
+def test_rejected_rows_are_grouped_not_dropped():
+    """Design §5 invariant 5: the rejection and its reason survive dedup."""
+    a = _row()
+    b = _row(crop_id="dof050__epsg3794__460_98",
+             bbox=(471_040.0, 100_352.0, 472_064.0, 101_376.0),
+             qc_status="reject", qc_reasons=("cloud",))
+    out = apply_geographic_dedup([a, b], ratings=RATINGS)
+    assert len(out) == 2
+    rejected = [r for r in out if r.qc_status == "reject"][0]
+    assert rejected.qc_reasons == ("cloud",)
+    assert rejected.dedup_group != ""
+
+
+def test_dedup_is_independent_of_input_order():
+    rows = [_row(start=date(2020, 6, 1)), _row(start=date(2023, 5, 4)),
+            _row(crop_id="dof050__epsg3794__460_98",
+                 bbox=(471_040.0, 100_352.0, 472_064.0, 101_376.0))]
+    forward = apply_geographic_dedup(rows, ratings=RATINGS)
+    backward = apply_geographic_dedup(list(reversed(rows)), ratings=RATINGS)
+    assert forward == backward
+
+
+def test_every_row_gets_a_group():
+    rows = [_row(), _row(crop_id="dof050__epsg3794__460_98",
+                         bbox=(471_040.0, 100_352.0, 472_064.0, 101_376.0))]
+    out = apply_geographic_dedup(rows, ratings=RATINGS)
+    assert all(r.dedup_group for r in out)
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_dedup.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.dedup'`
+
+- [ ] **Step 3: Write the implementation**
+
+Create `data/aerial/corpus/dedup.py`:
+
+```python
+"""Duplicate detection, before selection (design D4).
+
+Dedup MUST precede selection: quotas are quotas on UNIQUE ground, so deduping
+afterwards would silently under-fill every cell it touched.
+
+Stage 1, here, is geographic and uses two keys.
+
+  * `geo_identity` (Phase 0, §7.3) - location AND acquisition window. It
+    collapses a crop re-ingested through a second route, or cut on two
+    lattices, into one identity.
+  * `ground_key` - location only, normalised through ONE global equal-area
+    metric CRS (EPSG:6933) and snapped. `geo_identity` is CRS-scoped by
+    construction, so two providers over the same border karst, or two vintages
+    of one country, have different `geo_identity` values but the same ground.
+    A quota on unique ground must not count both.
+
+Rows are never dropped. Every row keeps its reason and its metadata and is
+annotated with `dedup_group` and `dedup_survivor`; selection reads the flag.
+First-wins order is `training_suitability.rating`, then finer native GSD, then
+crop id - the last purely so the survivor is deterministic.
+"""
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+from typing import Mapping, Sequence
+
+from rasterio.warp import transform_bounds
+
+from data.aerial.corpus.candidate import CropCandidate
+
+RATING_ORDER = {"preferred": 0, "good": 1, "fallback": 2, "unsuitable": 3}
+
+# EPSG:6933 (WGS 84 / NSIDC EASE-Grid 2.0 Global) is metric, equal-area and
+# global - no zones - so one snap distance means the same thing everywhere.
+GROUND_KEY_CRS = "EPSG:6933"
+# 64 m: coarse enough to absorb lattice offsets between two providers, fine
+# enough that two genuinely adjacent 1024 m crops never collide. Shifts below
+# this are stage 2's job (design D4).
+GROUND_SNAP_M = 64.0
+
+
+class UnionFind:
+    def __init__(self) -> None:
+        self._parent: dict[str, str] = {}
+
+    def add(self, item: str) -> None:
+        self._parent.setdefault(item, item)
+
+    def find(self, item: str) -> str:
+        self.add(item)
+        root = item
+        while self._parent[root] != root:
+            root = self._parent[root]
+        while self._parent[item] != root:
+            self._parent[item], item = root, self._parent[item]
+        return root
+
+    def union(self, a: str, b: str) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self._parent[max(ra, rb)] = min(ra, rb)
+
+
+def ground_key(crs: str, bbox: tuple[float, float, float, float], *,
+               snap_m: float = GROUND_SNAP_M) -> str:
+    xmin, ymin, xmax, ymax = transform_bounds(crs, GROUND_KEY_CRS, *bbox)
+    snapped = tuple(int(round(v / snap_m)) for v in (xmin, ymin, xmax, ymax))
+    return hashlib.sha256(f"{GROUND_KEY_CRS}|{snapped}".encode()).hexdigest()
+
+
+def ratings_from_registry(registry) -> dict[tuple[str, str], str]:
+    return {(s.id, p.id): p.training_suitability.rating
+            for s in registry.sources for p in s.products}
+
+
+def first_wins_key(row: CropCandidate,
+                   ratings: Mapping[tuple[str, str], str]) -> tuple:
+    rating = ratings.get((row.source_id, row.product_id), "unsuitable")
+    return (RATING_ORDER.get(rating, len(RATING_ORDER)), row.native_gsd_m, row.crop_id)
+
+
+def _annotate(rows: Sequence[CropCandidate], uf: UnionFind, member_key,
+              ratings: Mapping[tuple[str, str], str]) -> tuple[CropCandidate, ...]:
+    """Assign each row its group's survivor id and the survivor flag."""
+    groups: dict[str, list[CropCandidate]] = {}
+    for row in rows:
+        groups.setdefault(uf.find(member_key(row)), []).append(row)
+
+    out: list[CropCandidate] = []
+    for members in groups.values():
+        winner = min(members, key=lambda r: first_wins_key(r, ratings))
+        for row in members:
+            out.append(dataclasses.replace(
+                row, dedup_group=winner.crop_id,
+                dedup_survivor=row is winner))
+    out.sort(key=lambda r: (r.crop_id, r.png_path))
+    return tuple(out)
+
+
+def apply_geographic_dedup(rows: Sequence[CropCandidate], *,
+                           ratings: Mapping[tuple[str, str], str]
+                           ) -> tuple[CropCandidate, ...]:
+    """Union rows that share either identity key, then flag one survivor per
+    group. Deterministic and order-independent: the union is symmetric and the
+    survivor is chosen by `first_wins_key`, not by arrival."""
+    rows = list(rows)
+    uf = UnionFind()
+    by_geo: dict[str, str] = {}
+    by_ground: dict[str, str] = {}
+
+    for row in rows:
+        member = f"{row.crop_id}|{row.png_path}"
+        uf.add(member)
+        for book, key in ((by_geo, row.geo_identity),
+                          (by_ground, ground_key(row.crs, row.bbox))):
+            if key in book:
+                uf.union(book[key], member)
+            else:
+                book[key] = member
+
+    return _annotate(rows, uf, lambda r: f"{r.crop_id}|{r.png_path}", ratings)
+```
+
+Note: the union-find member key is `crop_id|png_path`, not `crop_id`, because two rows can legitimately share a crop id (the same lattice cell reached through two products with the same id is refused by `assert_unique_product_ids`, but the same cell re-ingested to a second path in a test or a re-run is not). `png_path` makes the member unique without changing any semantics.
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_dedup.py -q`
+Expected: PASS, 13 passed.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 13.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/dedup.py data/aerial/tests/test_corpus_dedup.py
+git commit -m "corpus: geographic dedup on geo_identity plus a global ground key (D4 stage 1)"
+```

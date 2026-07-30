@@ -304,11 +304,20 @@ Two calibrations are deliberate and must not be silently changed:
 
 ## 7.3 Feasibility, computed not assumed
 
-Capacity = `floor(km² / 100) × cell_cap`, then clipped by the provider cap.
+Capacity = `floor(km² / 100) × effective_cell_cap`, then clipped by the provider cap.
+
+**Correction (2026-07-30, found during selection planning).** The 2 km minimum-separation
+cap and the per-cell cap interact, and §7.2 as first written did not account for it. At 2 km
+separation a 10 km × 10 km cell admits at most ~25 crop centres, so the `si_neighbours`
+cell cap of 30 is **geometrically unreachable** and `min_separation` — not `spatial_cell` —
+is the cap that will actually bind there and be named in the shortfall report. The 12-crop
+cap in the other three blocks is well below the packing limit and is unaffected. Capacities
+below use an effective cap of 25 for `si_neighbours`; the figures previously stated were
+~4% optimistic for that block and ~17% optimistic for IT FVG.
 
 | Block | Target | Capacity | Slack | Providers |
 |---|---:|---:|---:|---|
-| si_neighbours | 10,000 | 12,370 | +2,370 | SI GURS 5,000; CH swisstopo 5,000; IT FVG 2,370 |
+| si_neighbours | 10,000 | 11,975 | +1,975 | SI GURS 5,000; CH swisstopo 5,000; IT FVG 1,975 |
 | eu_rest | 15,000 | 18,192 | +3,192 | DE Niedersachsen 5,712; ES PNOA 7,500; NL PDOK 4,980 |
 | naip | 17,500 | 960,000 | +942,500 | USDA NAIP |
 | southern | 7,500 | 35,964 | +28,464 | NZ LINZ |
@@ -353,3 +362,25 @@ report including every rejection reason and count, distribution statistics for b
 × season × provider × region, the split manifest with buffer accounting, and the shortfall
 report naming every quota cell and every cap that bound. A statistic the pilot cannot
 produce is a shortfall, and is reported as one.
+
+
+## 7.6 Attrition risk and its named contingency
+
+Capacity is an upper bound on *selected* crops, not on pool size. The two European blocks
+carry only ~20% slack (si_neighbours +1,975 on 10,000; eu_rest +3,192 on 15,000). QC
+rejection plus geographic dedup plus the split buffer discard can plausibly remove more than
+that, and unlike a pool shortfall it cannot be answered by enlarging the pool — the caps are
+already near their limit.
+
+This is accepted as a real risk rather than designed away, because the alternative is
+loosening a cap the user set deliberately. The contingency, in order of cost:
+
+1. **IT Südtirol** (~7,398 km², CC0-grade, WMTS on a native EPSG:25832 grid) — now cheap,
+   because Wave A already had to parameterise `WmtsTileRaster` off Web Mercator for NL PDOK.
+   Adds ~1,850 to `si_neighbours`.
+2. **AT Tirol** (WCS) and **AT Styria** (ArcGIS ImageServer), ~29,049 km² together — adds
+   ~7,250, but needs two new raster drivers.
+
+The trigger is measured, not guessed: if the allocator's shortfall report names
+`si_neighbours` or `eu_rest` cells that no surviving candidate can fill, add sources in that
+order and re-run. Ship the shortfall report either way.

@@ -79,6 +79,9 @@ Parent §7 asks for "land-cover proportion entropy above threshold" without fixi
 **S5 — `data/aerial/corpus/proximity.py` is added, outside the design's module map.**
 Both the 2 km separation cap (`allocate.py`) and the 10 km split buffer (`splits.py`) need incremental radius queries over lon/lat points. One 90-line module with one responsibility, shared by two, beats two copies.
 
+**S6 — `family_disputed` crops are labelled and reported, but do not ship in the pilot.**
+Design D5 says a disputed crop is "excluded from quota units while remaining available as a secondary-labelled extra". For the pilot the corpus *is* the quota table — exactly 50,000 crops in 40 cells — so shipping non-quota extras would break the one property the whole allocation rests on. Disputed crops therefore keep their `SceneLabel` (with `dispute_reason` and secondary families), stay in the candidate table, and are counted in the QC report under `excluded_family_disputed`, but no shard contains one. Admitting them as a labelled extra set is a V2 decision, not a pilot one.
+
 ---
 
 ## File Structure
@@ -3351,4 +3354,2105 @@ release, and a refused swap is rolled back exactly. A residual below 30% is
 left as a reported number, not repaired by relaxing a cap."
 ```
 
-<!-- PART-2-END -->
+---
+
+## Task 11: `splits.py` — 20 km block hash, the 10 km buffer, the eval cap
+
+**Files:**
+- Create: `data/aerial/corpus/splits.py`
+- Test: `data/aerial/tests/test_corpus_splits.py`
+
+**Interfaces:**
+- Consumes: `proximity.SpatialIndex` (Task 2), `allocate.largest_remainder` (Task 7), the selected candidates from `allocate` (Task 9), families from `SceneLabel`, seasons from `season.season_table`.
+- Produces: `SPLITS`, `SPLIT_WEIGHTS`, `EVAL_SPLITS`, `PILOT_EVAL_CAP = 600`, `BUFFER_M = 10_000.0`, `BALANCE_DIMENSIONS`, `MAX_BALANCE_TV`, `assign_split_block(split_block_id, *, seed) -> str`, `demote_blocks_to_cap(block_split, block_counts, *, cap, seed) -> (dict, dict)`, `buffer_discard(rows, *, radius_m) -> (dict, tuple)`, `min_inter_split_distance_m(rows, *, search_radius_m) -> float | None`, `marginal(rows, dim) -> dict`, `tv_distance(p, q) -> float`, `balance_report(rows, reference) -> dict`, `balanced_subsample(rows, *, cap, reference, seed) -> tuple[str, ...]`, `class SplitShortfall`, `class SplitResult`, `make_splits(candidates, *, families, seasons, cap, seed) -> SplitResult`.
+
+Design D2 plus decisions S1, S2 and S3 from the head of this plan. Read them before implementing: the eval cap of 600, the crop-to-crop buffer and the whole-block demotion are each a deliberate departure from a literal reading of the parent, and each is argued.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_splits.py`:
+
+```python
+"""Geographically blocked splits, the 10 km buffer and the eval cap.
+
+    python -m pytest data/aerial/tests/test_corpus_splits.py -v
+"""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from data.aerial.corpus.splits import (
+    BUFFER_M, MAX_BALANCE_TV, PILOT_EVAL_CAP, SPLIT_WEIGHTS,
+    assign_split_block, balanced_subsample, buffer_discard, demote_blocks_to_cap,
+    make_splits, marginal, min_inter_split_distance_m, tv_distance,
+)
+from data.aerial.tests.corpus_factory import make_pool
+
+_M_PER_DEG = math.pi * 6_371_007.181 / 180.0
+
+
+def test_weights_are_ninety_five_five():
+    assert dict(SPLIT_WEIGHTS) == {"train": 90, "val": 5, "test": 5}
+
+
+def test_the_pilot_eval_cap_is_six_hundred():
+    """Decision S1: 3,000 / 250,000 = 1.2%, and 1.2% of 50,000 is 600."""
+    assert PILOT_EVAL_CAP == 600
+
+
+def test_block_assignment_is_deterministic_and_seed_sensitive():
+    a = assign_split_block("blk:1:1", seed="one")
+    assert a == assign_split_block("blk:1:1", seed="one")
+    seeds = {assign_split_block("blk:1:1", seed=f"s{i}") for i in range(40)}
+    assert len(seeds) > 1
+
+
+def test_assignment_is_roughly_ninety_five_five():
+    counts = {"train": 0, "val": 0, "test": 0}
+    for i in range(4000):
+        counts[assign_split_block(f"blk:{i}", seed="pilot-v1")] += 1
+    assert 0.87 < counts["train"] / 4000 < 0.93
+    assert 0.03 < counts["val"] / 4000 < 0.07
+    assert 0.03 < counts["test"] / 4000 < 0.07
+
+
+def test_whole_blocks_are_demoted_to_train_until_the_cap_fits():
+    block_split = {"b1": "val", "b2": "val", "b3": "train"}
+    counts = {"b1": 400, "b2": 400, "b3": 100}
+    out, demoted = demote_blocks_to_cap(block_split, counts, cap=600, seed="s")
+    kept = [b for b, s in out.items() if s == "val"]
+    assert sum(counts[b] for b in kept) <= 600
+    assert len(demoted) == 1
+    assert out[list(demoted)[0]] == "train"
+
+
+def test_nothing_is_demoted_when_the_split_already_fits():
+    block_split = {"b1": "test", "b2": "train"}
+    out, demoted = demote_blocks_to_cap(block_split, {"b1": 10, "b2": 5},
+                                        cap=600, seed="s")
+    assert demoted == {}
+    assert out == block_split
+
+
+def test_the_buffer_discards_the_training_crop_not_the_eval_crop():
+    rows = [{"crop_id": "t1", "lon": 15.0, "lat": 46.0, "split": "train"},
+            {"crop_id": "v1", "lon": 15.0, "lat": 46.0 + 5_000.0 / _M_PER_DEG,
+             "split": "val"}]
+    kept, discarded = buffer_discard(rows)
+    assert "v1" in kept
+    assert "t1" not in kept
+    assert discarded[0][0] == "t1"
+    assert discarded[0][1].startswith("buffer_10km:val:")
+
+
+def test_crops_beyond_the_buffer_all_survive():
+    rows = [{"crop_id": "t1", "lon": 15.0, "lat": 46.0, "split": "train"},
+            {"crop_id": "v1", "lon": 15.0, "lat": 46.0 + 12_000.0 / _M_PER_DEG,
+             "split": "val"}]
+    kept, discarded = buffer_discard(rows)
+    assert set(kept) == {"t1", "v1"}
+    assert discarded == ()
+
+
+def test_same_split_neighbours_are_never_discarded():
+    rows = [{"crop_id": f"t{i}", "lon": 15.0 + i * 0.001, "lat": 46.0,
+             "split": "train"} for i in range(5)]
+    kept, discarded = buffer_discard(rows)
+    assert len(kept) == 5
+    assert discarded == ()
+
+
+def test_the_measured_minimum_cross_split_distance_respects_the_buffer():
+    rows = [{"crop_id": "t1", "lon": 15.0, "lat": 46.0, "split": "train"},
+            {"crop_id": "v1", "lon": 15.0, "lat": 46.0 + 12_000.0 / _M_PER_DEG,
+             "split": "val"}]
+    d = min_inter_split_distance_m(rows)
+    assert d == pytest.approx(12_000.0, rel=1e-3)
+    assert d >= BUFFER_M
+
+
+def test_the_measured_minimum_is_none_when_nothing_is_near():
+    rows = [{"crop_id": "t1", "lon": 15.0, "lat": 46.0, "split": "train"},
+            {"crop_id": "v1", "lon": 25.0, "lat": 46.0, "split": "val"}]
+    assert min_inter_split_distance_m(rows) is None
+
+
+def test_total_variation_is_zero_for_identical_marginals():
+    rows = [{"block": "naip"}, {"block": "eu_rest"}]
+    assert tv_distance(marginal(rows, "block"), marginal(rows, "block")) == 0.0
+
+
+def test_total_variation_is_one_for_disjoint_marginals():
+    a = marginal([{"block": "naip"}], "block")
+    b = marginal([{"block": "eu_rest"}], "block")
+    assert tv_distance(a, b) == pytest.approx(1.0)
+
+
+def test_balanced_subsample_matches_the_reference_block_family_marginal():
+    rows = []
+    for block, n in (("naip", 70), ("eu_rest", 30)):
+        for i in range(n):
+            rows.append({"crop_id": f"{block}_{i}", "block": block,
+                         "family": "agriculture", "season": "summer",
+                         "provider": f"p{i % 3}", "admin_region": f"R{i % 4}"})
+    picked = balanced_subsample(rows, cap=20, reference=rows)
+    chosen = [r for r in rows if r["crop_id"] in set(picked)]
+    assert len(picked) == 20
+    assert tv_distance(marginal(chosen, "block"), marginal(rows, "block")) < 0.05
+
+
+def test_balanced_subsample_returns_everything_below_the_cap():
+    rows = [{"crop_id": "a", "block": "naip", "family": "forest",
+             "season": "summer", "provider": "p", "admin_region": "R"}]
+    assert balanced_subsample(rows, cap=10, reference=rows) == ("a",)
+
+
+def test_balanced_subsample_spreads_providers_inside_a_cell():
+    rows = []
+    for i in range(30):
+        rows.append({"crop_id": f"c{i:02d}", "block": "naip", "family": "forest",
+                     "season": "summer", "provider": "big" if i < 25 else "small",
+                     "admin_region": "R0"})
+    picked = set(balanced_subsample(rows, cap=6, reference=rows))
+    chosen = [r for r in rows if r["crop_id"] in picked]
+    assert sum(1 for r in chosen if r["provider"] == "small") >= 2
+
+
+def test_make_splits_assigns_every_surviving_crop_exactly_once():
+    cands = make_pool(120, block="naip", step=25_000.0, per_row=12)
+    families = {c.crop_id: "agriculture" for c in cands}
+    seasons = {c.crop_id: "summer" for c in cands}
+    res = make_splits(cands, families=families, seasons=seasons, cap=10)
+    assert set(res.assignment) | {cid for cid, _ in res.discarded} == \
+        {c.crop_id for c in cands}
+    assert sum(res.counts.values()) == len(res.assignment)
+
+
+def test_make_splits_never_leaves_two_splits_within_ten_kilometres():
+    cands = make_pool(120, block="naip", step=25_000.0, per_row=12)
+    families = {c.crop_id: "agriculture" for c in cands}
+    seasons = {c.crop_id: "summer" for c in cands}
+    res = make_splits(cands, families=families, seasons=seasons, cap=10)
+    d = res.min_inter_split_distance_m
+    assert d is None or d >= BUFFER_M
+
+
+def test_make_splits_caps_the_eval_splits_and_reports_an_undersized_one():
+    cands = make_pool(120, block="naip", step=25_000.0, per_row=12)
+    families = {c.crop_id: "agriculture" for c in cands}
+    seasons = {c.crop_id: "summer" for c in cands}
+    res = make_splits(cands, families=families, seasons=seasons, cap=2)
+    assert res.counts["val"] <= 2
+    assert res.counts["test"] <= 2
+    kinds = {(s.kind, s.split) for s in res.shortfalls}
+    for split in ("val", "test"):
+        if res.counts[split] < 2:
+            assert ("eval_split_undersized", split) in kinds
+
+
+def test_make_splits_is_deterministic():
+    cands = make_pool(60, block="naip", step=25_000.0, per_row=6)
+    families = {c.crop_id: "agriculture" for c in cands}
+    seasons = {c.crop_id: "summer" for c in cands}
+    kw = dict(families=families, seasons=seasons, cap=10)
+    a = make_splits(cands, **kw)
+    b = make_splits(cands, **kw)
+    assert a.assignment == b.assignment
+    assert a.discarded == b.discarded
+
+
+def test_balance_is_reported_per_split_on_every_dimension():
+    cands = make_pool(60, block="naip", step=25_000.0, per_row=6)
+    families = {c.crop_id: "agriculture" for c in cands}
+    seasons = {c.crop_id: "summer" for c in cands}
+    res = make_splits(cands, families=families, seasons=seasons, cap=10)
+    for split, dims in res.balance.items():
+        assert set(dims) == {"block", "family", "season", "provider",
+                             "admin_region"}
+        assert all(0.0 <= v <= 1.0 for v in dims.values())
+    assert MAX_BALANCE_TV == 0.10
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_splits.py -v`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.splits'`.
+
+- [ ] **Step 3: Implement**
+
+Create `data/aerial/corpus/splits.py`:
+
+```python
+"""Geographically blocked splits (design D2, parent §10).
+
+Blocks of 20 km are assigned train/val/test by a deterministic hash weighted
+90/5/5, so the split is reproducible from the block id with no stored table.
+
+Three decisions this module records, all argued in the plan:
+
+S1  val and test are capped at 600 crops each for the 50,000-crop pilot -
+    the parent's 3,000 is 1.2% of 250,000, and 1.2% of 50,000 is 600. At
+    50,000 a 3,000 cap could never bind (5% of 50,000 is 2,500), so the
+    parent's "surplus goes to train" rule would silently stop meaning
+    anything.
+S2  the 10 km buffer is enforced between CROPS, by exact great-circle
+    distance, not between block polygons. It needs no knowledge of the
+    split-block id format, it is at least as strong wherever crops exist,
+    and it yields an auditable measured minimum for the split manifest.
+S3  eval-cap surplus is returned to train at WHOLE-BLOCK granularity. Moving
+    individual crops would put train crops inside a val block and reintroduce
+    exactly the leakage parent §10 forbids; crops dropped by the final
+    balanced subsample are dropped, not moved, and counted.
+"""
+from __future__ import annotations
+
+import hashlib
+from collections import defaultdict
+from dataclasses import dataclass
+from fractions import Fraction
+from types import MappingProxyType
+from typing import Mapping, Sequence
+
+from data.aerial.corpus.allocate import largest_remainder
+from data.aerial.corpus.proximity import SpatialIndex, haversine_m
+
+SPLITS = ("train", "val", "test")
+SPLIT_WEIGHTS: Mapping[str, int] = MappingProxyType({"train": 90, "val": 5, "test": 5})
+EVAL_SPLITS = ("val", "test")
+PILOT_EVAL_CAP = 600
+BUFFER_M = 10_000.0
+DEFAULT_SEED = "pilot-v1"
+BALANCE_DIMENSIONS = ("block", "family", "season", "provider", "admin_region")
+MAX_BALANCE_TV = 0.10
+# Priority when two crops of different splits are within the buffer: keep the
+# scarce evaluation crop, discard the abundant training one.
+_KEEP_PRIORITY = {"test": 0, "val": 1, "train": 2}
+
+
+def _hash_int(seed: str, key: str) -> int:
+    return int.from_bytes(
+        hashlib.blake2b(f"{seed}|{key}".encode(), digest_size=8).digest(), "big")
+
+
+def assign_split_block(split_block_id: str, *, seed: str = DEFAULT_SEED) -> str:
+    bucket = _hash_int(seed, split_block_id) % 100
+    if bucket < SPLIT_WEIGHTS["train"]:
+        return "train"
+    if bucket < SPLIT_WEIGHTS["train"] + SPLIT_WEIGHTS["val"]:
+        return "val"
+    return "test"
+
+
+def demote_blocks_to_cap(block_split, block_counts, *, cap, seed=DEFAULT_SEED):
+    """Return (assignment, demoted). Whole blocks move to train, first-fit in a
+    deterministic hash order, until the split fits under `cap`."""
+    out = dict(block_split)
+    demoted: dict[str, str] = {}
+    for split in EVAL_SPLITS:
+        blocks = sorted((b for b, s in block_split.items() if s == split),
+                        key=lambda b: (_hash_int(seed, b), b))
+        kept = 0
+        for b in blocks:
+            n = block_counts.get(b, 0)
+            if kept + n <= cap:
+                kept += n
+            else:
+                out[b] = "train"
+                demoted[b] = split
+    return out, demoted
+
+
+def buffer_discard(rows, *, radius_m: float = BUFFER_M):
+    """Discard any crop within `radius_m` of a kept crop in another split.
+
+    Crops are considered test first, then val, then train, so the buffer is
+    paid for out of the abundant split.
+    """
+    index = SpatialIndex(radius_m)
+    kept: dict[str, str] = {}
+    discarded: list[tuple[str, str]] = []
+    ordered = sorted(rows, key=lambda r: (_KEEP_PRIORITY[r["split"]], r["crop_id"]))
+    for r in ordered:
+        lon, lat = r["lon"], r["lat"]
+        clash = index.any_within(lon, lat, accept=lambda k: kept[k] != r["split"])
+        if clash is not None:
+            discarded.append((r["crop_id"],
+                              f"buffer_10km:{kept[clash]}:{clash}"))
+            continue
+        index.add(r["crop_id"], lon, lat)
+        kept[r["crop_id"]] = r["split"]
+    return kept, tuple(sorted(discarded))
+
+
+def min_inter_split_distance_m(rows, *, search_radius_m: float = 2 * BUFFER_M):
+    """The smallest measured distance between two crops in different splits,
+    or None when no such pair exists inside `search_radius_m`."""
+    index = SpatialIndex(search_radius_m)
+    split_of = {r["crop_id"]: r["split"] for r in rows}
+    best = None
+    for r in sorted(rows, key=lambda r: r["crop_id"]):
+        for key, dist in index.neighbours(r["lon"], r["lat"]):
+            if split_of[key] != r["split"] and (best is None or dist < best):
+                best = dist
+        index.add(r["crop_id"], r["lon"], r["lat"])
+    return best
+
+
+def marginal(rows, dim: str) -> dict[str, float]:
+    counts: dict[str, int] = defaultdict(int)
+    for r in rows:
+        counts[r[dim]] += 1
+    total = sum(counts.values())
+    return {k: v / total for k, v in counts.items()} if total else {}
+
+
+def tv_distance(p: Mapping[str, float], q: Mapping[str, float]) -> float:
+    keys = set(p) | set(q)
+    return 0.5 * sum(abs(p.get(k, 0.0) - q.get(k, 0.0)) for k in keys)
+
+
+def balance_report(rows, reference) -> dict[str, float]:
+    return {dim: tv_distance(marginal(rows, dim), marginal(reference, dim))
+            for dim in BALANCE_DIMENSIONS}
+
+
+def balanced_subsample(rows, *, cap: int, reference, seed: str = DEFAULT_SEED):
+    """Pick at most `cap` crops whose block x family marginal matches the
+    reference corpus, spreading provider, region and season inside each cell."""
+    if len(rows) <= cap:
+        return tuple(sorted(r["crop_id"] for r in rows))
+    by_cell: dict[tuple[str, str], list] = defaultdict(list)
+    for r in rows:
+        by_cell[(r["block"], r["family"])].append(r)
+    ref_counts: dict[str, int] = defaultdict(int)
+    for r in reference:
+        ref_counts[f"{r['block']}|{r['family']}"] += 1
+    weights = {f"{b}|{f}": Fraction(max(ref_counts[f"{b}|{f}"], 0), 1)
+               for (b, f) in by_cell}
+    if sum(weights.values()) <= 0:
+        weights = {k: Fraction(1) for k in weights}
+    want = largest_remainder(cap, weights)
+
+    picked: list[str] = []
+    leftover: list[str] = []
+    for (block, family), members in sorted(by_cell.items()):
+        n = min(want[f"{block}|{family}"], len(members))
+        groups: dict[tuple, list] = defaultdict(list)
+        for r in members:
+            groups[(r["provider"], r["admin_region"], r["season"])].append(r)
+        ordered = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        queues = [sorted(v, key=lambda r: (_hash_int(seed, r["crop_id"]),
+                                           r["crop_id"]))
+                  for _, v in ordered]
+        cell_pick: list[str] = []
+        while len(cell_pick) < n and any(queues):
+            for q in queues:
+                if not q or len(cell_pick) >= n:
+                    continue
+                cell_pick.append(q.pop(0)["crop_id"])
+        picked.extend(cell_pick)
+        leftover.extend(r["crop_id"] for q in queues for r in q)
+
+    if len(picked) < cap:
+        extra = sorted(leftover, key=lambda cid: (_hash_int(seed, cid), cid))
+        picked.extend(extra[:cap - len(picked)])
+    return tuple(sorted(picked))
+
+
+@dataclass(frozen=True)
+class SplitShortfall:
+    kind: str
+    split: str | None
+    dimension: str | None
+    target: int | float
+    actual: int | float
+    description: str
+
+
+@dataclass(frozen=True)
+class SplitResult:
+    assignment: Mapping[str, str]
+    discarded: tuple[tuple[str, str], ...]
+    block_split: Mapping[str, str]
+    demoted_blocks: Mapping[str, str]
+    counts: Mapping[str, int]
+    min_inter_split_distance_m: float | None
+    balance: Mapping[str, Mapping[str, float]]
+    shortfalls: tuple[SplitShortfall, ...]
+    eval_cap: int
+    seed: str
+
+
+def make_splits(candidates: Sequence, *, families: Mapping[str, str],
+                seasons: Mapping[str, str], cap: int = PILOT_EVAL_CAP,
+                seed: str = DEFAULT_SEED) -> SplitResult:
+    rows = []
+    for c in candidates:
+        lon, lat = c.centroid_lonlat
+        rows.append({"crop_id": c.crop_id, "lon": lon, "lat": lat,
+                     "block": c.block, "family": families[c.crop_id],
+                     "season": seasons[c.crop_id], "provider": c.provider,
+                     "admin_region": c.admin_region,
+                     "split_block_id": c.split_block_id})
+
+    block_split = {r["split_block_id"]: assign_split_block(r["split_block_id"],
+                                                           seed=seed)
+                   for r in rows}
+    block_counts: dict[str, int] = defaultdict(int)
+    for r in rows:
+        block_counts[r["split_block_id"]] += 1
+    block_split, demoted = demote_blocks_to_cap(block_split, block_counts,
+                                                cap=cap, seed=seed)
+    for r in rows:
+        r["split"] = block_split[r["split_block_id"]]
+
+    kept, discarded = buffer_discard(rows)
+    rows = [r for r in rows if r["crop_id"] in kept]
+
+    discarded = list(discarded)
+    for split in EVAL_SPLITS:
+        members = [r for r in rows if r["split"] == split]
+        if len(members) <= cap:
+            continue
+        keep_ids = set(balanced_subsample(members, cap=cap, reference=rows, seed=seed))
+        for r in members:
+            if r["crop_id"] not in keep_ids:
+                discarded.append((r["crop_id"], "eval_cap_drop"))
+        rows = [r for r in rows
+                if r["split"] != split or r["crop_id"] in keep_ids]
+
+    assignment = {r["crop_id"]: r["split"] for r in rows}
+    counts = {s: sum(1 for v in assignment.values() if v == s) for s in SPLITS}
+    balance = {s: balance_report([r for r in rows if r["split"] == s], rows)
+               for s in SPLITS if counts[s]}
+
+    shortfalls: list[SplitShortfall] = []
+    for split in EVAL_SPLITS:
+        if counts[split] < cap:
+            shortfalls.append(SplitShortfall(
+                kind="eval_split_undersized", split=split, dimension=None,
+                target=cap, actual=counts[split],
+                description=(f"{split} holds {counts[split]} crops against the "
+                             f"pilot cap of {cap}; the 90/5/5 block hash and the "
+                             f"10 km buffer did not leave enough blocks")))
+    for split, dims in balance.items():
+        for dim, tv in dims.items():
+            if tv > MAX_BALANCE_TV:
+                shortfalls.append(SplitShortfall(
+                    kind="split_balance", split=split, dimension=dim,
+                    target=MAX_BALANCE_TV, actual=tv,
+                    description=(f"{split} differs from the corpus by total "
+                                 f"variation {tv:.3f} on {dim}; parent §10 asks "
+                                 f"for region/scene/season/provider balance "
+                                 f"within each split")))
+
+    return SplitResult(
+        assignment=assignment, discarded=tuple(sorted(discarded)),
+        block_split=block_split, demoted_blocks=demoted, counts=counts,
+        min_inter_split_distance_m=min_inter_split_distance_m(rows),
+        balance=balance, shortfalls=tuple(shortfalls), eval_cap=cap, seed=seed)
+```
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_splits.py -v`
+Expected: PASS, 21 tests.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: `538 passed`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/splits.py data/aerial/tests/test_corpus_splits.py
+git commit -m "corpus: 90/5/5 block splits, 10 km buffer, 600-crop eval cap
+
+Decision S1: the parent's 3,000-crop eval cap is 1.2% of 250,000, and 1.2%
+of 50,000 is 600. A 3,000 cap could never bind at pilot scale (5% of 50,000
+is 2,500), which would silently retire the parent's surplus-to-train rule.
+S2: the buffer is enforced between crops by exact great-circle distance, so
+it needs no knowledge of the split-block id format and yields a measured
+minimum the split manifest reports. S3: surplus returns to train whole
+blocks at a time, because moving single crops would put train crops inside
+an eval block."
+```
+
+---
+
+## Task 12: `ccr.py` — the `ccr_v1` structured concept record
+
+**Files:**
+- Create: `data/aerial/corpus/ccr.py`
+- Test: `data/aerial/tests/test_corpus_ccr.py`
+
+**Interfaces:**
+- Consumes: `CoverLabel` (Task 3), `SceneLabel` (Task 5), the season string (Task 6), `CropCandidate`.
+- Produces: `CCR_VERSION = "ccr_v1"`, `CANONICAL_GSD_M = 1.0`, `SLOT_FIELDS`, `METADATA_FIELDS`, `class CcrField(value, provenance, confidence)`, `build_ccr(candidate, cover, scene, season) -> dict`, `ccr_to_json(record) -> str`, `class CcrGap(field, reason, count, description)`, `ccr_gaps(records) -> tuple[CcrGap, ...]`.
+
+Parent §11's first bullet is the whole point: **metadata is not caption content.** The record has two sections that share no field name, and a test asserts no metadata value appears anywhere in the slots. No VLM, no object counts — every slot value is a string, a boolean, a tuple of strings, or `None`.
+
+Three slots the pilot cannot measure become gaps rather than guesses (design §7.5): `material_adjectives` (no label source in V1), `snow` (parent §11 wants Sentinel-2 SCL; parent §13 excludes S2, so WorldCover's *permanent* snow-and-ice class is recorded under its own provenance and never presented as a per-date observation), and `terrain` relief (no DEM).
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_ccr.py`:
+
+```python
+"""The ccr_v1 structured concept record (parent §11).
+
+    python -m pytest data/aerial/tests/test_corpus_ccr.py -v
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+
+from data.aerial.corpus.ccr import (
+    CCR_VERSION, METADATA_FIELDS, SLOT_FIELDS, build_ccr, ccr_gaps, ccr_to_json,
+)
+from data.aerial.corpus.label_cover import CoverLabel
+from data.aerial.corpus.label_scene import SceneLabel
+from data.aerial.tests.corpus_factory import make_candidate
+
+
+def cover(props, version="v200-2021"):
+    return CoverLabel(crop_id="c", proportions=tuple(sorted(props.items())),
+                      entropy_bits=1.2, is_transition=True, covered_fraction=1.0,
+                      worldcover_version=version, worldcover_keys=("k",),
+                      usable=True)
+
+
+def scene(primary="agriculture", disputed=False, secondary=("forest",)):
+    return SceneLabel(crop_id="c", primary_family=None if disputed else primary,
+                      disputed=disputed,
+                      dispute_reason="worldcover_inconsistent:x" if disputed else None,
+                      top1_family=primary, top1_posterior=0.71,
+                      posterior=((primary, 0.71), ("forest", 0.19)),
+                      secondary_families=tuple(secondary),
+                      model_id="chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt",
+                      table_version="scene_families_v1")
+
+
+def test_the_record_declares_its_version_and_both_sections():
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.7, "built_up": 0.1}),
+                    scene(), "summer")
+    assert rec["version"] == CCR_VERSION == "ccr_v1"
+    assert set(rec["slots"]) == set(SLOT_FIELDS)
+    assert set(rec["metadata"]) == set(METADATA_FIELDS)
+
+
+def test_metadata_is_not_caption_content():
+    """Parent §11's first bullet. The two sections share no field name."""
+    assert set(SLOT_FIELDS) & set(METADATA_FIELDS) == set()
+
+
+def test_no_metadata_value_leaks_into_a_slot():
+    c = make_candidate(provider="swisstopo", block="si_neighbours",
+                       native_gsd_m=0.1)
+    rec = build_ccr(c, cover({"cropland": 0.7, "built_up": 0.1}), scene(), "summer")
+    blob = json.dumps(rec["slots"])
+    assert "swisstopo" not in blob
+    assert "si_neighbours" not in blob
+    assert "0.1" not in blob
+    assert "summer" not in blob
+
+
+def test_no_slot_carries_a_count():
+    """Parent §11: no object counts. Every slot value is a string, a boolean,
+    a tuple of strings, or None."""
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.7, "built_up": 0.1}),
+                    scene(), "summer")
+    for name, field in rec["slots"].items():
+        value = field["value"]
+        assert value is None or isinstance(value, (str, bool, tuple, list)), name
+        if isinstance(value, (tuple, list)):
+            assert all(isinstance(v, str) for v in value), name
+
+
+def test_every_field_carries_its_own_provenance():
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.7}), scene(), "summer")
+    for section in ("slots", "metadata"):
+        for name, field in rec[section].items():
+            assert field["provenance"], f"{section}.{name}"
+
+
+def test_the_family_provenance_names_both_sources_when_they_agree():
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.7}), scene(), "summer")
+    assert rec["slots"]["scene_family"]["value"] == "agriculture"
+    assert rec["slots"]["scene_family"]["provenance"] == \
+        "remoteclip+worldcover_v200-2021"
+    assert rec["slots"]["scene_family"]["confidence"] == 0.71
+
+
+def test_a_disputed_crop_has_no_family_and_says_so():
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.7}),
+                    scene(disputed=True), "summer")
+    assert rec["slots"]["scene_family"]["value"] is None
+    assert rec["slots"]["scene_family"]["provenance"] == "disputed"
+    assert "confidence" not in rec["slots"]["scene_family"]
+
+
+def test_settlement_density_is_binned_from_measured_built_up():
+    for built, expected in ((0.02, "rural"), (0.20, "low_density"),
+                            (0.70, "dense")):
+        rec = build_ccr(make_candidate(),
+                        cover({"built_up": built, "cropland": 1 - built}),
+                        scene(), "summer")
+        assert rec["slots"]["settlement_density"]["value"] == expected
+
+
+def test_land_cover_nouns_are_coarse_and_uncounted():
+    rec = build_ccr(make_candidate(),
+                    cover({"tree_cover": 0.6, "grassland": 0.15,
+                           "built_up": 0.05, "cropland": 0.2}),
+                    scene(), "summer")
+    assert rec["slots"]["land_cover_nouns"]["value"] == (
+        "cropland:present", "grassland:present", "tree_cover:dominant")
+
+
+def test_phenology_follows_the_season_and_stays_unknown_when_it_is():
+    for season, expected in (("summer", "leaf_on"), ("winter", "leaf_off"),
+                             ("spring", "transitional"), ("unknown", "unknown")):
+        rec = build_ccr(make_candidate(), cover({"tree_cover": 0.9}), scene(),
+                        season)
+        assert rec["slots"]["phenology_state"]["value"] == expected
+        assert rec["slots"]["phenology_state"]["provenance"] == "season_derived"
+
+
+def test_material_adjectives_are_empty_and_marked_unavailable():
+    rec = build_ccr(make_candidate(), cover({"tree_cover": 0.9}), scene(), "summer")
+    assert rec["slots"]["material_adjectives"]["value"] == ()
+    assert rec["slots"]["material_adjectives"]["provenance"] == "unavailable_v1"
+
+
+def test_the_snow_flag_declares_that_it_is_not_a_per_date_observation():
+    rec = build_ccr(make_candidate(),
+                    cover({"snow_and_ice": 0.3, "bare_sparse_vegetation": 0.7}),
+                    scene(), "summer")
+    assert rec["slots"]["snow"]["value"] is True
+    assert rec["slots"]["snow"]["provenance"] == "worldcover_permanent_snow_ice"
+
+
+def test_terrain_comes_from_land_cover_only():
+    rec = build_ccr(make_candidate(),
+                    cover({"bare_sparse_vegetation": 0.6, "grassland": 0.4}),
+                    scene(), "summer")
+    assert rec["slots"]["terrain"]["value"] == "mountain_bare_rock"
+
+
+def test_vegetation_subtype_is_the_coarsened_argmax():
+    rec = build_ccr(make_candidate(),
+                    cover({"cropland": 0.6, "tree_cover": 0.3}), scene(), "summer")
+    assert rec["slots"]["vegetation_subtype"]["value"] == "cropland"
+    assert rec["slots"]["crop_cultivated"]["value"] is True
+
+
+def test_metadata_carries_the_gsd_triple_and_the_style_token():
+    c = make_candidate(native_gsd_m=0.6, delivered_gsd_m=0.6, provider="usda",
+                       block="naip", acquired_start=date(2022, 7, 14),
+                       acquired_end=date(2022, 7, 14))
+    rec = build_ccr(c, cover({"cropland": 0.9}), scene(), "summer")
+    md = rec["metadata"]
+    assert md["native_gsd_m"]["value"] == 0.6
+    assert md["effective_gsd_m"]["value"] == 1.0
+    assert md["style_provider"]["value"] == "usda"
+    assert md["region_block"]["value"] == "naip"
+    assert md["season"]["value"] == "summer"
+    assert md["acquired_start"]["value"] == "2022-07-14"
+
+
+def test_the_json_form_is_stable_and_sorted():
+    rec = build_ccr(make_candidate(), cover({"cropland": 0.9}), scene(), "summer")
+    a, b = ccr_to_json(rec), ccr_to_json(rec)
+    assert a == b
+    assert json.loads(a)["version"] == "ccr_v1"
+
+
+def test_the_unmeasurable_slots_are_reported_as_gaps():
+    recs = [build_ccr(make_candidate(), cover({"cropland": 0.9}), scene(), "summer")]
+    gaps = {g.field: g for g in ccr_gaps(recs)}
+    assert set(gaps) == {"material_adjectives", "snow", "terrain"}
+    assert gaps["snow"].reason == "scl_unavailable"
+    assert gaps["material_adjectives"].count == 1
+    assert "DEM" in gaps["terrain"].description
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_ccr.py -v`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.ccr'`.
+
+- [ ] **Step 3: Implement**
+
+Create `data/aerial/corpus/ccr.py`:
+
+```python
+"""The `ccr_v1` structured concept record (parent §11).
+
+Parent §11, first bullet, is the rule this module exists to enforce:
+
+    METADATA IS NOT CAPTION CONTENT.
+
+GSD, season/date, style/provider and region block move OUT of the caption and
+into this record's `metadata` section, which the numeric metadata MLP reads.
+The `slots` section is caption content and nothing else. The two sections
+share no field name, and a test asserts no metadata value leaks into a slot.
+
+Also per parent §11: no VLM anywhere, and no object counts - every slot value
+is a string, a boolean, or a tuple of strings, never a number.
+
+The record is stored per crop REGARDLESS OF RENDERER so captions can be
+changed without re-ingestion, and every field carries its own provenance so a
+later, better label source can supersede exactly the fields it improves.
+
+Three slots the pilot cannot measure are recorded as gaps, not guessed
+(design §7.5: a statistic the pilot cannot produce is a shortfall):
+
+  * `material_adjectives` - no material labels exist in V1.
+  * `snow` - parent §11 wants it from Sentinel-2 SCL, and parent §13 excludes
+    S2 from this corpus. WorldCover's class 70 is PERMANENT snow and ice on an
+    annual composite, not snow on the day of the flight, so it is recorded
+    under its own provenance and never presented as a per-date snow flag.
+  * `terrain` relief - there is no DEM in the pilot, so terrain is derived
+    from land cover only.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+CCR_VERSION = "ccr_v1"
+CANONICAL_GSD_M = 1.0
+
+SLOT_FIELDS = ("scene_family", "secondary_families", "settlement_density",
+               "terrain", "land_cover_nouns", "material_adjectives",
+               "phenology_state", "vegetation_subtype", "crop_cultivated",
+               "snow")
+METADATA_FIELDS = ("native_gsd_m", "delivered_gsd_m", "effective_gsd_m",
+                   "season", "acquired_start", "acquired_end",
+                   "acquired_precision", "style_provider", "region_block",
+                   "admin_region")
+
+# Settlement density, 3 bins on measured built-up proportion (parent §11).
+DENSITY_BINS = (("rural", 0.10), ("low_density", 0.35), ("dense", 1.01))
+DOMINANT_PROPORTION = 0.35
+PRESENT_PROPORTION = 0.10
+CULTIVATED_PROPORTION = 0.20
+SNOW_PROPORTION = 0.05
+BARREN = ("bare_sparse_vegetation", "snow_and_ice", "moss_and_lichen")
+WATERY = ("permanent_water", "herbaceous_wetland", "mangroves")
+VEGETATED = ("tree_cover", "shrubland", "grassland", "cropland")
+_PHENOLOGY = {"summer": "leaf_on", "winter": "leaf_off",
+              "spring": "transitional", "autumn": "transitional",
+              "unknown": "unknown"}
+
+
+@dataclass(frozen=True)
+class CcrField:
+    value: object
+    provenance: str
+    confidence: float | None = None
+
+    def as_dict(self) -> dict:
+        out = {"value": self.value, "provenance": self.provenance}
+        if self.confidence is not None:
+            out["confidence"] = round(float(self.confidence), 6)
+        return out
+
+
+def _density(built: float) -> str:
+    for name, upper in DENSITY_BINS:
+        if built < upper:
+            return name
+    return DENSITY_BINS[-1][0]
+
+
+def _terrain(cover) -> str:
+    if cover.group_proportion(BARREN) >= 0.25:
+        return "mountain_bare_rock"
+    if cover.group_proportion(WATERY) >= 0.30:
+        return "water_dominated"
+    if cover.group_proportion(VEGETATED) >= 0.50:
+        return "vegetated"
+    return "mixed"
+
+
+def _nouns(cover) -> tuple[str, ...]:
+    out = []
+    for name, p in cover.proportions:
+        if p >= DOMINANT_PROPORTION:
+            out.append(f"{name}:dominant")
+        elif p >= PRESENT_PROPORTION:
+            out.append(f"{name}:present")
+    return tuple(sorted(out))
+
+
+def _vegetation_subtype(cover) -> str:
+    options = {"forest": cover.group_proportion(("tree_cover", "shrubland")),
+               "grassland": cover.proportion("grassland"),
+               "cropland": cover.proportion("cropland")}
+    best = max(sorted(options), key=lambda k: (options[k], k))
+    return best if options[best] >= PRESENT_PROPORTION else "none"
+
+
+def build_ccr(candidate, cover, scene, season: str) -> dict:
+    built = cover.proportion("built_up")
+    scene_prov = ("remoteclip+worldcover_" + cover.worldcover_version
+                  if not scene.disputed else "disputed")
+    slots = {
+        "scene_family": CcrField(scene.primary_family, scene_prov,
+                                 None if scene.disputed else scene.top1_posterior),
+        "secondary_families": CcrField(tuple(scene.secondary_families),
+                                       "remoteclip"),
+        "settlement_density": CcrField(_density(built),
+                                       "worldcover_" + cover.worldcover_version),
+        "terrain": CcrField(_terrain(cover),
+                            "worldcover_" + cover.worldcover_version),
+        "land_cover_nouns": CcrField(_nouns(cover),
+                                     "worldcover_" + cover.worldcover_version),
+        "material_adjectives": CcrField((), "unavailable_v1"),
+        "phenology_state": CcrField(_PHENOLOGY[season], "season_derived"),
+        "vegetation_subtype": CcrField(_vegetation_subtype(cover),
+                                       "worldcover_" + cover.worldcover_version),
+        "crop_cultivated": CcrField(
+            cover.proportion("cropland") >= CULTIVATED_PROPORTION,
+            "worldcover_" + cover.worldcover_version),
+        "snow": CcrField(cover.proportion("snow_and_ice") >= SNOW_PROPORTION,
+                         "worldcover_permanent_snow_ice"),
+    }
+    metadata = {
+        "native_gsd_m": CcrField(candidate.native_gsd_m, "registry"),
+        "delivered_gsd_m": CcrField(candidate.delivered_gsd_m, "route"),
+        "effective_gsd_m": CcrField(CANONICAL_GSD_M, "canonical_grid"),
+        "season": CcrField(season, "acquisition"),
+        "acquired_start": CcrField(
+            candidate.acquired_start.isoformat() if candidate.acquired_start else None,
+            "acquisition"),
+        "acquired_end": CcrField(
+            candidate.acquired_end.isoformat() if candidate.acquired_end else None,
+            "acquisition"),
+        "acquired_precision": CcrField(candidate.acquired_precision, "acquisition"),
+        "style_provider": CcrField(candidate.provider, "registry"),
+        "region_block": CcrField(candidate.block, "registry"),
+        "admin_region": CcrField(candidate.admin_region, "registry"),
+    }
+    return {"version": CCR_VERSION, "crop_id": candidate.crop_id,
+            "slots": {k: v.as_dict() for k, v in slots.items()},
+            "metadata": {k: v.as_dict() for k, v in metadata.items()}}
+
+
+def ccr_to_json(record: Mapping) -> str:
+    def default(o):
+        if isinstance(o, tuple):
+            return list(o)
+        raise TypeError(type(o))
+    return json.dumps(record, sort_keys=True, default=default)
+
+
+@dataclass(frozen=True)
+class CcrGap:
+    field: str
+    reason: str
+    count: int
+    description: str
+
+
+def ccr_gaps(records: Sequence[Mapping]) -> tuple[CcrGap, ...]:
+    n = len(records)
+    return (
+        CcrGap("material_adjectives", "no_label_source", n,
+               "Parent §11 admits material adjectives only where labels support "
+               "them. No material label source exists in V1, so the slot is "
+               "empty for every crop rather than invented."),
+        CcrGap("snow", "scl_unavailable", n,
+               "Parent §11 derives the snow flag from Sentinel-2 SCL; parent §13 "
+               "excludes S2 from this corpus. The recorded flag comes from "
+               "WorldCover's PERMANENT snow-and-ice class on an annual "
+               "composite, and is not a per-date snow observation."),
+        CcrGap("terrain", "no_dem", n,
+               "Terrain is derived from land cover only. No DEM is ingested in "
+               "the pilot, so relief (slope, ruggedness) is not represented."),
+    )
+```
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_ccr.py -v`
+Expected: PASS, 17 tests.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: `555 passed`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/ccr.py data/aerial/tests/test_corpus_ccr.py
+git commit -m "corpus: ccr_v1 concept record with per-field provenance
+
+Parent §11: metadata is NOT caption content. The record's slots and
+metadata sections share no field name and a test proves no provider, GSD,
+region or date string reaches a slot. No VLM, no object counts. The three
+slots the pilot cannot measure - material adjectives, per-date snow, DEM
+relief - are recorded as gaps with their reasons, not guessed."
+```
+
+---
+
+## Task 13: `package.py` part 1 — the second gate call, shards, Parquet
+
+**Files:**
+- Create: `data/aerial/corpus/package.py`
+- Test: `data/aerial/tests/test_corpus_package.py`
+
+**Interfaces:**
+- Consumes: `data.aerial.gate.{DEFAULT_USES, release_ready}`, `data.aerial.sources.stores.LicenceStore`, `data.aerial.probe.runner.ProbeStore`, `allocate.CAP_NAMES`, `ccr.{CANONICAL_GSD_M, ccr_gaps, ccr_to_json}`, `label_cover.{MIN_COVERED_FRACTION, TRANSITION_ENTROPY_BITS}`, `splits.{BUFFER_M, MAX_BALANCE_TV}`.
+- Produces: `SHARD_SIZE = 2_000`, `SHARD_NAME`, `class PackagingRefused(RuntimeError)`, `class ShardRecord(name, crop_ids, sha256, bytes)`, `refetch_record(candidate) -> dict`, `build_rows(candidates, *, cover, scene, seasons, splits, ccr) -> list[dict]`, `verify_release_ready(registry, probe_store, rows, *, uses) -> dict`, `write_shards(rows, out_dir, *, crops_root, shard_size) -> tuple[ShardRecord, ...]`, `write_metadata_table(rows, path) -> Path`.
+
+Design §5 invariant 1: **the gate is called again here.** A licence snapshot can change between pool construction and packaging, and a test proves the second call catches a right that flipped to `deny`. Invariant 4: a crop with no re-fetch record is refused, not shipped degraded.
+
+Shards are byte-reproducible: fixed member order, `mtime`, `mode`, uid/gid and USTAR format. Without that, "same candidate table + same seed ⇒ same corpus" would be unverifiable at the artefact level.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_package.py`:
+
+```python
+"""Packaging: shards, Parquet, manifests, the second gate call, dataset card.
+
+    python -m pytest data/aerial/tests/test_corpus_package.py -v
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import tarfile
+from datetime import date
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+from PIL import Image
+
+from data.aerial.corpus.allocate import allocate, quota_table
+from data.aerial.corpus.ccr import build_ccr
+from data.aerial.corpus.label_cover import CoverLabel
+from data.aerial.corpus.label_scene import SceneLabel, load_family_table
+from data.aerial.corpus.package import (
+    PackagingRefused, build_rows, refetch_record, verify_release_ready,
+    write_metadata_table, write_shards,
+)
+from data.aerial.corpus.season import season_shortfalls, season_table
+from data.aerial.corpus.splits import make_splits
+from data.aerial.probe.checks import GATING_CHECKS, CheckResult
+from data.aerial.probe.runner import ProbeRecord, ProbeStore
+from data.aerial.sources.schema import (
+    RIGHTS, AccessRoute, Licence, Product, Registry, Source, StratificationSource,
+)
+from data.aerial.sources.stores import LicenceStore
+from data.aerial.tests.corpus_factory import make_pool
+
+MODEL_ID = "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
+TABLE = load_family_table()
+
+
+# --- fixtures ----------------------------------------------------------
+def _rights(**overrides):
+    r = {name: {"decision": "allow", "evidence": ["ev_x"],
+                "reviewed_on": "2026-07-29"} for name in RIGHTS}
+    r["redistribute_weights"] = {"decision": "unknown"}
+    r["redistribute_model_outputs"] = {"decision": "unknown"}
+    r.update(overrides)
+    return r
+
+
+def _registry(rights=None):
+    lic = Licence(id="lic", instrument="Test Licence", spdx=None,
+                  snapshot_id="lic@2026-07-29", source_url="https://x",
+                  text_sha256="a" * 64,
+                  attribution={"required": True, "string": "© Test Provider"},
+                  rights=rights or _rights())
+    route = AccessRoute(id="pc_blob", rendered=False,
+                        verification="verified_2026-07-29", delivered_gsd_m=0.6,
+                        discovery={"driver": "stac", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "cog"})
+    product = Product(id="naip_60cm", geometry="ortho",
+                      native_gsd_m={"min": 0.6, "max": 0.6},
+                      bands=["R", "G", "B"], bit_depth=8,
+                      compression={"codec": "deflate", "lossy": False},
+                      licence="lic@2026-07-29",
+                      acquisition={"level": "tile", "precision": "day",
+                                   "provenance": "stac_item"},
+                      training_suitability={"rating": "preferred",
+                                            "reasons": ["anchor"]},
+                      access_routes=[route])
+    strat = StratificationSource(
+        id="esa_worldcover", name="ESA WorldCover", gsd_m=10.0,
+        licence="lic@2026-07-29", endpoint="s3://esa-worldcover",
+        versions=["v200-2021"],
+        attribution_string="© ESA WorldCover project 2021")
+    return Registry(licences={"lic": lic},
+                    sources=[Source(id="us_naip", name="NAIP", block="naip",
+                                    countries=["US"], products=[product])],
+                    stratification_sources=[strat])
+
+
+@pytest.fixture()
+def probe_store(tmp_path):
+    store = ProbeStore(tmp_path / "probes")
+    store.write(ProbeRecord(
+        run_id="run_1", source_id="us_naip", product_id="naip_60cm",
+        route_id="pc_blob", started_utc="2026-07-29T00:00:00Z",
+        checks=[CheckResult(name=n, status="pass") for n in GATING_CHECKS],
+        route_probed=True))
+    return store
+
+
+@pytest.fixture()
+def licence_store(tmp_path):
+    root = tmp_path / "licences"
+    root.mkdir()
+    text = "Test Licence text"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    (root / "lic@2026-07-29.txt").write_text(text)
+    (root / "lic@2026-07-29.json").write_text(json.dumps(
+        {"source_url": "https://x", "retrieved_on": "2026-07-29",
+         "sha256": digest}))
+    return LicenceStore(root)
+
+
+def _cover(crop_id, transition=True):
+    props = ({"cropland": 0.5, "tree_cover": 0.5} if transition
+             else {"cropland": 1.0})
+    return CoverLabel(crop_id=crop_id, proportions=tuple(sorted(props.items())),
+                      entropy_bits=1.0 if transition else 0.0,
+                      is_transition=transition, covered_fraction=1.0,
+                      worldcover_version="v200-2021", worldcover_keys=("k",),
+                      usable=True)
+
+
+def _scene(crop_id):
+    return SceneLabel(crop_id=crop_id, primary_family="agriculture",
+                      disputed=False, dispute_reason=None,
+                      top1_family="agriculture", top1_posterior=0.8,
+                      posterior=(("agriculture", 0.8), ("forest", 0.1)),
+                      secondary_families=("forest",), model_id=MODEL_ID,
+                      table_version=TABLE.version)
+
+
+@pytest.fixture()
+def corpus(tmp_path):
+    """A 24-crop synthetic corpus, fully labelled, split and packaged-ready."""
+    cands = make_pool(24, block="naip", step=25_000.0, per_row=6,
+                      licence_ref="lic@2026-07-29", source_id="us_naip",
+                      product_id="naip_60cm", route_id="pc_blob",
+                      acquired_start=date(2022, 7, 14),
+                      acquired_end=date(2022, 7, 14), acquired_precision="day")
+    crops_root = tmp_path / "crops"
+    (crops_root / "crops").mkdir(parents=True)
+    for c in cands:
+        Image.new("RGB", (4, 4), (10, 20, 30)).save(crops_root / c.png_path)
+    cover = {c.crop_id: _cover(c.crop_id, transition=(i % 2 == 0))
+             for i, c in enumerate(cands)}
+    scene = {c.crop_id: _scene(c.crop_id) for c in cands}
+    seasons = season_table(cands)
+    quotas = tuple(q for q in quota_table(24, TABLE.shares) if q.block == "naip")
+    alloc = allocate(cands, cover=cover, scene=scene, quotas=quotas,
+                     family_shares=TABLE.shares)
+    selected = [c for c in cands if c.crop_id in set(alloc.selected)]
+    families = {c.crop_id: scene[c.crop_id].primary_family for c in selected}
+    split_result = make_splits(selected, families=families,
+                               seasons={c.crop_id: seasons[c.crop_id]
+                                        for c in selected}, cap=2)
+    shipped = [c for c in selected if c.crop_id in split_result.assignment]
+    ccr = {c.crop_id: build_ccr(c, cover[c.crop_id], scene[c.crop_id],
+                                seasons[c.crop_id]) for c in shipped}
+    return {"candidates": cands, "shipped": shipped, "cover": cover,
+            "scene": scene, "seasons": seasons, "alloc": alloc,
+            "split_result": split_result, "ccr": ccr, "crops_root": crops_root,
+            "season_shortfalls": season_shortfalls(cands, seasons)}
+
+
+def _rows(corpus):
+    return build_rows(corpus["shipped"], cover=corpus["cover"],
+                      scene=corpus["scene"], seasons=corpus["seasons"],
+                      splits=corpus["split_result"].assignment,
+                      ccr=corpus["ccr"])
+
+
+# --- re-fetch record ---------------------------------------------------
+def test_a_crop_without_a_refetch_record_is_refused(corpus):
+    """Design §5 invariant 4."""
+    from dataclasses import replace
+    bad = replace(corpus["shipped"][0], provenance=None)
+    with pytest.raises(PackagingRefused, match="no re-fetch record"):
+        refetch_record(bad)
+
+
+def test_the_refetch_record_carries_every_field_v2_needs(corpus):
+    rec = refetch_record(corpus["shipped"][0])
+    assert set(rec) >= {"source_id", "product_id", "route_id", "tile_id",
+                        "native_window", "level", "transform", "crs",
+                        "source_file_sha256"}
+
+
+# --- the second gate call ----------------------------------------------
+def test_packaging_calls_the_gate_again(corpus, probe_store):
+    gate = verify_release_ready(_registry(), probe_store, _rows(corpus))
+    assert gate["products"][0]["ok"] is True
+
+
+def test_a_licence_that_flipped_since_pool_construction_refuses_packaging(
+        corpus, probe_store):
+    """Design §5 invariant 1: the second call is not redundant."""
+    registry = _registry(rights=_rights(
+        redistribute_pixels_crops={"decision": "deny"}))
+    with pytest.raises(PackagingRefused, match="deny"):
+        verify_release_ready(registry, probe_store, _rows(corpus))
+
+
+def test_an_unprobed_route_refuses_packaging(corpus, tmp_path):
+    empty = ProbeStore(tmp_path / "empty")
+    with pytest.raises(PackagingRefused, match="no probe record"):
+        verify_release_ready(_registry(), empty, _rows(corpus))
+
+
+# --- shards ------------------------------------------------------------
+def test_shards_hold_a_png_and_a_json_per_crop(corpus, tmp_path):
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    assert len(shards) == -(-len(rows) // 4)
+    with tarfile.open(tmp_path / "s" / shards[0].name) as tar:
+        names = tar.getnames()
+    assert names == sorted(names)
+    assert len(names) == 2 * len(shards[0].crop_ids)
+    assert any(n.endswith(".png") for n in names)
+    assert any(n.endswith(".json") for n in names)
+
+
+def test_shards_are_byte_reproducible(corpus, tmp_path):
+    rows = _rows(corpus)
+    a = write_shards(rows, tmp_path / "a", crops_root=corpus["crops_root"],
+                     shard_size=4)
+    b = write_shards(rows, tmp_path / "b", crops_root=corpus["crops_root"],
+                     shard_size=4)
+    assert [s.sha256 for s in a] == [s.sha256 for s in b]
+
+
+def test_shard_digests_match_the_files_on_disk(corpus, tmp_path):
+    rows = _rows(corpus)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    for s in shards:
+        blob = (tmp_path / "s" / s.name).read_bytes()
+        assert hashlib.sha256(blob).hexdigest() == s.sha256
+
+
+# --- parquet -----------------------------------------------------------
+def test_the_metadata_table_carries_every_parent_section_6_field(corpus, tmp_path):
+    rows = _rows(corpus)
+    path = write_metadata_table(rows, tmp_path / "metadata.parquet")
+    table = pq.read_table(path)
+    for column in ("crop_id", "source_id", "product_id", "route_id",
+                   "block", "acquired_start", "acquired_precision", "season",
+                   "native_gsd_m", "delivered_gsd_m", "effective_gsd_m",
+                   "licence_ref", "route_rendered", "refetch_record",
+                   "ccr_v1", "split", "family", "qc_status", "qc_reasons",
+                   "dedup_group", "geo_identity", "canonical_crop_hash"):
+        assert column in table.column_names
+    assert table.num_rows == len(rows)
+
+
+def test_the_metadata_table_round_trips_the_ccr_record(corpus, tmp_path):
+    rows = _rows(corpus)
+    path = write_metadata_table(rows, tmp_path / "metadata.parquet")
+    first = pq.read_table(path).to_pylist()[0]
+    assert json.loads(first["ccr_v1"])["version"] == "ccr_v1"
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_package.py -v`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.package'`.
+
+- [ ] **Step 3: Implement**
+
+Create `data/aerial/corpus/package.py`:
+
+```python
+"""Packaging: shards, one Parquet table, every manifest, and the dataset card
+(design D7, §7.5).
+
+Two rules from design §5 are enforced here and nowhere else:
+
+  * invariant 1 - `gate.release_ready` is called AGAIN at packaging. It is not
+    redundant: a licence snapshot can change between pool construction and
+    packaging, and the corpus is only releasable under the licences that hold
+    when it is written.
+  * invariant 4 - a crop with no re-fetch record is a bug, not a degraded
+    crop. Packaging refuses it.
+
+Design §7.5: a statistic the pilot cannot produce is a shortfall and is
+reported as one. Every report here therefore has a shortfall channel, and the
+QC report accounts for EVERY candidate exactly once - a report that counts
+only survivors cannot be audited.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from data.aerial.corpus.allocate import CAP_NAMES
+from data.aerial.corpus.ccr import CANONICAL_GSD_M, ccr_gaps, ccr_to_json
+from data.aerial.corpus.label_cover import (
+    MIN_COVERED_FRACTION, TRANSITION_ENTROPY_BITS,
+)
+from data.aerial.corpus.splits import BUFFER_M, MAX_BALANCE_TV
+from data.aerial.gate import DEFAULT_USES, release_ready
+
+SHARD_SIZE = 2_000
+SHARD_NAME = "crops-{index:05d}.tar"
+# Fixed tar member metadata: shards must be byte-reproducible, and mtime, uid
+# and umask are exactly the things that would otherwise vary between runs.
+_TAR_MODE = 0o644
+
+
+class PackagingRefused(RuntimeError):
+    """Packaging found a reason the corpus may not be written as a release."""
+
+
+@dataclass(frozen=True)
+class ShardRecord:
+    name: str
+    crop_ids: tuple[str, ...]
+    sha256: str
+    bytes: int
+
+
+def refetch_record(candidate) -> dict:
+    p = candidate.provenance
+    if p is None:
+        raise PackagingRefused(
+            f"{candidate.crop_id}: no re-fetch record. Design §5 invariant 4: a "
+            f"crop with no re-fetch record is a bug, not a degraded crop.")
+    return {"source_id": p.source_id, "product_id": p.product_id,
+            "route_id": p.route_id, "tile_id": p.tile_id,
+            "native_window": list(p.native_window), "level": p.level,
+            "transform": list(p.transform), "crs": p.crs,
+            "source_file_sha256": p.source_file_sha256,
+            "licence_ref": p.licence_ref, "route_rendered": p.route_rendered,
+            "delivered_gsd_m": p.delivered_gsd_m}
+
+
+def build_rows(candidates: Sequence, *, cover: Mapping, scene: Mapping,
+               seasons: Mapping, splits: Mapping, ccr: Mapping) -> list[dict]:
+    by_id = {c.crop_id: c for c in candidates}
+    rows = []
+    for crop_id in sorted(splits):
+        c = by_id[crop_id]
+        cv, sc = cover[crop_id], scene[crop_id]
+        lon, lat = c.centroid_lonlat
+        rows.append({
+            "crop_id": crop_id, "source_id": c.source_id,
+            "product_id": c.product_id, "route_id": c.route_id,
+            "tile_id": c.tile_id, "block": c.block, "provider": c.provider,
+            "survey_id": c.survey_id, "admin_region": c.admin_region,
+            "crs": c.crs, "bbox_west": c.bbox[0], "bbox_south": c.bbox[1],
+            "bbox_east": c.bbox[2], "bbox_north": c.bbox[3],
+            "lon": lon, "lat": lat, "spatial_cell_id": c.spatial_cell_id,
+            "split_block_id": c.split_block_id, "geo_identity": c.geo_identity,
+            "canonical_crop_hash": c.canonical_crop_hash,
+            "native_gsd_m": c.native_gsd_m, "delivered_gsd_m": c.delivered_gsd_m,
+            "effective_gsd_m": CANONICAL_GSD_M,
+            "acquired_start": c.acquired_start.isoformat() if c.acquired_start else None,
+            "acquired_end": c.acquired_end.isoformat() if c.acquired_end else None,
+            "acquired_precision": c.acquired_precision,
+            "valid_fraction": c.valid_fraction, "quality_score": c.quality_score,
+            # parent §6 requires QC status and the dedup hashes per crop, so
+            # the shipped table carries them even though every shipped crop
+            # passed QC and survived dedup by construction.
+            "qc_status": c.qc_status, "qc_reasons": json.dumps(list(c.qc_reasons)),
+            "dedup_group": c.dedup_group, "dedup_survivor": c.dedup_survivor,
+            "licence_ref": c.licence_ref, "route_rendered": c.route_rendered,
+            "family": sc.primary_family, "family_disputed": sc.disputed,
+            "secondary_families": json.dumps(list(sc.secondary_families)),
+            "scene_model_id": sc.model_id,
+            "cover_proportions": json.dumps({k: v for k, v in cv.proportions}),
+            "entropy_bits": cv.entropy_bits, "is_transition": cv.is_transition,
+            "worldcover_version": cv.worldcover_version,
+            "season": seasons[crop_id], "split": splits[crop_id],
+            "ccr_v1": ccr_to_json(ccr[crop_id]),
+            "refetch_record": json.dumps(refetch_record(c), sort_keys=True),
+            "png_path": c.png_path,
+        })
+    return rows
+
+
+def verify_release_ready(registry, probe_store, rows: Sequence[Mapping], *,
+                         uses: Sequence[str] = DEFAULT_USES) -> dict:
+    """Design §5 invariant 1's SECOND gate call. A licence snapshot can change
+    between pool construction and packaging, so this is not redundant."""
+    products = sorted({(r["source_id"], r["product_id"]) for r in rows})
+    index = {(s.id, p.id): (s, p) for s in registry.sources for p in s.products}
+    checked, reasons = [], []
+    for key in products:
+        if key not in index:
+            reasons.append(f"{key[0]}/{key[1]}: not in the registry")
+            continue
+        src, prod = index[key]
+        result = release_ready(registry, src, prod, probe_store, uses)
+        checked.append({"source_id": key[0], "product_id": key[1],
+                        "ok": result.ok, "reasons": list(result.reasons)})
+        if not result.ok:
+            reasons.extend(f"{key[0]}/{key[1]}: {r}" for r in result.reasons)
+    if reasons:
+        raise PackagingRefused(
+            "release gate refused at packaging time: " + "; ".join(reasons))
+    return {"uses": list(uses), "products": checked}
+
+
+def _tar_add(tar: tarfile.TarFile, name: str, payload: bytes) -> None:
+    info = tarfile.TarInfo(name=name)
+    info.size = len(payload)
+    info.mtime = 0
+    info.mode = _TAR_MODE
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.type = tarfile.REGTYPE
+    tar.addfile(info, io.BytesIO(payload))
+
+
+def write_shards(rows: Sequence[Mapping], out_dir: Path, *, crops_root: Path,
+                 shard_size: int = SHARD_SIZE) -> tuple[ShardRecord, ...]:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(rows, key=lambda r: r["crop_id"])
+    shards = []
+    for index in range(0, len(ordered), shard_size):
+        chunk = ordered[index:index + shard_size]
+        name = SHARD_NAME.format(index=index // shard_size)
+        path = out_dir / name
+        with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as tar:
+            for row in chunk:
+                # `.json` before `.png` so the whole member list is sorted:
+                # WebDataset groups by basename and does not care, but a
+                # sorted listing is one less thing that can differ per run.
+                sidecar = json.dumps(dict(row), sort_keys=True).encode()
+                _tar_add(tar, f"{row['crop_id']}.json", sidecar)
+                png = (Path(crops_root) / row["png_path"]).read_bytes()
+                _tar_add(tar, f"{row['crop_id']}.png", png)
+        blob = path.read_bytes()
+        shards.append(ShardRecord(name=name,
+                                  crop_ids=tuple(r["crop_id"] for r in chunk),
+                                  sha256=hashlib.sha256(blob).hexdigest(),
+                                  bytes=len(blob)))
+    return tuple(shards)
+
+
+def write_metadata_table(rows: Sequence[Mapping], path: Path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(rows, key=lambda r: r["crop_id"])
+    columns = list(ordered[0]) if ordered else []
+    table = pa.table({c: [r[c] for r in ordered] for c in columns})
+    pq.write_table(table, path)
+    return path
+```
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_package.py -v`
+Expected: PASS, 10 tests.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: `565 passed`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/package.py data/aerial/tests/test_corpus_package.py
+git commit -m "corpus: second release-gate call, reproducible shards, Parquet table
+
+Design §5 invariant 1 - the gate runs again at packaging, and a test proves
+a licence right that flipped to deny since pool construction stops the
+release. Invariant 4 - a crop with no re-fetch record is refused. Tar
+members carry fixed mtime, mode and ownership in USTAR format, so two runs
+of the same corpus produce byte-identical shards."
+```
+
+---
+
+## Task 14: `package.py` part 2 — manifests, shortfall report, dataset card
+
+**Files:**
+- Modify: `data/aerial/corpus/package.py` (append)
+- Test: `data/aerial/tests/test_corpus_package.py` (append)
+
+**Interfaces:**
+- Consumes: everything from Tasks 3–13.
+- Produces: `licence_manifest(registry, licence_store, refs, *, uses, scene_model_id) -> dict`, `source_route_manifest(registry, rows) -> dict`, `qc_report(all_candidates, alloc, split_result, rows) -> dict`, `distribution_stats(rows) -> dict`, `split_manifest(split_result) -> dict`, `shortfall_report(alloc, season_shortfalls, split_result, gaps, *, min_transition_fraction) -> dict`, `CARD_TEMPLATE`, `dataset_card(...) -> str`, `class PackageResult`, `package(...) -> PackageResult`.
+
+Design §7.5's shipping list, in full: per-crop provenance and re-fetch records, the licence manifest with archived instruments and their sha256, source and route manifests, the QC report with every rejection reason and count, distribution statistics over block × family × season × provider × region, the split manifest with buffer accounting, the shortfall report naming every quota cell and every cap that bound, and the dataset card.
+
+The QC report **accounts for every candidate exactly once** — a report that counts only survivors cannot be audited (design §5 invariant 5) — and a test asserts the buckets sum to the pool size.
+
+The dataset card must state, in words, what is otherwise implicit: that the provider cap does not apply to `naip` or `southern`, that `si_neighbours` allows 30 crops per 10 km cell, that RemoteCLIP is not ground truth, that the pilot does not claim winter coverage, and how the 600-crop eval cap was derived. Tests assert those sentences are present.
+
+- [ ] **Step 1: Write the failing test (append)**
+
+Append to `data/aerial/tests/test_corpus_package.py`:
+
+```python
+# --- manifests ---------------------------------------------------------
+from data.aerial.corpus.ccr import ccr_gaps
+from data.aerial.corpus.package import (
+    dataset_card, distribution_stats, licence_manifest, package, qc_report,
+    shortfall_report, source_route_manifest, split_manifest,
+)
+
+
+def test_the_licence_manifest_archives_the_instrument_and_its_digest(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"])
+    entry = man["corpus_licences"][0]
+    assert entry["instrument"] == "Test Licence"
+    assert len(entry["sha256"]) == 64
+    assert entry["attribution_string"] == "© Test Provider"
+    assert entry["rights"]["train_research"] == "allow"
+
+
+def test_the_licence_manifest_lists_the_worldcover_stratification_source(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"])
+    assert man["stratification_sources"][0]["id"] == "esa_worldcover"
+    assert "no pixels redistributed" in man["stratification_sources"][0]["role"]
+
+
+def test_the_licence_manifest_records_the_labelling_model_as_unverified(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"],
+                           scene_model_id=MODEL_ID)
+    assert man["labelling_models"][0]["model_id"] == MODEL_ID
+    assert man["labelling_models"][0]["licence_status"] == "unverified"
+
+
+def test_a_stale_licence_snapshot_refuses_packaging(corpus, licence_store):
+    with pytest.raises(PackagingRefused, match="current snapshot"):
+        licence_manifest(_registry(), licence_store, ["lic@2020-01-01"])
+
+
+def test_the_source_manifest_counts_crops_per_route(corpus):
+    man = source_route_manifest(_registry(), _rows(corpus))
+    entry = man["sources"][0]
+    assert entry["route_id"] == "pc_blob"
+    assert entry["crops"] == len(_rows(corpus))
+    assert entry["route_rendered"] is False
+    assert entry["verification"] == "verified_2026-07-29"
+
+
+def test_the_qc_report_accounts_for_every_candidate_exactly_once(corpus):
+    rows = _rows(corpus)
+    report = qc_report(corpus["candidates"], corpus["alloc"],
+                       corpus["split_result"], rows)
+    assert report["candidates"] == len(corpus["candidates"])
+    assert sum(report["buckets"].values()) == len(corpus["candidates"])
+    assert report["buckets"]["shipped"] == len(rows)
+
+
+def test_the_qc_report_names_every_cap_even_when_it_never_bound(corpus):
+    report = qc_report(corpus["candidates"], corpus["alloc"],
+                       corpus["split_result"], _rows(corpus))
+    assert set(report["cap_rejections"]) == {
+        "provider", "survey", "admin_region", "source_tile", "spatial_cell",
+        "min_separation"}
+
+
+def test_distribution_statistics_cover_block_family_season_provider_region(corpus):
+    stats = distribution_stats(_rows(corpus))
+    assert set(stats) >= {"block", "family", "season", "provider",
+                          "admin_region", "block_family_season",
+                          "transition_fraction"}
+    assert sum(stats["block"].values()) == len(_rows(corpus))
+
+
+def test_the_split_manifest_accounts_for_the_buffer(corpus):
+    man = split_manifest(corpus["split_result"])
+    assert man["buffer_m"] == 10_000.0
+    assert "discarded" in man
+    d = man["measured_min_inter_split_distance_m"]
+    assert d is None or d >= 10_000.0
+
+
+def test_the_shortfall_report_names_the_winter_gap_and_the_unmeasurable_slots(
+        corpus):
+    report = shortfall_report(corpus["alloc"], corpus["season_shortfalls"],
+                              corpus["split_result"],
+                              ccr_gaps(list(corpus["ccr"].values())))
+    ids = {item["id"] for item in report["items"]}
+    assert any(i.startswith("season:winter_not_claimed") for i in ids)
+    assert "ccr:material_adjectives" in ids
+    assert "ccr:snow" in ids
+    assert report["count"] == len(report["items"])
+
+
+# --- end to end --------------------------------------------------------
+def test_package_writes_every_required_artefact(corpus, tmp_path, probe_store,
+                                                licence_store):
+    result = package(
+        corpus["shipped"], cover=corpus["cover"], scene=corpus["scene"],
+        seasons=corpus["seasons"], splits=corpus["split_result"].assignment,
+        ccr=corpus["ccr"], alloc=corpus["alloc"],
+        split_result=corpus["split_result"],
+        season_shortfalls=corpus["season_shortfalls"], registry=_registry(),
+        probe_store=probe_store, licence_store=licence_store,
+        out_dir=tmp_path / "release", crops_root=corpus["crops_root"],
+        scene_model_id=MODEL_ID, shard_size=4)
+    for name in ("metadata.parquet", "DATASET_CARD.md", "licences.json",
+                 "sources.json", "qc_report.json", "distribution.json",
+                 "splits.json", "shortfalls.json", "shards.json", "gate.json"):
+        assert (tmp_path / "release" / name).exists(), name
+    assert result.rows == len(corpus["shipped"])
+    assert result.shards
+
+
+def test_the_dataset_card_states_what_the_pilot_does_not_claim(
+        corpus, licence_store):
+    rows = _rows(corpus)
+    licences = licence_manifest(_registry(), licence_store,
+                                [r["licence_ref"] for r in rows],
+                                scene_model_id=MODEL_ID)
+    shortfalls = shortfall_report(corpus["alloc"], corpus["season_shortfalls"],
+                                  corpus["split_result"],
+                                  ccr_gaps(list(corpus["ccr"].values())))
+    card = dataset_card(rows=rows, alloc=corpus["alloc"],
+                        split_result=corpus["split_result"],
+                        shortfalls=shortfalls, licences=licences,
+                        shards=(), scene_model_id=MODEL_ID)
+    assert "The pilot does not claim winter coverage" in card
+    assert "provider cap is not applied to the `naip` or `southern` blocks" in card
+    assert "RemoteCLIP is not ground truth" in card
+    assert "<= 30 crops per 10 km cell, not 12" in card
+    assert "© Test Provider" in card
+    assert "© ESA WorldCover project 2021" in card
+    assert "1.2%" in card
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_package.py -v`
+Expected: FAIL — `ImportError: cannot import name 'licence_manifest' from 'data.aerial.corpus.package'`.
+
+- [ ] **Step 3: Implement (append)**
+
+Append to `data/aerial/corpus/package.py`:
+
+```python
+def licence_manifest(registry, licence_store, refs: Sequence[str], *,
+                     uses: Sequence[str] = DEFAULT_USES,
+                     scene_model_id: str | None = None) -> dict:
+    entries = []
+    for ref in sorted(set(refs)):
+        licence_id = ref.split("@", 1)[0]
+        lic = registry.licences.get(licence_id)
+        if lic is None:
+            raise PackagingRefused(f"licence {ref} does not resolve in the registry")
+        if ref != lic.snapshot_id:
+            raise PackagingRefused(
+                f"crop licence ref {ref} is not licence {licence_id}'s current "
+                f"snapshot {lic.snapshot_id}")
+        snapshot = licence_store.load(lic.snapshot_id)
+        licence_store.verify(lic.snapshot_id)
+        entries.append({
+            "licence_ref": ref, "instrument": lic.instrument, "spdx": lic.spdx,
+            "snapshot_id": lic.snapshot_id, "source_url": snapshot.source_url,
+            "retrieved_on": snapshot.retrieved_on, "sha256": snapshot.sha256,
+            "attribution_required": lic.attribution.required,
+            "attribution_string": lic.attribution.string,
+            "rights": {use: (lic.rights[use].decision if use in lic.rights
+                             else "unknown") for use in uses},
+        })
+    strat = []
+    for s in registry.stratification_sources:
+        lic = registry.licences.get(s.licence.split("@", 1)[0])
+        strat.append({"id": s.id, "name": s.name, "licence_ref": s.licence,
+                      "instrument": lic.instrument if lic else None,
+                      "attribution_string": s.attribution_string,
+                      "role": "label source, no pixels redistributed"})
+    return {
+        "uses": list(uses), "corpus_licences": entries,
+        "stratification_sources": strat,
+        "labelling_models": [{
+            "model_id": scene_model_id,
+            "licence_status": "unverified",
+            "note": ("The RemoteCLIP checkpoint's licence is not established by "
+                     "an archived instrument. Scene-family labels derived from "
+                     "it ship with the corpus; this is recorded as a shortfall, "
+                     "not as a licence claim."),
+        }] if scene_model_id else [],
+    }
+
+
+def source_route_manifest(registry, rows: Sequence[Mapping]) -> dict:
+    counts: dict[tuple[str, str, str], int] = defaultdict(int)
+    for r in rows:
+        counts[(r["source_id"], r["product_id"], r["route_id"])] += 1
+    index = {(s.id, p.id): (s, p) for s in registry.sources for p in s.products}
+    out = []
+    for (source_id, product_id, route_id), n in sorted(counts.items()):
+        src, prod = index.get((source_id, product_id), (None, None))
+        route = None
+        if prod is not None:
+            route = next((r for r in prod.access_routes if r.id == route_id), None)
+        out.append({
+            "source_id": source_id, "product_id": product_id,
+            "route_id": route_id, "crops": n,
+            "block": src.block if src else None,
+            "countries": list(src.countries) if src else [],
+            "native_gsd_m_min": prod.native_gsd_m.min if prod else None,
+            "native_gsd_m_max": prod.native_gsd_m.max if prod else None,
+            "delivered_gsd_m": route.delivered_gsd_m if route else None,
+            "route_rendered": route.rendered if route else None,
+            "verification": route.verification if route else None,
+        })
+    return {"sources": out}
+
+
+def qc_report(all_candidates: Sequence, alloc, split_result,
+              rows: Sequence[Mapping]) -> dict:
+    """Every candidate lands in exactly one bucket. A report that counts only
+    survivors cannot be audited (design §5 invariant 5)."""
+    shipped = {r["crop_id"] for r in rows}
+    discarded = dict(split_result.discarded)
+    buckets: dict[str, int] = defaultdict(int)
+    accounted = 0
+    for c in all_candidates:
+        accounted += 1
+        if c.crop_id in shipped:
+            buckets["shipped"] += 1
+        elif c.crop_id in discarded:
+            buckets["split_" + discarded[c.crop_id].split(":", 1)[0]] += 1
+        elif c.crop_id in alloc.excluded:
+            buckets["excluded_" + alloc.excluded[c.crop_id].split(":", 1)[0]] += 1
+        elif c.crop_id in alloc.selected:
+            buckets["selected_then_dropped"] += 1
+        else:
+            buckets["not_selected"] += 1
+    reasons: dict[str, int] = defaultdict(int)
+    for c in all_candidates:
+        for reason in c.qc_reasons:
+            reasons[reason] += 1
+    if sum(buckets.values()) != accounted:  # pragma: no cover - guard
+        raise PackagingRefused("QC accounting does not balance")
+    return {"candidates": accounted, "buckets": dict(sorted(buckets.items())),
+            "qc_rejection_reasons": dict(sorted(reasons.items())),
+            "cap_rejections": {
+                name: sum(dict(cell.rejections).get(name, 0) for cell in alloc.cells)
+                for name in CAP_NAMES},
+            "thresholds": {"min_cover_fraction": MIN_COVERED_FRACTION,
+                           "transition_entropy_bits": TRANSITION_ENTROPY_BITS}}
+
+
+def distribution_stats(rows: Sequence[Mapping]) -> dict:
+    dims = ("block", "family", "season", "provider", "admin_region")
+    out: dict[str, dict] = {}
+    for dim in dims:
+        counts: dict[str, int] = defaultdict(int)
+        for r in rows:
+            counts[str(r[dim])] += 1
+        out[dim] = dict(sorted(counts.items()))
+    cross: dict[str, int] = defaultdict(int)
+    for r in rows:
+        cross[f"{r['block']}|{r['family']}|{r['season']}"] += 1
+    out["block_family_season"] = dict(sorted(cross.items()))
+    out["transition_fraction"] = (
+        sum(1 for r in rows if r["is_transition"]) / len(rows)) if rows else 0.0
+    return out
+
+
+def split_manifest(split_result) -> dict:
+    return {
+        "counts": dict(split_result.counts),
+        "eval_cap": split_result.eval_cap,
+        "seed": split_result.seed,
+        "buffer_m": BUFFER_M,
+        "measured_min_inter_split_distance_m": split_result.min_inter_split_distance_m,
+        "blocks_demoted_to_train": dict(sorted(split_result.demoted_blocks.items())),
+        "discarded": {"total": len(split_result.discarded),
+                      "by_reason": _count_reasons(split_result.discarded)},
+        "balance_total_variation": {k: dict(v) for k, v in split_result.balance.items()},
+        "max_balance_total_variation": MAX_BALANCE_TV,
+    }
+
+
+def _count_reasons(pairs) -> dict[str, int]:
+    counts: dict[str, int] = defaultdict(int)
+    for _crop_id, reason in pairs:
+        counts[reason.split(":", 1)[0]] += 1
+    return dict(sorted(counts.items()))
+
+
+def shortfall_report(alloc, season_shortfalls, split_result, gaps,
+                     *, min_transition_fraction: float = 0.30) -> dict:
+    items = []
+    for cell in alloc.shortfall_cells:
+        items.append({
+            "id": f"quota:{cell.block}:{cell.family}", "kind": "quota_cell",
+            "target": cell.target, "actual": cell.filled, "deficit": cell.deficit,
+            "binding": list(cell.binding_caps) or (
+                ["eligible_pool_exhausted"] if cell.eligible_exhausted else []),
+            "cap_rejections": {k: v for k, v in cell.rejections},
+            "description": (f"block {cell.block} x family {cell.family} filled "
+                            f"{cell.filled} of {cell.target}"),
+        })
+    for block in alloc.blocks:
+        if block.deficit:
+            items.append({
+                "id": f"block:{block.block}", "kind": "block_total",
+                "target": block.target, "actual": block.filled,
+                "deficit": block.deficit, "binding": [],
+                "description": (f"block {block.block} filled {block.filled} of "
+                                f"{block.target}; parent §3's block share is "
+                                f"UNMET for this block")})
+    if alloc.transition_fraction < min_transition_fraction:
+        items.append({
+            "id": "transition_entropy", "kind": "transition_quota",
+            "target": min_transition_fraction,
+            "actual": alloc.transition_fraction,
+            "deficit": min_transition_fraction - alloc.transition_fraction,
+            "binding": ["no_high_entropy_alternates_in_cell"],
+            "description": (f"parent §7 asks for >={min_transition_fraction:.0%} of "
+                            f"crops above {TRANSITION_ENTROPY_BITS} bits of "
+                            f"land-cover entropy; the corpus reaches "
+                            f"{alloc.transition_fraction:.1%}")})
+    for s in season_shortfalls:
+        items.append({"id": f"season:{s.kind}:{s.block or 'all'}:{s.season}",
+                      "kind": s.kind, "target": None, "actual": s.count,
+                      "deficit": None, "binding": [],
+                      "description": s.description})
+    for s in split_result.shortfalls:
+        items.append({"id": f"split:{s.kind}:{s.split}:{s.dimension or '-'}",
+                      "kind": s.kind, "target": s.target, "actual": s.actual,
+                      "deficit": None, "binding": [],
+                      "description": s.description})
+    for g in gaps:
+        items.append({"id": f"ccr:{g.field}", "kind": "unmeasurable_field",
+                      "target": None, "actual": 0, "deficit": g.count,
+                      "binding": [g.reason], "description": g.description})
+    return {"count": len(items), "items": items}
+
+
+CARD_TEMPLATE = """# SD3.5L aerial adaptation corpus - {pilot_name}
+
+Generated by `data/aerial/corpus/package.py`. Every number below is measured
+from the shipped corpus, not asserted.
+
+## What this is
+
+{total} crops of {crop_px} px at {gsd} m, lossless PNG, packaged as
+{shards} WebDataset shards of up to {shard_size} crops with one Parquet
+metadata table. Authority: `Sd35l_aerial_dataset_v1.3.md` (parent) and
+`docs/superpowers/specs/2026-07-30-corpus-pipeline-design.md` §7 (the pilot).
+
+## Composition
+
+Block totals: {block_counts}
+
+Scene families: {family_counts}
+
+Seasons: {season_counts}
+
+## Anti-dominance caps, and where they do not apply
+
+Caps are hard upper bounds evaluated during allocation. Two calibrations are
+deliberate and are stated here rather than left implicit:
+
+* **The provider cap is not applied to the `naip` or `southern` blocks.**
+  Parent §3 defines those blocks as single programmes (USDA NAIP; NZ LINZ and
+  other verified-open southern sources), so a provider cap would make them
+  infeasible by construction. Anti-dominance there is carried entirely by the
+  survey, administrative-region, source-tile, spatial-cell and 2 km separation
+  caps.
+* **`si_neighbours` allows <= 30 crops per 10 km cell, not 12.** Parent §3
+  draws that block at "~30% sampling density"; a 12-crop cap would contradict
+  the parent spec rather than tighten it.
+
+Cap rejections during allocation: {cap_rejections}
+
+## Seasons: what this corpus does not claim
+
+**The pilot does not claim winter coverage.** Season is derived only from
+dates good enough to support it; year-precision dates, missing dates and
+ranges crossing a season boundary all yield `unknown`, which is a first-class
+label reported as its own category. Measured: swisstopo publishes a
+`YYYY-01-01` sentinel (600 of 600 items sampled), so every swisstopo crop is
+`unknown`; NZ LINZ carries season-crossing collection ranges; NAIP is 64%
+June-August with near-zero winter. Parent §8's "all seasons represented" is
+UNMET and is recorded in `shortfalls.json` as a quantified shortfall. It is
+never satisfied by relabelling.
+
+## Labels
+
+Land cover is measured from ESA WorldCover ({worldcover_version}, CC-BY-4.0)
+by area. The transition quota uses Shannon entropy over those proportions with
+a threshold of {entropy_bits} bits; the corpus reaches
+{transition_fraction:.1%} against parent §7's 30%.
+
+Scene family comes from two independent sources that must agree.
+**RemoteCLIP is not ground truth** (parent §7): its argmax becomes the primary
+family only where WorldCover's measured proportions do not contradict it, and
+a crop whose sources disagree is `family_disputed` and is excluded from the
+quota units. The predicates live in `scene_families.yaml` so they can be
+audited without reading code. Labelling model: {scene_model_id} (licence
+status: unverified - see `licences.json`).
+
+## Splits
+
+90/5/5 by 20 km geographic blocks, hashed deterministically. Validation and
+test are capped at {eval_cap} crops each: parent §2 caps them at 3,000 for a
+250,000-crop corpus (1.2%), and 1.2% of {total} is {eval_cap}. At this scale a
+3,000 cap could never bind, since 5% of {total} is {five_percent}, so the
+parent's "surplus goes to train" rule would stop meaning anything. Surplus is
+returned to train at whole-block granularity, never per crop, so no training
+crop is left inside an evaluation block.
+
+Measured minimum distance between crops in different splits:
+{min_distance} (buffer requirement: {buffer_m} m).
+
+Accepted cost: distributional metrics needing >= 2,000 samples (FID and
+relatives) are not reliably estimable on {eval_cap} crops. Any such number
+reported on this pilot must carry its sample size.
+
+## Known shortfalls
+
+{shortfall_summary}
+
+The full machine-readable list is `shortfalls.json`.
+
+## Attribution
+
+{attributions}
+"""
+
+
+def dataset_card(*, rows, alloc, split_result, shortfalls, licences,
+                 shards, scene_model_id, pilot_name="pilot-50k") -> str:
+    stats = distribution_stats(rows)
+    attributions = []
+    for entry in licences["corpus_licences"]:
+        if entry["attribution_required"] and entry["attribution_string"]:
+            attributions.append(f"* {entry['attribution_string']}")
+    for entry in licences["stratification_sources"]:
+        attributions.append(f"* {entry['attribution_string']}")
+    summary = "\n".join(
+        f"* `{item['id']}` - {item['description']}"
+        for item in shortfalls["items"]) or "* none"
+    worldcover_versions = sorted({r["worldcover_version"] for r in rows})
+    min_distance = split_result.min_inter_split_distance_m
+    return CARD_TEMPLATE.format(
+        pilot_name=pilot_name, total=len(rows), crop_px="1024x1024",
+        gsd=CANONICAL_GSD_M, shards=len(shards), shard_size=SHARD_SIZE,
+        block_counts=json.dumps(stats["block"], sort_keys=True),
+        family_counts=json.dumps(stats["family"], sort_keys=True),
+        season_counts=json.dumps(stats["season"], sort_keys=True),
+        cap_rejections=json.dumps(
+            {name: sum(dict(c.rejections).get(name, 0) for c in alloc.cells)
+             for name in CAP_NAMES}, sort_keys=True),
+        worldcover_version=", ".join(worldcover_versions),
+        entropy_bits=TRANSITION_ENTROPY_BITS,
+        transition_fraction=stats["transition_fraction"],
+        scene_model_id=scene_model_id,
+        eval_cap=split_result.eval_cap,
+        five_percent=int(len(rows) * 0.05),
+        min_distance=("no cross-split pair within the search radius"
+                      if min_distance is None else f"{min_distance:.0f} m"),
+        buffer_m=int(BUFFER_M),
+        shortfall_summary=summary,
+        attributions="\n".join(sorted(set(attributions))) or "* none recorded",
+    )
+
+
+@dataclass(frozen=True)
+class PackageResult:
+    out_dir: Path
+    rows: int
+    shards: tuple[ShardRecord, ...]
+    files: tuple[str, ...]
+
+
+def package(candidates: Sequence, *, cover, scene, seasons, splits, ccr,
+            alloc, split_result, season_shortfalls, registry, probe_store,
+            licence_store, out_dir: Path, crops_root: Path,
+            scene_model_id: str, uses: Sequence[str] = DEFAULT_USES,
+            shard_size: int = SHARD_SIZE) -> PackageResult:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows = build_rows(candidates, cover=cover, scene=scene, seasons=seasons,
+                      splits=splits, ccr=ccr)
+    gate = verify_release_ready(registry, probe_store, rows, uses=uses)
+
+    shards = write_shards(rows, out_dir / "shards", crops_root=crops_root,
+                          shard_size=shard_size)
+    write_metadata_table(rows, out_dir / "metadata.parquet")
+
+    licences = licence_manifest(registry, licence_store,
+                                [r["licence_ref"] for r in rows], uses=uses,
+                                scene_model_id=scene_model_id)
+    gaps = ccr_gaps([ccr[r["crop_id"]] for r in rows])
+    shortfalls = shortfall_report(alloc, season_shortfalls, split_result, gaps)
+
+    documents = {
+        "gate.json": gate,
+        "licences.json": licences,
+        "sources.json": source_route_manifest(registry, rows),
+        "qc_report.json": qc_report(candidates, alloc, split_result, rows),
+        "distribution.json": distribution_stats(rows),
+        "splits.json": split_manifest(split_result),
+        "shortfalls.json": shortfalls,
+        "shards.json": {"shard_size": shard_size,
+                        "shards": [{"name": s.name, "sha256": s.sha256,
+                                    "bytes": s.bytes, "crops": len(s.crop_ids)}
+                                   for s in shards]},
+    }
+    for name, payload in documents.items():
+        (out_dir / name).write_text(json.dumps(payload, indent=2, sort_keys=True,
+                                               default=str) + "\n")
+    (out_dir / "DATASET_CARD.md").write_text(dataset_card(
+        rows=rows, alloc=alloc, split_result=split_result,
+        shortfalls=shortfalls, licences=licences, shards=shards,
+        scene_model_id=scene_model_id))
+
+    files = tuple(sorted(list(documents) + ["metadata.parquet", "DATASET_CARD.md"]))
+    return PackageResult(out_dir=out_dir, rows=len(rows), shards=shards,
+                         files=files)
+```
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_package.py -v`
+Expected: PASS, 22 tests.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: `577 passed`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/package.py data/aerial/tests/test_corpus_package.py
+git commit -m "corpus: manifests, shortfall report and generated dataset card
+
+Design §7.5's full shipping list. The QC report accounts for every
+candidate exactly once, so it can be audited rather than merely believed.
+The dataset card states what would otherwise be implicit: no provider cap
+on naip or southern, 30 crops per 10 km cell in si_neighbours, RemoteCLIP
+is not ground truth, no winter coverage is claimed, and where the 600-crop
+eval cap came from. Every one of those sentences is asserted by a test."
+```
+
+---
+
+## Risks and open concerns
+
+These are recorded here because the plan cannot resolve them alone; each one
+either belongs to the ingest half, to the source registry, or to a run of the
+real allocator against the real pool.
+
+**R1 — `eu_rest` and `si_neighbours` have far less slack than design D3
+assumes.** D3 sizes the candidate pool at ~1.7× the shipped corpus because QC,
+dedup and buffer discard all remove *labelled* candidates. Design §7.3's
+capacity table gives `si_neighbours` 12,370 against a 10,000 target (+24%) and
+`eu_rest` 18,192 against 15,000 (+21%). Those capacities are already
+cap-limited ceilings, so QC and dedup attrition eats directly into them: at
+D3's own implied attrition the two blocks under-fill. The allocator will name
+the cells; the fix is more sources in those two blocks, not a looser cap.
+
+**R2 — the 2 km separation cap makes the `si_neighbours` 30-per-cell cap
+geometrically unreachable.** With centres ≥ 2 km apart, a 10 km × 10 km cell
+holds at most `100 / (√3/2 × 2²) ≈ 28` crops under ideal hexagonal packing, and
+fewer once neighbouring cells compete for the boundary. The effective cell cap
+in `si_neighbours` is therefore ~25, not 30, and the shortfall report will name
+`min_separation` rather than `spatial_cell` as the binding cap. Consequence for
+design §7.3's capacity table: IT FVG's 79 cells × 30 = 2,370 becomes ~1,975, so
+the `si_neighbours` capacity is nearer 11,975 than 12,370 — still above the
+10,000 target, but the margin is ~20%, not 24%. This is a reporting-accuracy
+concern, not a blocker. Nothing here should be "fixed" by relaxing the 2 km
+rule: adjacency control is the point.
+
+**R3 — `admin_region` must be sub-national, and that is the ingest half's
+decision.** The region cap is 20% of the block target. For `si_neighbours` that
+is 2,000 crops. If `admin_region` is recorded at country granularity, Slovenia
+alone caps at 2,000 against a 5,000 provider allowance, and the block becomes
+infeasible by construction — three countries could supply at most 6,000 of the
+10,000 needed. The ingest half must record SI statistical regions, CH cantons,
+IT provinces, DE Länder, US states and NZ regions. This is stated in the
+Prerequisite table and is worth confirming before the first real run.
+
+**R4 — a share cap floors to zero for tiny block targets.** `int(0.15 ×
+target)` is 0 for any block target under 7, which blocks every candidate. At
+pilot scale the limits are 1,500–7,500 and this never arises; it does arise in
+unit tests, which is why the test module defines a `LOOSE` cap set instead. Do
+not "fix" this by rounding the cap up: at real scale that would weaken a cap
+the design fixed deliberately.
+
+**R5 — the RemoteCLIP checkpoint's licence is not established.** The repository
+is ungated and reachable, but no archived instrument backs it. Scene-family
+labels derived from it ship with the corpus, so `licences.json` records the
+model id with `licence_status: "unverified"` and the dataset card says so. An
+`EvidenceStore` record and a registry entry are needed before any public
+release. Refusing to package on this today would block the pilot for a
+question the pilot does not answer; reporting it is the honest middle.
+
+**R6 — WorldCover's epoch does not match every crop's acquisition year.**
+v200 is a 2021 annual composite. A 2023 NAIP crop over a new housing estate is
+scored against 2021 land cover, which will disagree most often exactly where
+the `construction` family lives. The version is recorded per crop
+(`worldcover_version`) so the disagreement is measurable after the fact, and
+`family_disputed` absorbs the worst cases rather than mislabelling them.
+
+**R7 — the transition quota and the family quotas pull against each other.**
+`agriculture` and `forest` are 40% of the corpus and are single-class-dominant
+by definition, so most of their crops sit below 1.0 bit. The remaining 60% must
+therefore carry nearly all of the ≥ 30% transition requirement, which is
+arithmetically fine (mixed-settlement families are naturally high-entropy) but
+leaves little headroom. If the repair cannot reach 30%, the answer is a larger
+pool in the mixed families, not a lower entropy threshold.
+
+---
+
+## Execution notes
+
+- **Parallel-safe grouping** (repeated from the File Structure section): after
+  Task 1, run Tasks 2, 3, 4 and 6 in parallel. Task 5 follows Task 4 (same
+  file). Tasks 7 → 8 → 9 → 10 are strictly sequential (one file). Task 11 may
+  run in parallel with 7–10 once Task 2 has landed. Task 12 may run in parallel
+  with 7–11 once Tasks 3, 5 and 6 have landed. Tasks 13 and 14 are last and
+  sequential.
+- **Every task ends with `python -m pytest data/aerial -q` green** and one
+  commit. The expected cumulative counts are stated per task; if a count is off,
+  find out why before committing rather than adjusting the number.
+- **Nothing in this plan fetches imagery.** The two network paths — the
+  WorldCover window read and the RemoteCLIP checkpoint download — are reachable
+  only through `python -m data.aerial.corpus.label_cover` and
+  `python -m data.aerial.corpus.label_scene --download`, matching the existing
+  `data/aerial/probe/measure_*.py` convention of live code in the module and
+  fully stubbed tests.
