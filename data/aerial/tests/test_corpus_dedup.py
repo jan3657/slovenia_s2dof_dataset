@@ -33,11 +33,12 @@ def _prov(source_id="si_dof", product_id="dof050"):
 
 def _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794, crs="EPSG:3794",
          source_id="si_dof", product_id="dof050", native_gsd_m=0.5,
-         start=date(2023, 5, 4), qc_status="pass", qc_reasons=()):
+         start=date(2023, 5, 4), qc_status="pass", qc_reasons=(), png_path=None,
+         survey_id="s"):
     return CropCandidate(
         crop_id=crop_id, source_id=source_id, product_id=product_id, route_id="r",
         tile_id="t", block="si_neighbours", provider="GURS",
-        survey_id="s", admin_region="SI-osrednjeslovenska", crs=crs, bbox=bbox,
+        survey_id=survey_id, admin_region="SI-osrednjeslovenska", crs=crs, bbox=bbox,
         centroid_lonlat=(14.5, 46.05), spatial_cell_id="epsg3794_10000_46_10",
         split_block_id="epsg3794_20000_23_5",
         geo_identity=f"{crs}|{bbox}|{start}", canonical_crop_hash="c" * 64,
@@ -46,9 +47,11 @@ def _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794, crs="EPSG:3794",
         valid_fraction=1.0, qc_status=qc_status, qc_reasons=qc_reasons,
         quality_score=0.5 if qc_status == "pass" else 0.0, dedup_group="",
         dedup_survivor=False,
-        # the date is in the path so two vintages of one cell are two files,
-        # which is also what makes the dedup output totally ordered
-        png_path=f"crops/{crop_id}_{start.isoformat()}.png",
+        # this fixture puts the date in the path so two vintages of one cell are
+        # two files. The LIVE ingest does NOT - see the real-crop section below,
+        # where two NAIP vintages of one cell share a png_path - so pass
+        # png_path explicitly to reproduce that case.
+        png_path=png_path or f"crops/{crop_id}_{start.isoformat()}.png",
         provenance=_prov(source_id, product_id), licence_ref="lic@2026-07-29",
         route_rendered=False)
 
@@ -374,9 +377,20 @@ def test_cosine_of_an_image_with_itself_is_one():
     assert abs(cosine(e, e) - 1.0) < 1e-9
 
 
-def test_cosine_separates_two_different_scenes():
-    assert cosine(default_embedding(_scene_a()),
-                  default_embedding(_scene_b())) < EMBED_COSINE_THRESHOLD
+def test_cosine_ranks_two_different_scenes_below_the_duplicate_floor():
+    """Was `test_cosine_separates_two_different_scenes`, which asserted this
+    pair scored below EMBED_COSINE_THRESHOLD. That assertion was a coincidence
+    of the threshold's synthetic value and of comparing the two most different
+    cover types available (parcelled farmland against calm water): the real
+    recalibration shows the median real NON-duplicate pair scores 0.916, well
+    above any workable threshold, and the suite already declares the overlap in
+    `test_the_two_cosine_populations_overlap_and_that_is_declared`.
+
+    So the claim is restated against what it actually measures, and made
+    STRICTER while it is: this pair must rank below the whole duplicate class,
+    not merely below a movable constant."""
+    pair = cosine(default_embedding(_scene_a()), default_embedding(_scene_b()))
+    assert pair < min(_duplicate_cosines())
 
 
 def test_phash_buckets_put_every_hash_in_one_bucket_per_band():
@@ -635,3 +649,198 @@ def test_perceptual_dedup_is_tractable_on_a_pilot_sized_pool():
           f"({100 * report.perceptual.pairs_compared / all_pairs:.4f}%), "
           f"embeddings={report.perceptual.embeddings_computed}, "
           f"{elapsed:.1f}s")
+
+
+# ── recalibration against REAL orthophoto crops ───────────────────────────────
+#
+# Everything above this line is measured on synthetic rasters. The constants in
+# dedup.py were first derived there, and the first live smoke run showed the
+# synthetic picture does not survive contact with real orthophotos: pHash over
+# the run's own crops had a minimum of 0 and a median of 32, and 191 of 300
+# pairs sat at or above the cosine threshold.
+#
+# The numbers below are the recalibration, measured 2026-07-30 on the 162 unique
+# 1024 px lossless crops of that run (blocks: naip 84 files / si_neighbours 34 /
+# eu_rest 34 / southern 10, after excluding the 42 `.valid.png` validity masks
+# that share the crops/ tree). Ground truth is GEOMETRIC, not visual: every
+# bbox was reprojected into EPSG:6933 - the same equal-area CRS `ground_key`
+# uses - and every one of the 13,041 pairs was labelled by footprint relation.
+#
+#   duplicate  IoU >= 0.90                                  0 pairs  <- EMPTY
+#   overlap    0 < IoU < 0.90                               71 pairs
+#   adjacent   IoU == 0, centres within 1.6 crop widths     56 pairs
+#   distinct   everything else                          12,914 pairs
+#
+# The positive class had to be CONSTRUCTED, and that is the sample's first hard
+# limit: the smoke pool contains no pair of crops covering the same ground from
+# two sources or two vintages with distinct pixels, so there is no observed
+# duplicate to calibrate against. The 1,620 positives below are each real crop
+# re-delivered through the degradations a second route applies - JPEG q75/50/30/
+# 10, +4 and +12 DN, 1/4/16 px lattice shift, a 2x resample round trip - and
+# compared with its own original. Real content and real texture; only the
+# delivery is modelled.
+#
+# The measurement script is not committed (it needs the gitignored crops); these
+# constants ARE the fixture, and they are what the thresholds below are derived
+# from.
+
+# 13,041 geometry-labelled NON-duplicate pairs of real crops.
+REAL_NEG_PHASH_MIN = 16          # closest non-duplicate pair, over all 13,041
+REAL_NEG_PHASH_MIN_BY_CLASS = {"distinct": 16, "overlap": 20, "adjacent": 22}
+REAL_NEG_PHASH_P01 = 22
+REAL_NEG_PHASH_MEDIAN = 32
+REAL_NEG_PHASH_AT_OR_BELOW_6 = 0         # of 13,041
+REAL_NEG_PHASH_AT_OR_BELOW_15 = 0        # of 13,041
+REAL_NEG_PAIRS = 13_041
+REAL_NEG_COS_MAX = 0.9952
+REAL_NEG_COS_MEDIAN = 0.9160
+REAL_NEG_COS_FRACTION_AT_OR_ABOVE_080 = 0.8549   # 11,149 of 13,041
+
+# 1,620 real-crop re-delivery pairs (162 crops x 10 deliveries).
+REAL_DUP_PHASH_MEDIAN = 0
+REAL_DUP_PHASH_P95 = 4
+REAL_DUP_PHASH_P99_NO_RECUT = 4          # excluding the 16 px shift
+REAL_DUP_PHASH_MAX = 16
+REAL_DUP_PHASH_RECALL_AT_6 = 0.9858      # 0.9986 excluding the 16 px re-cut
+REAL_DUP_COS_MIN = 0.3496                # naip_pc__epsg26919__394_4726, +12 DN
+REAL_DUP_COS_SECOND_MIN = 0.7774         # naip_pc__epsg26919__393_4721, q10
+REAL_DUP_COS_P01 = 0.9327
+REAL_DUP_COS_MEDIAN = 0.9993
+
+
+def test_the_real_fixture_agrees_with_itself():
+    """Guard the fixture: the classes are ordered as measured, so a later edit
+    that mistypes a constant fails here rather than silently moving a threshold."""
+    assert REAL_NEG_PHASH_MIN == min(REAL_NEG_PHASH_MIN_BY_CLASS.values())
+    assert REAL_DUP_PHASH_MEDIAN <= REAL_DUP_PHASH_P95 <= REAL_DUP_PHASH_MAX
+    assert REAL_DUP_COS_MIN < REAL_DUP_COS_SECOND_MIN < REAL_DUP_COS_P01
+
+
+def test_phash_threshold_clears_the_real_non_duplicate_floor_with_margin():
+    """The threshold's job is to admit no pair of distinct ground. Measured over
+    13,041 real labelled non-duplicate pairs the closest is 16 bits, so 6 has
+    10 bits - 2.6x - of headroom, and admits none of them."""
+    assert REAL_NEG_PHASH_AT_OR_BELOW_6 == 0
+    assert PHASH_MAX_DISTANCE < REAL_NEG_PHASH_MIN
+    margin = REAL_NEG_PHASH_MIN - PHASH_MAX_DISTANCE
+    assert margin >= 8, f"only {margin} bits under the real non-duplicate floor"
+
+
+def test_phash_threshold_catches_the_real_redelivery_class():
+    """And its other job is to admit re-deliveries. Real crops re-delivered move
+    0 bits at the median and 4 at p99 (excluding a 16 px re-cut, which is a
+    different footprint and pHash's declared blind spot), so 6 sits 1.5x above
+    the p99 and catches 98.6% of the class."""
+    assert PHASH_MAX_DISTANCE >= 1.5 * REAL_DUP_PHASH_P99_NO_RECUT
+    assert REAL_DUP_PHASH_RECALL_AT_6 > 0.98
+
+
+def test_the_real_phash_classes_touch_at_the_extremes():
+    """Not the 20-bit synthetic gap. The worst real re-delivery - JPEG q10 of a
+    near-featureless crop - lands at exactly the distance of the closest real
+    distinct pair, so the two classes have NO gap at their extremes; 6 works
+    because it is far from both tails, not because the tails are separated."""
+    assert REAL_DUP_PHASH_MAX == REAL_NEG_PHASH_MIN
+    assert any("touch" in gap.lower() for gap in DEDUP_GAPS)
+
+
+def test_the_cosine_threshold_never_vetoes_a_real_duplicate():
+    """The one thing this constant IS derived from. A veto here undoes a merge
+    pHash already got right, and the 0.80 the synthetic measurement produced
+    vetoes two real duplicates that pHash caught at 0 bits."""
+    assert EMBED_COSINE_THRESHOLD < REAL_DUP_COS_MIN, (
+        f"threshold {EMBED_COSINE_THRESHOLD} vetoes the real duplicate floor "
+        f"{REAL_DUP_COS_MIN}")
+    margin = (REAL_DUP_COS_MIN - EMBED_COSINE_THRESHOLD) / REAL_DUP_COS_MIN
+    assert margin > 0.10, f"only {margin:.1%} under the real duplicate floor"
+
+
+def test_the_cosine_classes_are_inverted_on_real_crops_and_that_is_declared():
+    """The finding, reported rather than hidden behind a threshold. On real
+    crops the classes do not merely overlap, they INVERT: the median
+    non-duplicate pair (0.916) scores far above the duplicate floor (0.350).
+    No cosine threshold separates them, so this constant is a bound, not a
+    calibration."""
+    assert REAL_NEG_COS_MEDIAN > REAL_DUP_COS_MIN
+    assert REAL_NEG_COS_MAX > REAL_DUP_COS_P01
+    assert any("invert" in gap.lower() for gap in DEDUP_GAPS)
+
+
+def test_the_cosine_gate_has_no_measured_discriminating_power():
+    """At the threshold it admits essentially every real non-duplicate pair, so
+    it cannot be credited with any of the stage's discrimination. That is
+    pHash's, which admits none of the same 13,041."""
+    assert REAL_NEG_COS_FRACTION_AT_OR_ABOVE_080 > 0.80
+    assert REAL_NEG_PHASH_AT_OR_BELOW_6 == 0
+    assert any("discriminating power" in gap.lower() for gap in DEDUP_GAPS)
+
+
+def test_the_real_measurement_is_declared_in_the_gaps():
+    """A future reader must be able to see, from the module alone, that the
+    positive class was constructed and the sample was small and clustered."""
+    blob = " ".join(DEDUP_GAPS).lower()
+    for phrase in ("162", "no observed duplicate", "smoke", "pilot"):
+        assert phrase in blob, f"DEDUP_GAPS does not mention {phrase!r}"
+
+
+# ── determinism, against what the live ingest actually names its files ────────
+
+NAIP_PNG = "crops/naip/epsg26911_20000_23_263/naip_pc__epsg26911__454_5151.png"
+NAIP_BBOX = (464_896.0, 5_274_624.0, 465_920.0, 5_275_648.0)
+
+
+def _naip_vintage(start, survey):
+    """One real NAIP cell, delivered in two vintages. Live measurement: the two
+    rows share crop_id, png_path, rating AND native_gsd_m, because the ingest's
+    png path carries no date. 15 such tie groups exist in the smoke run."""
+    return _row(crop_id="naip_pc__epsg26911__454_5151", crs="EPSG:26911",
+                bbox=NAIP_BBOX, source_id="us_naip", product_id="naip_pc",
+                native_gsd_m=0.6, start=start, png_path=NAIP_PNG,
+                survey_id=survey)
+
+
+def test_first_wins_key_is_total_over_two_vintages_that_share_a_png_path():
+    """The docstring's totality argument leans on png_path carrying the
+    acquisition date. The live ingest's paths do not, so on real data two
+    vintages of one cell tie exactly and the survivor falls out of input order -
+    which is precisely the reproducibility failure the key exists to prevent."""
+    a = _naip_vintage(date(2021, 6, 30), "naip_pc:US-WA:2021")
+    b = _naip_vintage(date(2023, 7, 1), "naip_pc:US-WA:2023")
+    assert (a.crop_id, a.png_path, a.native_gsd_m) == \
+        (b.crop_id, b.png_path, b.native_gsd_m)
+    assert a.geo_identity != b.geo_identity          # genuinely two deliveries
+    assert first_wins_key(a, RATINGS) != first_wins_key(b, RATINGS)
+
+
+def test_the_survivor_of_two_vintages_sharing_a_png_path_is_order_independent():
+    a = _naip_vintage(date(2021, 6, 30), "naip_pc:US-WA:2021")
+    b = _naip_vintage(date(2023, 7, 1), "naip_pc:US-WA:2023")
+    forward = apply_geographic_dedup([a, b], ratings=RATINGS)
+    backward = apply_geographic_dedup([b, a], ratings=RATINGS)
+    assert sum(r.dedup_survivor for r in forward) == 1
+    assert [r.survey_id for r in forward if r.dedup_survivor] == \
+        [r.survey_id for r in backward if r.dedup_survivor]
+
+
+def test_two_byte_identical_rows_still_collapse_to_one_survivor():
+    """The other half of what the live run contains: 18 rows that are byte
+    identical repeats of another row. Closing the key must not turn those into
+    two survivors."""
+    a = _naip_vintage(date(2021, 6, 30), "naip_pc:US-WA:2021")
+    out = apply_geographic_dedup([a, dataclasses.replace(a)], ratings=RATINGS)
+    assert len(out) == 2
+    assert sum(r.dedup_survivor for r in out) == 1
+
+
+def test_the_key_does_not_encode_a_vintage_preference():
+    """The tiebreakers after native GSD exist for determinism only. If the key
+    ordered on the acquisition date it would silently become a policy - oldest
+    wins - that this module has no mandate to set."""
+    old = _naip_vintage(date(2021, 6, 30), "naip_pc:US-WA:2021")
+    new = _naip_vintage(date(2023, 7, 1), "naip_pc:US-WA:2023")
+    assert not any(isinstance(part, date)
+                   for part in first_wins_key(old, RATINGS))
+    assert not any(str(old.acquired_start) == str(part)
+                   for part in first_wins_key(old, RATINGS))
+    assert not any(str(new.acquired_start) == str(part)
+                   for part in first_wins_key(new, RATINGS))

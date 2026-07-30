@@ -170,10 +170,26 @@ def first_wins_key(row: CropCandidate,
     """Total order over rows: rating, then finer native GSD, then a stable id.
 
     `crop_id` alone is NOT total - two vintages of one lattice cell share it -
-    so `png_path` (which carries the acquisition date) closes the key."""
+    and neither is `png_path`. That was the assumption until the first live run
+    disproved it: the ingest names a crop's PNG after its lattice cell only, so
+    two NAIP vintages of one cell (2021 and 2023, same rating, same 0.6 m native
+    GSD) share BOTH. Measured on that run, 15 such tie groups exist, and with a
+    key that stopped at `png_path` the survivor between the two vintages fell
+    out of input order - exactly the reproducibility failure this key exists to
+    prevent.
+
+    `geo_identity` closes it. It is the Phase 0 §7.3 identity of location AND
+    acquisition window, so it differs whenever two rows are genuinely different
+    deliveries, and two rows that still tie after it are the same delivery
+    recorded twice - byte identical, so the choice between them is immaterial.
+
+    Deliberately NOT the acquisition date: ordering on the date would make this
+    key a silent vintage policy (oldest wins), and choosing a vintage is not
+    this module's call. Everything after `native_gsd_m` is for determinism only.
+    """
     rating = ratings.get((row.source_id, row.product_id), "unsuitable")
     return (RATING_ORDER.get(rating, len(RATING_ORDER)), row.native_gsd_m,
-            row.crop_id, row.png_path)
+            row.crop_id, row.png_path, row.geo_identity)
 
 
 def _member_key(row: CropCandidate) -> str:
@@ -279,11 +295,21 @@ def apply_geographic_dedup(rows: Sequence[CropCandidate], *,
 # that lands on ground the two lattices place differently. Stage 2 compares
 # PIXELS, over stage-1 survivors only.
 #
-# Both thresholds below were measured on two populations at the production
-# crop size (1024 px), one of which the module cannot separate; see
-# DEDUP_GAPS. The measurement lives in test_corpus_dedup.py, so moving either
-# constant breaks a test rather than silently changing what the corpus calls a
-# duplicate.
+# Both thresholds below were first derived on synthetic rasters and then
+# RECALIBRATED against real orthophoto crops (2026-07-30). The real
+# recalibration is the authority; the synthetic populations are kept only
+# because they are cheap to re-run in CI. Neither population separates on the
+# cosine axis - see DEDUP_GAPS. The measurement lives in test_corpus_dedup.py,
+# so moving either constant breaks a test rather than silently changing what
+# the corpus calls a duplicate.
+#
+# The real sample: the 162 unique 1024 px crops of the first live smoke run
+# (blocks naip / si_neighbours / eu_rest / southern). Ground truth is
+# GEOMETRIC - every bbox reprojected into EPSG:6933, every pair labelled by
+# footprint relation - not visual. It yielded 13,041 labelled NON-duplicate
+# pairs (12,914 distinct, 71 overlapping, 56 adjacent) and NO observed
+# duplicate at all, so the positive class had to be constructed by re-delivering
+# each real crop through the degradations a second route applies.
 from pathlib import Path  # noqa: E402
 from typing import Callable  # noqa: E402
 
@@ -296,50 +322,112 @@ PHASH_BITS = 64
 # bucketing on the slices finds every true near-pair without comparing all
 # pairs. At 85,000 candidates the all-pairs alternative is 3.6e9 comparisons.
 PHASH_BANDS = 4
-# MEASURED (1024 px, 4 terrains x 8 deliveries vs 4 near-uniform-cover classes,
-# 2026-07-30). Duplicates - JPEG q75/q50/q30/q10, +4 and +12 DN, 1 px and 4 px
-# shift, a 2x resample round trip - moved at most 4 bits. The closest DISTINCT
-# pair of any class, including dense canopy, calm water, bare field and fresh
-# snow, was 26 bits. The threshold sits in a 22-bit gap: 1.5x above the worst
-# duplicate and 4.3x below the closest distinct pair.
+# MEASURED ON REAL CROPS and UNCHANGED at 6 - the recalibration confirms it
+# rather than moving it, and the reasoning is now the real numbers, not the
+# synthetic 22-bit gap the previous derivation claimed.
+#
+#   negatives  13,041 labelled real pairs: min 16 bits, p01 22, median 32.
+#              Per class the floor is 16 (distinct), 20 (overlapping),
+#              22 (adjacent). NONE of the 13,041 is within 15 bits.
+#   positives  1,620 real re-deliveries: median 0 bits, p95 4, p99 4 excluding
+#              a 16 px re-cut, max 16.
+#
+# So 6 sits 10 bits (2.6x) below the real non-duplicate floor and admits none
+# of them, and 1.5x above the real re-delivery p99, catching 98.6% of the class
+# (99.9% excluding the 16 px re-cut, which changes the footprint and is pHash's
+# declared blind spot). That is the SAME 1.5x-above-the-positive-tail relation
+# the synthetic derivation used, which is why the constant does not move.
+#
+# What did NOT survive: the clean gap. The worst real re-delivery is 16 bits -
+# JPEG q10 of a near-featureless crop - and the closest real distinct pair is
+# also 16. The classes TOUCH at their extremes. 6 is defensible because it is
+# far from both tails, not because the tails are separated; see DEDUP_GAPS.
 PHASH_MAX_DISTANCE = 6
-# MEASURED, same populations, and the honest reading is that this constant is
-# NOT a class separator: the two populations OVERLAP. Duplicates floor at 0.865
-# (+12 DN, 1024 px) and 0.897 (JPEG q10, 256 px), while distinct ground reaches
-# 0.891 (two different farmland crops) and ~1.0 (two different calm-water or
-# dense-canopy crops). No threshold admits every duplicate and rejects every
-# distinct pair. See DEDUP_GAPS.
+# RECALIBRATED 0.80 -> 0.30 on real crops, and this constant is still NOT a
+# class separator. On real imagery the two classes do not merely overlap as the
+# synthetic measurement suggested, they INVERT:
 #
-# So 0.80 is derived from ONE class only - it is placed 7.5% below the measured
-# duplicate floor so the gate never vetoes a merge the pHash stage got right.
-# The discrimination is pHash's (22-bit measured gap); this is a backstop
-# against a pHash collision, and its measured discriminating power is nil.
+#   positives  1,620 real re-deliveries: floor 0.3496, p01 0.9327, median 0.9993
+#   negatives  13,041 labelled real pairs: MEDIAN 0.9160, p99 0.9803, max 0.9952
 #
-# NOT the 0.985 the plan proposed. Measured, 0.985 vetoes duplicates the pHash
-# stage correctly caught: a JPEG q30 recompressed copy scores 0.979 and a
-# +12 DN copy 0.865, so 0.985 would leave both unmerged and cost exactly the
-# split hygiene this stage exists to protect.
-EMBED_COSINE_THRESHOLD = 0.80
+# The median non-duplicate pair scores far above the duplicate floor. There is
+# no cosine threshold that admits every duplicate and rejects every distinct
+# pair, and no threshold that even orders the two classes.
+#
+# 0.80 is therefore not merely undiscriminating, it is HARMFUL, and that is what
+# the real crops added to the picture. At 0.80 the gate vetoes two real
+# duplicates that pHash caught at 0 bits - a +12 DN copy of a near-featureless
+# crop (naip_pc__epsg26919__394_4726, luma sigma 2.6) at cosine 0.350 and a
+# JPEG q10 copy at 0.777 - while admitting 85.5% of the 13,041 real
+# non-duplicate pairs. A veto here undoes a merge pHash got right and costs
+# exactly the split hygiene this stage exists to protect.
+#
+# So 0.30 is derived, as before, from ONE class only: it is placed 14.2% below
+# the measured real duplicate floor of 0.3496. It is a bound against a GROSS
+# embedding mismatch - two near-orthogonal descriptors, i.e. the loader handed
+# back the wrong file - and nothing more. Its measured discriminating power
+# against real distinct ground is nil (it still admits 97.9% of them); the
+# discrimination is entirely pHash's. It is also not PROVABLY safe: see
+# DEDUP_GAPS, the duplicate floor is content-dependent and not bounded away
+# from zero. Raising it re-introduces the veto.
+EMBED_COSINE_THRESHOLD = 0.30
 
 EMBED_GRID = 3
 EMBED_COLOUR_BINS = 8
 EMBED_ORIENTATION_BINS = 8
 
 DEDUP_GAPS = (
-    "the embedding does not separate the two classes: they OVERLAP. Measured, "
-    "duplicates floor at cosine 0.865 while DISTINCT ground reaches 0.891 (two "
-    "different farmland crops, 256 px) and 0.9999 for near-uniform cover - two "
-    "different dense-canopy, calm-water, bare-field or fresh-snow crops. No "
-    "cosine threshold admits every duplicate and rejects every distinct pair. "
-    "pHash does separate them (26 bits or more on every measured distinct pair), "
-    "which is why it is the primary gate and the cosine test is only ever a "
-    "second opinion behind it.",
-    "behind the pHash pre-filter the negative population is EMPTY in measurement: "
-    "no distinct pair of any measured class survives a distance of 6, so "
-    "EMBED_COSINE_THRESHOLD has no measured false pairs to be calibrated "
-    "against. It is placed below the measured duplicate floor so it never vetoes "
-    "a pHash-confirmed duplicate, and it is a backstop against pHash collisions "
-    "on real imagery rather than a demonstrated discriminator.",
+    "the sample the thresholds are calibrated on is SMALL and geographically "
+    "CLUSTERED: the 162 unique crops of the first live smoke run, drawn from a "
+    "handful of surveys in 8 CRSs. It is enough to bound the negative class - "
+    "13,041 labelled pairs - but it is not a national or continental sample, and "
+    "nothing here has been re-checked at pilot scale (tens of thousands of "
+    "crops). Both constants should be re-measured on the pilot pool, where the "
+    "negative population is roughly 4 orders of magnitude larger and its "
+    "left tail will move down.",
+    "the smoke sample contains NO OBSERVED DUPLICATE. Labelled geometrically, "
+    "not one of its 13,041 pairs covers the same ground from two sources or two "
+    "vintages with distinct pixels, so the positive class had to be CONSTRUCTED: "
+    "1,620 pairs made by re-delivering each real crop through JPEG q75/q50/q30/ "
+    "q10, +4 and +12 DN, 1/4/16 px lattice shift and a 2x resample round trip. "
+    "That models a re-delivery, not a re-flight. The case stage 2 actually "
+    "exists for - one aerial frame two programmes both flew, with different sun "
+    "angle, different processing and a different season - is UNMEASURED on real "
+    "data and will only appear once the pilot pool spans overlapping national "
+    "programmes.",
+    "the embedding does not separate the two classes; on real crops it INVERTS "
+    "them. Measured over real orthophotos, re-deliveries floor at cosine 0.3496 "
+    "while the MEDIAN labelled non-duplicate pair scores 0.9160 and the maximum "
+    "reaches 0.9952. No cosine threshold admits every duplicate and rejects "
+    "every distinct pair, and none even orders the classes. pHash does separate "
+    "them - 16 bits or more on every one of the 13,041 real non-duplicate pairs "
+    "- which is why it is the primary gate and the cosine test is only ever a "
+    "second opinion behind it. The synthetic populations show the milder version "
+    "of the same fault: duplicates floor at 0.865 while distinct near-uniform "
+    "cover reaches 0.9999.",
+    "behind the pHash pre-filter the negative population is EMPTY in "
+    "measurement: none of the 13,041 real non-duplicate pairs survives a "
+    "distance of 6 - the closest is 16 bits - so EMBED_COSINE_THRESHOLD has no "
+    "measured false pairs to be calibrated against. Its measured discriminating "
+    "power is nil: at 0.30 it still admits 97.9% of real non-duplicate pairs, "
+    "and at the old 0.80 it admitted 85.5% of them while VETOING two real "
+    "duplicates that pHash caught at 0 bits. It is a bound against a gross "
+    "embedding mismatch, not a demonstrated discriminator.",
+    "EMBED_COSINE_THRESHOLD is not PROVABLY safe even at 0.30. The default "
+    "embedding's colour histogram migrates bins under a radiometric offset, so "
+    "for near-uniform cover the cosine between a crop and its own re-delivery is "
+    "not bounded away from zero: the measured floor of 0.3496 came from a single "
+    "crop with luma sigma 2.6, and a flatter crop under a larger offset would go "
+    "lower. Any threshold above 0 can therefore veto a real duplicate. The "
+    "fix is a shift-robust descriptor, not a different number.",
+    "the pHash classes TOUCH at their extremes on real data - there is no gap, "
+    "only distance from both tails. The worst real re-delivery is 16 bits "
+    "(JPEG q10 of a near-featureless crop) and the closest real non-duplicate "
+    "pair is also 16 bits. PHASH_MAX_DISTANCE = 6 is defensible because it sits "
+    "10 bits below the negative floor and 1.5x above the positive p99, NOT "
+    "because a threshold exists that is simultaneously perfect on both classes. "
+    "The 20-bit gap the synthetic derivation reported does not exist on real "
+    "orthophotos.",
     "pHash is a global low-frequency signature: it will not match a duplicate "
     "that has been rotated, mirrored or re-cropped to a different footprint. "
     "Wave A only ever compares crops cut to the same 1024 m footprint on a "
