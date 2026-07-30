@@ -243,3 +243,113 @@ Files that change together live together: everything that decides *which* crops 
   the fallback is blocking by `geo_identity` cell first.
 - **`WmsGetMapRaster` mislabels a 4th band as NIR.** Not on Wave A's path (no WMS route in
   Wave A) but it must be fixed before Wave B admits any WMS route.
+
+---
+
+# 7. Pilot scope amendment (2026-07-30, user-directed)
+
+The first build is a **50,000-crop pilot**, not the parent spec's 250,000. Expansion to
+250,000 is reserved for the combined Wave A + Wave B source pool. This is a build-order
+decision, not a spec change: every parent §2–§11 rule still binds, at 1/5 the scale.
+
+## 7.1 Targets
+
+50,000 crops = **52,429 km²** of unique ground.
+
+| Block | Share | Crops |
+|---|---:|---:|
+| si_neighbours | 20% | 10,000 |
+| eu_rest | 30% | 15,000 |
+| naip | 35% | 17,500 |
+| southern | 15% | 7,500 |
+
+**Block shares are enforced within each scene family**, which is stronger than D6's
+independent marginals. The quota cell target is the exact product:
+
+```
+target[block][family] = 50_000 * block_share[block] * family_share[family]
+```
+
+so every one of the 10 scene families is itself 20/30/35/15 across blocks. Both marginals
+are then satisfied by construction, and largest-remainder apportionment makes the 40 cell
+targets sum to exactly 50,000. Smallest cell: `southern × construction` and
+`southern × mountain` at **300 crops**.
+
+Season is a *reported* dimension, not a third quota axis, for the pilot — see §7.4.
+
+## 7.2 Anti-dominance caps
+
+All caps are hard upper bounds evaluated incrementally during allocation, and every one
+that binds is named in the shortfall report.
+
+| Cap | Bound | Rationale |
+|---|---|---|
+| Provider | ≤ 50% of the block target | forces ≥2 real providers per block |
+| Survey (programme × region × year) | ≤ 15% of the block target | one flight campaign cannot carry a block |
+| Administrative region (state / canton / Land / province) | ≤ 20% of the block target | forces geographic spread inside a country |
+| Source tile | ≤ 4 crops | a 45 km² NAIP quarter-quad could otherwise supply 43 |
+| Spatial cell (10 km × 10 km) | ≤ 12 crops, **≤ 30 for si_neighbours** | stops adjacent/repetitive imagery dominating |
+| Minimum crop separation | 2 km between selected crop centres | adjacency control the cell cap alone does not give |
+
+Two calibrations are deliberate and must not be silently changed:
+
+- **si_neighbours gets 30 crops per cell, not 12.** Parent §3 states this block is drawn at
+  *"~30% sampling density"*. A 12% cap would be stricter than the parent spec's own stated
+  design for the block, which is not rigour, it is a contradiction.
+- **The provider cap does not apply to `naip` or `southern`.** Parent §3 *defines* those
+  blocks as single programmes (USDA NAIP; NZ LINZ / verified-open southern). A provider cap
+  there would make the block infeasible by construction. Anti-dominance in those two blocks
+  is carried entirely by the survey, administrative-region, source-tile, spatial-cell and
+  separation caps, which is stated in the dataset card rather than left implicit.
+
+## 7.3 Feasibility, computed not assumed
+
+Capacity = `floor(km² / 100) × cell_cap`, then clipped by the provider cap.
+
+| Block | Target | Capacity | Slack | Providers |
+|---|---:|---:|---:|---|
+| si_neighbours | 10,000 | 12,370 | +2,370 | SI GURS 5,000; CH swisstopo 5,000; IT FVG 2,370 |
+| eu_rest | 15,000 | 18,192 | +3,192 | DE Niedersachsen 5,712; ES PNOA 7,500; NL PDOK 4,980 |
+| naip | 17,500 | 960,000 | +942,500 | USDA NAIP |
+| southern | 7,500 | 35,964 | +28,464 | NZ LINZ |
+
+**This forces Wave A to grow by three sources**, all of which use drivers that already
+exist, so the cost is registry + licence + evidence + probe work only:
+
+- **ES PNOA** (WMS, native UTM, CC-BY-4.0) — `eu_rest` reaches only 5,712 from Niedersachsen
+  alone against a 15,000 target.
+- **NL PDOK** (WMTS, native EPSG:28992) — even two providers cannot reach 15,000 under a 50%
+  provider cap.
+- **IT FVG** (WMS, native EPSG:32633, IODL 2.0) — `si_neighbours` lands on *exactly* 10,000
+  from SI + CH, i.e. zero slack for QC and dedup attrition, which is not a margin.
+
+## 7.4 Season: reported, never fabricated
+
+Season is derived by `data/aerial/acquisition.py`: hemisphere-aware, and **`"unknown"`
+whenever the date cannot support it** — year precision, missing dates, or any range crossing
+a season boundary. `"unknown"` is a first-class label that the manifests and dataset card
+report as its own category.
+
+Measured consequences for the pilot, which the dataset card must state plainly:
+
+| Source | Date quality | Season outcome |
+|---|---|---|
+| NAIP (PC) | real flight timestamps | usable; 64% Jun–Aug, near-zero winter |
+| swisstopo | `YYYY-01-01T00:00:00Z` sentinel, 600/600 sampled | **all `unknown`** |
+| NZ LINZ | collection flying-season ranges crossing seasons | mostly `unknown` |
+| SI DOF | exact per-sheet dates via the TTN5 decode | usable |
+
+Because no Wave A source can supply northern-hemisphere winter imagery, and because national
+mapping agencies deliberately avoid snow, cloud and low sun, **the pilot will not claim
+winter coverage.** Parent §8's "all seasons represented" is recorded as an explicit,
+quantified shortfall rather than satisfied by relabelling. Snow that does occur — alpine
+terrain in summer surveys — is labelled as snow per §8 and is not counted as winter.
+
+## 7.5 What the pilot must ship
+
+Beyond the crops themselves: per-crop provenance and re-fetch records (§6, D8), the licence
+manifest with archived instruments and their sha256, source and route manifests, the QC
+report including every rejection reason and count, distribution statistics for block × family
+× season × provider × region, the split manifest with buffer accounting, and the shortfall
+report naming every quota cell and every cap that bound. A statistic the pilot cannot
+produce is a shortfall, and is reported as one.
