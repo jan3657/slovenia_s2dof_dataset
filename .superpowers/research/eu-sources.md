@@ -406,3 +406,18 @@ Rounding out: **France** is the biggest area and the archive route is genuinely 
 - **Flaky endpoints**: Poland's GUGiK WMS alternated 404 / 0-byte / 200 across attempts — needs retries.
 - **Dead legacy URLs still in docs/tutorials**: Berlin `fbinter.stadt-berlin.de`, Rheinland-Pfalz `geo4.service24.rlp.de`, Denmark `api.dataforsyningen.dk`, all Hamburg DOP endpoints, Ireland `osi.ie`.
 - **Licence conflicts**: Wallonia (per-dataset CC-BY vs legacy T&C forbidding commercial reproduction); Sachsen-Anhalt and MV (fee ordinances cited in live capabilities).
+
+---
+
+## CORRECTION 2026-07-30 (post-verification, Wave A planning)
+
+**Netherlands / PDOK is CC BY 4.0, not public domain / CC0.** This file recorded it as
+"public domain"; that is wrong. Verified in the ISO 19115 record the WMTS capabilities
+link to: `Naamsvermelding verplicht, Beeldmateriaal.nl`, anchored to the CC BY 4.0 deed.
+The service's `Fees=none` / `AccessConstraints=none` describe transport, not rights, and
+must never be cited under a rights decision.
+
+Consequence: attribution is REQUIRED for every PDOK-derived crop. Also verified: PDOK does
+publish a genuine native `EPSG:28992` TileMatrixSet (20 levels), so the route is not
+Web-Mercator-only — but there is no 0.25 m RD level, so the route takes level 13 (0.42 m)
+rather than upsampling at level 14.

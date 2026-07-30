@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Land four new access drivers and five new/replacement imagery sources in the aerial source registry so that all four geographic blocks of the corpus (`naip`, `eu_rest`, `si_neighbours`, `southern`) each hold at least one `release_ready` product reachable with no credentials.
+**Goal:** Land four new access drivers and eight new/replacement imagery sources in the aerial source registry so that all four geographic blocks of the corpus (`naip`, `eu_rest`, `si_neighbours`, `southern`) each hold at least one `release_ready` product reachable with no credentials, and so that `eu_rest` and `si_neighbours` hold enough *providers* to fill their pilot quotas under design §7.2's anti-dominance caps.
 
 **Architecture:** Nothing about the Phase 0 shape changes. The registry stays hand-authored YAML; licences and evidence stay archived files with recorded sha256; probes stay machine-written records under `probes/<source>/<product>/<route>/`; the gate stays the only authority on `release_ready`. Wave A adds three discovery drivers (`stac_items`, `stac_static`, `wfs_feature`) and implements the declared-but-unimplemented `geotiff` raster driver, then adds registry entries that use them, each closed out by a real probe run against the live endpoint.
 
@@ -22,8 +22,9 @@
 - **Parent §4 (V1.3): admission binds on `native_gsd_m <= 1.0` with no lower bound.** `data/aerial/sources/schema.py` `GsdRange` already enforces `> 0` and `<= 1.0`.
 - **Driver constructor kwargs live in the probe harnesses, not in the registry.** `Discovery`/`Raster` in `schema.py` are `extra="forbid"` and carry only `driver`/`endpoint` and `driver`/`level`/`overview_fidelity`. Every harness hardcodes its own collection name, asset key and layer exactly as `measure_si_dof.py` already hardcodes `LAYER = "DOF5"`, with a comment naming the registry field it mirrors. Carrying driver parameters in the registry is Wave B work and is out of scope here.
 - **`REQUESTS_CA_BUNDLE` / explicit `certifi.where()` is mandatory** (Phase 0 design §5.8). Any module issuing its own HTTP request passes `verify=certifi.where()`; any module opening a `/vsicurl/` path uses `HttpsTransport.gdal_env()`.
-- **Merge points.** `data/aerial/sources/registry.yaml` and `data/aerial/tests/test_registry_data.py` are edited by Tasks 1, 3, 4, 6 and 9. When those run in parallel worktrees, expect textual conflicts in the `sources:` list and in the expected-source-id set. Resolution is always the **union**; the final Wave A source-id set is exactly:
-  `{"us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo", "nz_linz"}`.
+- **Merge points.** `data/aerial/sources/registry.yaml` and `data/aerial/tests/test_registry_data.py` are edited by Tasks 1, 3, 4, 6, 9, 10, 11 and 12. When those run in parallel worktrees, expect textual conflicts in the `sources:` list and in the expected-source-id set. Resolution is always the **union**; the final Wave A source-id set is exactly:
+  `{"us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo", "nz_linz", "es_pnoa", "nl_pdok", "it_fvg"}`.
+- **Block capacity, not just block coverage.** Design §7.2's anti-dominance caps make a single provider unable to fill a block: provider ≤50% of the block target, survey ≤15%, administrative region ≤20%, source tile ≤4 crops, spatial cell (10 km) ≤12 crops and ≤30 for `si_neighbours`. Computed against a 50,000-crop pilot (§7.3), `eu_rest` needs **three** providers (Niedersachsen 5,712 + ES PNOA 7,500 + NL PDOK 4,980 = 18,192 against 15,000) and `si_neighbours` needs a third for any margin at all (SI 5,000 + CH 5,000 = exactly its 10,000 target; IT FVG adds 2,370). Tasks 10, 11 and 12 exist for that arithmetic and for nothing else. A task that lands a source but cannot evidence spread across administrative regions has not delivered the capacity it was added for, which is why each of those three probes AOIs across at least three or four regions.
 - **Commit one commit per task**, using the exact message given in that task's final step.
 
 ### Live measurements this plan is built on (all 2026-07-30, this environment)
@@ -36,6 +37,8 @@ These supersede three claims in `docs/superpowers/specs/2026-07-30-corpus-pipeli
 | Niedersachsen needs no new driver | items carry `bodenpixelgroesse: 20` (centimetres, sometimes int, sometimes string) and **no** `properties.gsd`, **no** `proj:epsg` | Niedersachsen also goes through `stac_items`, using property promotion rather than asset promotion |
 | SI DOF sheet index is at `storitve.eprostor.gov.si/wfs-si-gurs/wfs` | that host returns **HTTP 404**; `https://ipi.eprostor.gov.si/wfs-si-gurs/wfs` returns HTTP 200 | use the `ipi.` host |
 | `WmsGetMapRaster` mislabels a 4th band as NIR | already fixed in the shipped code: `band_order` is a constructor argument and a `declared + 1` band count drives `valid` | risk retired; `GeoTiffFileRaster` reuses the same convention |
+
+Tasks 10, 11 and 12 rest on their own live measurements, tabulated inside each of those tasks rather than here: the Spain PNOA capabilities, GetMap and `OI.MosaicElement` GetFeatureInfo responses; the PDOK WMTS capabilities, its EPSG:28992 tile matrix definition, four live RD tiles and the ISO 19115 licence record; and the FVG capabilities, four live GeoTIFF GetMaps and both axis-order failure modes.
 
 Additional measurements the tasks below quote directly:
 
@@ -63,6 +66,11 @@ Additional measurements the tasks below quote directly:
 | `data/aerial/probe/measure_swisstopo.py` | route probe for `ch_swisstopo/swissimage_dop10/stac_cog` |
 | `data/aerial/probe/measure_nz_linz.py` | route probe for `nz_linz/nz_imagery/s3_static_cog` |
 | `data/aerial/probe/measure_si_dof_native.py` | route probe for `si_dof/dof050/jv_download_dof` |
+| `data/aerial/probe/measure_es_pnoa.py` | route probe for `es_pnoa/pnoa_ma/ign_wms` |
+| `data/aerial/probe/measure_nl_pdok.py` | route probe for `nl_pdok/ortho25/pdok_wmts_rd` |
+| `data/aerial/probe/measure_it_fvg.py` | route probe for `it_fvg/trueorto_1720/irdat_wms` |
+| `data/aerial/tests/test_measure_es_pnoa.py`, `test_measure_nl_pdok.py`, `test_measure_it_fvg.py` | offline tests for the three Task 10–13 harnesses |
+| `data/aerial/sources/licences/{es_ign_ccby40,nl_beeldmateriaal_ccby40,it_iodl20}@2026-07-30.{txt,json}` | archived licence text + metadata for the three capacity sources |
 | `data/aerial/tests/test_discovery_stac_items.py` | offline tests for `stac_items` |
 | `data/aerial/tests/test_discovery_stac_static.py` | offline tests for `stac_static` |
 | `data/aerial/tests/test_discovery_wfs.py` | offline tests for `wfs_feature` |
@@ -78,7 +86,9 @@ Additional measurements the tasks below quote directly:
 |---|---|
 | `data/aerial/sources/schema.py` | add `stac_items`, `stac_static`, `wfs_feature` to `DISCOVERY_DRIVERS`; add each new name and `geotiff` to `IMPLEMENTED_DRIVERS` as it is implemented |
 | `data/aerial/drivers/registry.py` | wire the four new drivers into `get_driver` |
-| `data/aerial/sources/registry.yaml` | NAIP PC product + attribution fix + AWS demotion; new sources `de_niedersachsen`, `ch_swisstopo`, `nz_linz`; SI native route + corrected `dof050.compression` |
+| `data/aerial/sources/registry.yaml` | NAIP PC product + attribution fix + AWS demotion; new sources `de_niedersachsen`, `ch_swisstopo`, `nz_linz`, `es_pnoa`, `nl_pdok`, `it_fvg`; SI native route + corrected `dof050.compression` |
+| `data/aerial/drivers/raster/wmts_tile.py` | Task 11: tile-grid geometry becomes a `TileMatrix` parameter so a non-Mercator matrix set (PDOK's EPSG:28992) can be read natively. Additive — the Web Mercator path is the same code with a particular origin, and a test asserts the two agree |
+| `data/aerial/tests/test_raster_wmts.py` | Task 11: tests for `TileMatrix`, `matrix_from_scale_denominator`, `tile_range_for_matrix`, and Mercator/matrix equivalence |
 | `data/aerial/tests/test_registry_data.py` | expected source set per task; GSD-band test re-pointed at V1.3's rule |
 | `data/aerial/tests/test_schema.py`, `test_gate.py`, `test_drivers_base.py` | re-point the "declared but unimplemented" assertions from `geotiff` to `mrf` |
 | `data/aerial/probe/measure_si_dof.py` | one comment corrected (JPEG is a transit encoding, not the source codec) |
@@ -91,16 +101,23 @@ Additional measurements the tasks below quote directly:
 |---|---|---|
 | 1 — NAIP Planetary Computer | — | 2, 5, 7, 8 |
 | 2 — `StacItemsDiscovery` | — | 1, 5, 7, 8 |
-| 3 — Niedersachsen DOP20 | 1, 2 | 4, 6, 9 |
-| 4 — swisstopo SWISSIMAGE | 1, 2 | 3, 6, 9 |
+| 3 — Niedersachsen DOP20 | 1, 2 | 4, 6, 9, 10, 11, 12 |
+| 4 — swisstopo SWISSIMAGE | 1, 2 | 3, 6, 9, 10, 11, 12 |
 | 5 — `StacStaticDiscovery` | — | 1, 2, 7, 8 |
-| 6 — NZ LINZ nz-imagery | 1, 5 | 3, 4, 9 |
+| 6 — NZ LINZ nz-imagery | 1, 5 | 3, 4, 9, 10, 11, 12 |
 | 7 — `WfsFeatureDiscovery` | — | 1, 2, 5, 8 |
 | 8 — `GeoTiffFileRaster` | — | 1, 2, 5, 7 |
-| 9 — SI DOF native route | 7, 8 | 3, 4, 6 |
-| 10 — Wave A close-out | 1, 3, 4, 6, 9 | — |
+| 9 — SI DOF native route | 7, 8 | 3, 4, 6, 10, 11, 12 |
+| 10 — ES PNOA (`eu_rest` provider 2) | 1 | 3, 4, 6, 9, 11, 12 |
+| 11 — NL PDOK (`eu_rest` provider 3) | 1 | 3, 4, 6, 9, 10, 12 |
+| 12 — IT FVG (`si_neighbours` provider 3) | 1 | 3, 4, 6, 9, 10, 11 |
+| 13 — Wave A close-out | 1, 3, 4, 6, 9, 10, 11, 12 | — |
 
-Task 1 must precede 3, 4 and 6 only because it carries the V1.3 GSD-band test correction that those three sources need. Tasks 3, 4, 6 and 9 all edit `registry.yaml` and `test_registry_data.py`; see the merge-point note in Global Constraints.
+Task 1 must precede 3, 4, 6, 10, 11 and 12 only because it carries the V1.3 GSD-band test correction that those sources need — ES PNOA's `native_gsd_m.min` is 0.15 and NL PDOK's is 0.25, both of which the withdrawn 0.25 m floor would have rejected or clipped.
+
+Tasks 10, 11 and 12 add **no new discovery or raster driver**: they use `wms_getmap`, `wmts_tile`, `ogc_wms_caps` and `ogc_wmts_caps`, all already implemented, so none of them depends on Tasks 2, 5, 7 or 8. Task 11 is the one exception to "registry + licence + evidence + probe only": `WmtsTileRaster` was Web-Mercator-only, so Task 11 makes the tile grid a parameter before adding PDOK. That change is additive, self-contained in the task, and asserted equivalent on the Mercator path.
+
+Tasks 3, 4, 6, 9, 10, 11 and 12 all edit `registry.yaml` and `test_registry_data.py`; see the merge-point note in Global Constraints.
 
 ---
 
@@ -6295,7 +6312,3851 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 
 ---
 
-### Task 10: Wave A close-out — prove every block has a credential-free release-ready product
+### Task 10: Spain PNOA Máxima Actualidad — the `eu_rest` block's second provider
+
+`eu_rest` targets 15,000 crops (design §7.1). Niedersachsen alone yields capacity
+`floor(47600/100) × 12 = 5,712` (design §7.3). A 50% provider cap means no single provider
+can supply more than 7,500, so the block needs a third provider as well as a second — this
+task lands the second. PNOA is ~505,000 km² of national coverage, CC-BY-4.0, keyless WMS,
+served **natively in ETRS89/UTM** (not Web Mercator). Capacity under the caps:
+`min(floor(505000/100) × 12, 0.5 × 15000) = min(60600, 7500) = 7,500`.
+
+No new driver code: `wms_getmap` + `ogc_wms_caps`, both already implemented.
+
+**Files:**
+- Create: `data/aerial/sources/licences/es_ign_ccby40@2026-07-30.txt`, `...json`
+- Create: `data/aerial/sources/evidence/ev_es_ign_ccby_01.json`, `ev_es_pnoa_inband_01.json`
+- Create: `data/aerial/probe/measure_es_pnoa.py`
+- Create: `data/aerial/tests/test_measure_es_pnoa.py`
+- Modify: `data/aerial/sources/registry.yaml`
+- Modify: `data/aerial/tests/test_registry_data.py`
+
+**Interfaces:**
+- Consumes: `OgcCapsDiscovery(kind, endpoint, source_id, product_id, transport)` and
+  `parse_wms_capabilities` from `data.aerial.drivers.discovery.ogc_caps`;
+  `WmsGetMapRaster(layer, version, image_format, band_order)`; `HttpsTransport`;
+  `check_native_read`, `check_pixel_semantics`, `check_radiometry`,
+  `check_georeferencing`, `check_metadata_completeness`, `check_reproducibility`,
+  `check_throughput`, `CheckResult`, `GATING_CHECKS`;
+  `ProbeRecord`/`ProbeStore`/`compute_route_probed`/`probe_path`.
+- Produces: registry source `es_pnoa` (block `eu_rest`) with product `pnoa_ma` and route
+  `ign_wms`; licence `es_ign_ccby40`; module `data.aerial.probe.measure_es_pnoa` exporting
+  `AOIS`, `SOURCE_ID`, `PRODUCT_ID`, `ROUTE_ID`, `ENDPOINT`, `LAYER`, `MOSAIC_LAYER`,
+  `WMS_VERSION`, `IMAGE_FORMAT`, `NATIVE_GSD_MIN_M`, `NATIVE_GSD_MAX_M`,
+  `DELIVERED_GSD_M`, `MIN_BAND_STD`, `MAX_BAND_MEAN`, `AXIS_ORDER_TRAP_NOTE`,
+  `MIXED_RESOLUTION_NOTE`, `SATELLITE_FALLBACK_NOTE`, `parse_mosaic_element`,
+  `blank_response_guard`, `build_record`, `run`, `main`.
+
+#### Live measurements this task is built on (2026-07-30, this environment)
+
+| Measurement | Value |
+|---|---|
+| `GET https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0` | HTTP 200, 27,902 B, `text/xml` |
+| `<Fees>` | `No se aplican condiciones` |
+| `<AccessConstraints>` | `CC BY 4.0 scne.es` |
+| Layer names | `OI.MosaicElement` (queryable="1"), `OI.OrthoimageCoverage` (queryable="0"), `fondo` |
+| CRS on `OI.OrthoimageCoverage` | `EPSG:25828/25829/25830/25831` (ETRS89 UTM, **native**), `23029-23031`, `32628-32631`, `4258`, `4326`, `4230`, `4080-4083`, `3857`, `CRS:84` |
+| `MaxWidth`/`MaxHeight` | 4096 |
+| Formats | incl. `image/tiff`, `image/jpeg`, `image/png` |
+| GetMap 512×512 at 0.5 m, `image/tiff`, EPSG:25830, Madrid | HTTP 200, 787,724 B, 3 bands uint8, `crs EPSG:25830`, `res (0.5, 0.5)`, `nodata None`, bounds **exactly** the requested bbox, per-band std `[50.32, 47.86, 44.50]` |
+| Same request with the BBOX sent **northing-first** | **HTTP 200**, `image/tiff`, **identical byte count**, per-band std `[0.0, 0.0, 0.0]`, per-band mean `[255.0, 255.0, 255.0]` — a pure white image, no error |
+| `GetFeatureInfo` on `OI.MosaicElement`, `INFO_FORMAT=text/html` | HTTP 200, `text/html`, ~578 B, containing `Fecha (año-mes)`, `Resolución (metros)`, `Ortoimagen Verdadera` |
+| Per-AOI mosaic elements | Madrid `2023-07 / 0.25 / NO`; Sevilla `2025-06 / 0.15 / SI`; Barcelona `2024-07 / 0.25 / NO`; Lugo `2023-08 / 0.15 / NO` |
+| Licence PDF `https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf` | HTTP 200, 145,381 B, `application/pdf`, 3 pages |
+
+Two consequences the registry has to record honestly.
+
+1. **The 1.3.0 axis-order trap is live on this exact endpoint.** Northing-first to a
+   projected CRS returns 200 with a blank white raster. `check_pixel_semantics` would
+   catch a *perfectly* constant band (`std < 1e-6`), but that threshold is far too weak
+   to rely on — hence the explicit `blank_response_guard` below, whose verdict is folded
+   into the gating `pixel_semantics` result.
+2. **PNOA MA is a mixed-resolution mosaic**, 0.15 / 0.25 / 0.50 m depending on the zone,
+   with Sentinel-2 at 10 m substituted below ~1:70,000. `delivered_gsd_m` is therefore
+   **0.5**, the coarsest native value anywhere in coverage, so the route can never
+   upsample. Requesting 0.25 m nationally would upsample the 0.5 m zones, which parent §4
+   forbids. Going finer per mosaic element is Wave B work and is out of scope here.
+
+- [ ] **Step 1: Archive the licence and its two evidence records**
+
+Write `data/aerial/sources/licences/es_ign_ccby40@2026-07-30.txt`. The first block is
+verbatim from the live capabilities document; the second is from the CNIG licence PDF,
+whose embedded text layer inserts spurious spaces inside words (`es tablecen`, `CC -BY`) —
+those are normalised, and the archive says so, so an auditor re-extracting the PDF knows
+exactly what changed and that no words were added or removed:
+
+```
+Instituto Geográfico Nacional / Centro Nacional de Información Geográfica (CNIG)
+PNOA Máxima Actualidad - licence terms
+Sources:
+  A) https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0
+     HTTP 200, 27,902 bytes, retrieved 2026-07-30
+  B) https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf
+     HTTP 200, 145,381 bytes, application/pdf, 3 pages, retrieved 2026-07-30
+Retrieved: 2026-07-30
+
+NOTE ON SOURCE B: the PDF's embedded text layer inserts spurious spaces inside
+words ("es tablecen", "CC -BY 4.0", "Orde n"). Those artefacts are normalised
+below. No word has been added, removed or reordered; the sentence structure is
+the PDF's own.
+
+--- A: in-band declaration, verbatim from the live WMS capabilities ---
+
+<Fees>No se aplican condiciones</Fees>
+
+<AccessConstraints>CC BY 4.0 scne.es</AccessConstraints>
+
+--- B: the licence instrument itself, from the CNIG PDF ---
+
+En ese sentido, el uso de los productos y servicios de información geográfica del
+IGN definidos en el ámbito de la Orden FOM/2807/2015 conlleva la aceptación por el
+usuario de una licencia CC-BY 4.0 tal y como se define en:
+
+    http://creativecommons.org/licenses/by/4.0/
+    http://creativecommons.org/licenses/by/4.0/legalcode
+
+Cuarto.- Se podrá utilizar como fórmula alternativa abreviada y por razones
+justificables de espacio o diseño, la expresión general
+«CC-BY 4.0 <atribución productores> <fecha>».
+
+4. Cuando el usuario licenciado genere una obra derivada de uno o varios de los
+productos y servicios de datos del IGN, se añadirá «Obra derivada de» delante de
+la expresión general, con lo que quedará «Obra derivada de <identificador del
+producto> <fecha> CC-BY 4.0 <atribución de productores>» y seguirán siendo de
+aplicación los considerandos indicados en los puntos anteriores.
+
+Como en:
+
+Obra derivada de PNOA 2010-2013 CC-BY scne.es
+```
+
+Then write the two sidecars and the two evidence records. `ev_es_ign_ccby_01` backs the
+rights decisions and its quote is the derived-work clause — the clause that actually
+grants redistribution of derived crops. `ev_es_pnoa_inband_01` backs the *transport*
+claim that the service itself declares CC BY 4.0 and charges nothing; its quote is also a
+literal substring of the same archive, so it satisfies Task 13's cross-licence check even
+though only `ev_es_ign_ccby_01` is cited under `rights`:
+
+```bash
+python - <<'PY'
+import hashlib, json, pathlib
+p = pathlib.Path("data/aerial/sources/licences/es_ign_ccby40@2026-07-30.txt")
+digest = hashlib.sha256(p.read_bytes()).hexdigest()
+p.with_suffix(".json").write_text(json.dumps({
+    "snapshot_id": "es_ign_ccby40@2026-07-30",
+    "source_url": "https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf",
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+}, indent=2) + "\n")
+ev = pathlib.Path("data/aerial/sources/evidence")
+(ev / "ev_es_ign_ccby_01.json").write_text(json.dumps({
+    "evidence_id": "ev_es_ign_ccby_01",
+    "url": "https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf",
+    "quote": "Obra derivada de PNOA 2010-2013 CC-BY scne.es",
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+    "archived_path": str(p),
+}, indent=2) + "\n")
+(ev / "ev_es_pnoa_inband_01.json").write_text(json.dumps({
+    "evidence_id": "ev_es_pnoa_inband_01",
+    "url": ("https://www.ign.es/wms-inspire/pnoa-ma"
+            "?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"),
+    "quote": "<AccessConstraints>CC BY 4.0 scne.es</AccessConstraints>",
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+    "archived_path": str(p),
+}, indent=2) + "\n")
+text = p.read_text(encoding="utf-8")
+for q in ("Obra derivada de PNOA 2010-2013 CC-BY scne.es",
+          "<AccessConstraints>CC BY 4.0 scne.es</AccessConstraints>"):
+    assert q in text, q          # both quotes must be literal substrings
+print(digest)
+PY
+```
+
+Re-fetch the capabilities and confirm the in-band string has not drifted since it was
+measured. If it has, stop and re-archive rather than shipping a stale quote:
+
+```bash
+python - <<'PY'
+import certifi, requests
+r = requests.get("https://www.ign.es/wms-inspire/pnoa-ma",
+                 params={"SERVICE": "WMS", "REQUEST": "GetCapabilities",
+                         "VERSION": "1.3.0"},
+                 verify=certifi.where(), timeout=60)
+assert r.status_code == 200, r.status_code
+assert "<AccessConstraints>CC BY 4.0 scne.es</AccessConstraints>" in r.text
+assert "<Fees>No se aplican condiciones</Fees>" in r.text
+print("in-band licence declaration unchanged;", len(r.content), "bytes")
+PY
+```
+
+- [ ] **Step 2: Write the failing registry-data tests**
+
+Append to `data/aerial/tests/test_registry_data.py`, and update the expected source-id set
+in `test_registry_sources_are_exactly_the_planned_set` to include `"es_pnoa"`:
+
+```python
+# --- Wave A, Task 10: Spain PNOA ---------------------------------------------
+
+def test_pnoa_is_the_eu_rest_blocks_second_provider(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    assert es.block == "eu_rest"
+    assert es.countries == ["ES"]
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.bands == ["R", "G", "B"]
+    # Measured per-mosaic-element resolutions on 2026-07-30: 0.15 (Sevilla,
+    # Lugo), 0.25 (Madrid, Barcelona); the service's own abstract names 0.50
+    # as the coarsest PNOA MA mosaic.
+    assert prod.native_gsd_m.min == 0.15
+    assert prod.native_gsd_m.max == 0.5
+
+
+def test_pnoa_route_never_upsamples(registry):
+    """delivered_gsd_m must be >= the COARSEST native value anywhere in
+    coverage. PNOA MA is a mixed-resolution mosaic; delivering 0.25 m
+    nationally would upsample the 0.50 m zones, which parent §4 forbids."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    route = next(r for r in prod.access_routes if r.id == "ign_wms")
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+    assert route.delivered_gsd_m == 0.5
+
+
+def test_pnoa_route_needs_no_credential_and_is_a_wms_route(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    route = next(r for p in es.products for r in p.access_routes if r.id == "ign_wms")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.raster.driver == "wms_getmap"
+    assert route.rendered is True          # server-rendered mosaic, ablatable
+
+
+def test_pnoa_records_its_mosaic_seam_source(registry):
+    """Dates come from a SECOND layer, OI.MosaicElement, not from the imagery
+    layer. Recording that as seam_source is what lets a later stage re-derive
+    a crop's date instead of guessing it."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.geometry == "rendered_mosaic"
+    assert prod.acquisition.level == "tile"
+    assert prod.acquisition.precision == "month"
+    assert prod.acquisition.seam_source == "OI.MosaicElement"
+
+
+def test_pnoa_licence_is_cc_by_40_with_the_derived_work_form(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["es_ign_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "scne.es" in (lic.attribution.string or "")
+    assert "Obra derivada de" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_es_ign_ccby_01"]
+    assert ev.load("ev_es_ign_ccby_01").quote in text
+    assert ev.load("ev_es_pnoa_inband_01").quote in text
+```
+
+- [ ] **Step 3: Run the tests to verify they fail**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: FAIL — `StopIteration` on `s.id == "es_pnoa"` and a set mismatch.
+
+- [ ] **Step 4: Edit `registry.yaml`**
+
+Add to `licences:`:
+
+```yaml
+  es_ign_ccby40:
+    id: es_ign_ccby40
+    instrument: Licencia de uso de los productos y servicios del IGN (CC-BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: es_ign_ccby40@2026-07-30
+    source_url: https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf
+    text_sha256: PASTE_THE_DIGEST_PRINTED_BY_STEP_1
+    attribution:
+      required: true
+      # Crops cut from PNOA are a "obra derivada", so clause 4 of the archived
+      # instrument applies, not the plain product form: "Obra derivada de
+      # <identificador del producto> <fecha> CC-BY 4.0 <atribución de
+      # productores>", worked example "Obra derivada de PNOA 2010-2013 CC-BY
+      # scne.es". [date-range] is the acquisition range of the mosaic elements
+      # actually used, read from OI.MosaicElement (ev_es_ign_ccby_01).
+      string: "Obra derivada de PNOA [date-range] CC-BY 4.0 scne.es"
+      condition: >
+        The instrument requires the DERIVED-work form for anything cut or
+        modified from PNOA, and requires the date (or date range) of the
+        source mosaic; a bare "PNOA CC-BY 4.0 scne.es" without "Obra derivada
+        de" and without the date does not satisfy clause 4
+        (ev_es_ign_ccby_01). Clause 5 additionally requires the same string in
+        the derived dataset's own abstract, lineage and access-constraints
+        metadata.
+    rights:
+      # CC-BY-4.0 evidence from the CNIG licence instrument itself. The
+      # in-band <AccessConstraints> string is recorded separately as
+      # ev_es_pnoa_inband_01 and cited on the transport, not here: a
+      # capabilities field is evidence that the service declares the licence,
+      # not the licence text that grants the right.
+      train_research:             {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+```
+
+Add to `sources:`:
+
+```yaml
+  - id: es_pnoa
+    name: Instituto Geográfico Nacional - PNOA Máxima Actualidad
+    block: eu_rest
+    countries: [ES]
+    notes: >
+      Keyless WMS serving natively in ETRS89/UTM (EPSG:25828-25831), 4096 px
+      per request, ~505,000 km2 of national coverage. Three measured traps.
+      (1) WMS 1.3.0 axis order: sending the BBOX northing-first to a projected
+      CRS returns HTTP 200 with a pure white image of identical byte count,
+      not an error - measured 2026-07-30, per-band std 0.0, mean 255.0. Every
+      probe on this route asserts non-blank pixels.
+      (2) PNOA MA is a MIXED-RESOLUTION mosaic (0.15 / 0.25 / 0.50 m by zone),
+      so delivered_gsd_m is pinned to the coarsest value, 0.5 m, and the route
+      can never upsample.
+      (3) The imagery layer substitutes Sentinel-2 at 10 m below roughly
+      1:70,000, and Melilla is Pleiades Neo (c) Airbus DS, not aerial. Probing
+      at 0.5 m/px keeps every request far inside the aerial regime, and the
+      per-element check below records the resolution the service itself
+      reports for each window.
+      Spain is one country but many autonomous communities; design §7.2's
+      administrative-region cap (<=20% of the block target) has to be
+      evaluated per community, so AOIs are drawn across at least four.
+    products:
+      - id: pnoa_ma
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.15, max: 0.5}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The WMS delivers image/tiff uncompressed on the wire, but the
+        # underlying PNOA MA mosaic is a lossy compressed product and the
+        # service re-renders it per request; neither the codec nor its quality
+        # is declared anywhere this route can read. Recorded as unknown+lossy
+        # rather than guessed - a rendered WMS response is never lossless.
+        compression: {codec: unknown, lossy: true}
+        licence: es_ign_ccby40@2026-07-30
+        acquisition:
+          level: tile
+          precision: month
+          provenance: wms_getfeatureinfo   # OI.MosaicElement, "Fecha (año-mes)"
+          seam_source: OI.MosaicElement
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, native ETRS89/UTM at up to 4096 px per request"
+            - "month-precision acquisition dates per mosaic element via GetFeatureInfo"
+            - "rendered mosaic of mixed 0.15/0.25/0.50 m sources; delivered pinned to 0.5 m so it never upsamples"
+            - "largest single-country pool in eu_rest, ~505,000 km2"
+        access_routes:
+          - id: ign_wms
+            rendered: true
+            verification: pending          # flipped by measure_es_pnoa.py
+            delivered_gsd_m: 0.5
+            preference: 1
+            discovery: {driver: ogc_wms_caps, endpoint: "https://www.ign.es/wms-inspire/pnoa-ma"}
+            transport:
+              driver: https
+              auth: none
+              host_pin: "www.ign.es"
+              evidence: [ev_es_pnoa_inband_01]
+            raster: {driver: wms_getmap}
+```
+
+- [ ] **Step 5: Run the registry tests**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: PASS.
+
+- [ ] **Step 6: Write the probe harness**
+
+Create `data/aerial/probe/measure_es_pnoa.py`:
+
+```python
+"""Spain PNOA MA WMS route (`es_pnoa/pnoa_ma/ign_wms`) probe.
+
+Same shape as measure_si_dof.py: module-level AOI constants, small pure
+helpers, build_record(...), run(store) -> ProbeRecord. This harness never
+reads registry.yaml; the route's registry values are restated as constants.
+
+Two things this harness does that measure_si_dof.py does not.
+
+1. It asserts NON-BLANK PIXELS explicitly. WMS 1.3.0 mandates the
+   authority's axis order in BBOX, and this endpoint answers a
+   northing-first request to a projected CRS with HTTP 200 and a pure white
+   raster of identical byte count (measured 2026-07-30: per-band std 0.0,
+   mean 255.0). A 200 proves nothing here. check_pixel_semantics already
+   fails a PERFECTLY constant band, but 1e-6 is far too weak a threshold to
+   rest a gating decision on, so blank_response_guard applies real
+   thresholds and its verdict is folded into the gating pixel_semantics
+   result rather than reported alongside it.
+2. It reads each window's own acquisition month and source resolution from a
+   SECOND layer, OI.MosaicElement, via GetFeatureInfo. That is where PNOA
+   publishes per-mosaic dates; the imagery layer carries none.
+
+    python -m data.aerial.probe.measure_es_pnoa
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import re
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+from requests.exceptions import RequestException
+
+from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery
+from data.aerial.drivers.raster.wms_getmap import WmsGetMapRaster
+from data.aerial.drivers.transport.https import HttpsTransport
+from data.aerial.probe.checks import (
+    CheckResult, check_georeferencing, check_metadata_completeness, check_native_read,
+    check_pixel_semantics, check_radiometry, check_reproducibility, check_throughput,
+)
+from data.aerial.probe.runner import ProbeRecord, ProbeStore, compute_route_probed, probe_path
+from data.aerial.types import NativeRead, NativeRequest, SourceTile
+
+SOURCE_ID = "es_pnoa"
+PRODUCT_ID = "pnoa_ma"
+ROUTE_ID = "ign_wms"
+LICENCE_REF = "es_ign_ccby40@2026-07-30"
+
+# registry.yaml es_pnoa.pnoa_ma.access_routes.ign_wms
+ENDPOINT = "https://www.ign.es/wms-inspire/pnoa-ma"
+LAYER = "OI.OrthoimageCoverage"      # measured from the live capabilities document
+MOSAIC_LAYER = "OI.MosaicElement"    # registry: acquisition.seam_source
+WMS_VERSION = "1.3.0"
+IMAGE_FORMAT = "image/tiff"          # the only listed format observed to carry a CRS
+HOST_PIN = "www.ign.es"
+
+NATIVE_GSD_MIN_M = 0.15              # registry: products.pnoa_ma.native_gsd_m.min
+NATIVE_GSD_MAX_M = 0.5               # registry: products.pnoa_ma.native_gsd_m.max
+DELIVERED_GSD_M = 0.5                # registry: access_routes.ign_wms.delivered_gsd_m
+
+# One 256 m x 256 m window per AOI (512x512 px at 0.5 m) - enough to
+# characterise the route, nothing bulk (Phase 0 ships no crops).
+WINDOW_HALF_M = 128.0
+WINDOW_PX = int(round((2 * WINDOW_HALF_M) / DELIVERED_GSD_M))
+
+# Blank-response thresholds. A blank axis-order response measures exactly
+# std 0.0 / mean 255.0 on every band; the lowest per-band std measured across
+# every real AOI probed on 2026-07-30 was 36.08 (Sevilla, blue). 5.0 sits an
+# order of magnitude below any real observation and infinitely above a blank
+# one, so it separates the two without rejecting genuinely low-contrast
+# terrain such as snow, water or bare sand.
+MIN_BAND_STD = 5.0
+MAX_BAND_MEAN = 250.0
+
+# Four AOIs in four different autonomous communities and three different UTM
+# zones. Both spreads are deliberate: design §7.2 caps any administrative
+# region at 20% of the block target, so a route proven only in Madrid would
+# not evidence the capacity this source is being added for; and Spain spans
+# EPSG:25828-25831, so a harness that only ever asked for one zone would not
+# prove the route works in the others. Values are (lat, lon, epsg).
+AOIS = {
+    "urban_madrid": (40.4168, -3.7038, 25830),        # Comunidad de Madrid
+    "urban_sevilla": (37.3891, -5.9845, 25830),       # Andalucía
+    "urban_barcelona": (41.3874, 2.1686, 25831),      # Cataluña
+    "rural_lugo": (43.0097, -7.5567, 25829),          # Galicia
+}
+
+AXIS_ORDER_TRAP_NOTE = (
+    "WMS 1.3.0 mandates the authority's axis order in BBOX. Measured directly "
+    "against this endpoint on 2026-07-30: an EPSG:25830 GetMap over Madrid "
+    "with the BBOX sent northing-first returned HTTP 200, image/tiff, with "
+    "EXACTLY the same Content-Length as the correct request (787,724 bytes) "
+    "and a pure white raster - per-band std [0.0, 0.0, 0.0], per-band mean "
+    "[255.0, 255.0, 255.0]. There is no error code, no exception document and "
+    "no size difference to notice. WmsGetMapRaster.build_getmap_url flips the "
+    "BBOX only for GEOGRAPHIC CRSs, which is correct for the ETRS89/UTM "
+    "codes this route uses, but a route that ever pinned a northing-first "
+    "projected code (e.g. EPSG:3045) would silently ingest white. This probe "
+    "therefore asserts non-blank pixels per band, not merely HTTP 200, and "
+    "folds that verdict into the gating pixel_semantics check.")
+
+MIXED_RESOLUTION_NOTE = (
+    "PNOA Maxima Actualidad is a mosaic of flights at DIFFERENT ground "
+    "resolutions - 0.15, 0.25 and 0.50 m depending on the zone and vintage. "
+    "Measured per-AOI via GetFeatureInfo on OI.MosaicElement on 2026-07-30: "
+    "Madrid 2023-07 at 0.25 m (true-ortho NO), Sevilla 2025-06 at 0.15 m "
+    "(true-ortho SI), Barcelona 2024-07 at 0.25 m (NO), Lugo 2023-08 at "
+    "0.15 m (NO). The registry therefore declares native_gsd_m as the range "
+    "[0.15, 0.5] and pins delivered_gsd_m to 0.5 - the COARSEST native value "
+    "anywhere in coverage - so no request can ever upsample. The no_upsample "
+    "check below asserts that per AOI against the resolution the service "
+    "itself reports, not against the registry.")
+
+SATELLITE_FALLBACK_NOTE = (
+    "The imagery layer's own abstract states that below roughly 1:70,000 it "
+    "serves Sentinel-2 at 10 m rather than PNOA aerial imagery, and that the "
+    "Melilla ortho-image is Pleiades Neo (c) Airbus DS. Probing at 0.5 m/px "
+    "over 256 m windows keeps every request four orders of magnitude inside "
+    "the aerial regime, and the per-AOI OI.MosaicElement response records the "
+    "resolution the service says it served - which is the check that would "
+    "catch a satellite substitution, since a 10 m mosaic element would report "
+    "10 and fail no_upsample. This is a statement about what was measured, "
+    "not a claim that every point in Spain is aerial.")
+
+
+def _aoi_bbox_native(aoi: str, half_m: float = WINDOW_HALF_M):
+    """AOI centre in its own UTM zone, as a square window. Uses rasterio.warp
+    to transform a POINT, the same convention as measure_si_dof.py (only
+    grid/resample.py resamples pixels)."""
+    from rasterio.warp import transform
+    lat, lon, epsg = AOIS[aoi]
+    xs, ys = transform("EPSG:4326", f"EPSG:{epsg}", [lon], [lat])
+    cx, cy = xs[0], ys[0]
+    return (cx - half_m, cy - half_m, cx + half_m, cy + half_m)
+
+
+def _aoi_crs(aoi: str) -> str:
+    return f"EPSG:{AOIS[aoi][2]}"
+
+
+def _window_ground_km2(half_m: float = WINDOW_HALF_M) -> float:
+    """ETRS89/UTM zones are projected CRSs whose scale factor stays within
+    ~0.04% of unity across a zone, so CRS-unit metres are ground metres to
+    well within probe tolerance."""
+    return ((2 * half_m) / 1000.0) ** 2
+
+
+def parse_mosaic_element(body: str) -> dict:
+    """Pull (date, resolution_m, true_ortho) out of a GetFeatureInfo HTML
+    response for OI.MosaicElement.
+
+    Measured shape on 2026-07-30, a ~578-byte fragment whose visible text is:
+    "Fecha (año-mes) 2023-07 | Resolución (metros) 0.25 | Ortoimagen
+    Verdadera NO". Returns {} when the response carries no mosaic element -
+    which is a real state (a point outside PNOA coverage), not an error, and
+    is reported as such rather than defaulted.
+    """
+    text = re.sub(r"[\s|]+", "|", html.unescape(re.sub(r"<[^>]+>", "|", body)))
+    m = re.search(r"Fecha\|\(año-mes\)\|([0-9]{4}-[0-9]{2})\|"
+                  r"Resolución\|\(metros\)\|([0-9.]+)\|"
+                  r"Ortoimagen\|Verdadera\|(\w+)", text)
+    if not m:
+        return {}
+    return {"date": m.group(1), "resolution_m": float(m.group(2)),
+            "true_ortho": m.group(3).upper() == "SI"}
+
+
+def _getfeatureinfo_url(bbox, crs: str) -> str:
+    params = {
+        "SERVICE": "WMS", "REQUEST": "GetFeatureInfo", "VERSION": WMS_VERSION,
+        "LAYERS": MOSAIC_LAYER, "QUERY_LAYERS": MOSAIC_LAYER, "STYLES": "",
+        "FORMAT": "image/png", "INFO_FORMAT": "text/html",
+        "WIDTH": "101", "HEIGHT": "101", "I": "50", "J": "50", "CRS": crs,
+        "BBOX": ",".join(f"{v:.6f}" for v in bbox),
+    }
+    sep = "&" if "?" in ENDPOINT else "?"
+    return f"{ENDPOINT}{sep}{urlencode(params)}"
+
+
+def blank_response_guard(read: NativeRead) -> tuple[bool, dict]:
+    """True when the response carries real imagery rather than the blank
+    white raster an axis-order mistake produces. See AXIS_ORDER_TRAP_NOTE."""
+    px = read.pixels
+    stds = [float(px[:, :, i].std()) for i in range(px.shape[2])]
+    means = [float(px[:, :, i].mean()) for i in range(px.shape[2])]
+    ok = all(s >= MIN_BAND_STD for s in stds) and all(m <= MAX_BAND_MEAN for m in means)
+    return ok, {"band_std": stds, "band_mean": means,
+                "min_band_std_threshold": MIN_BAND_STD,
+                "max_band_mean_threshold": MAX_BAND_MEAN}
+
+
+def _fetch_read(transport, aoi: str) -> NativeRead:
+    bbox = _aoi_bbox_native(aoi)
+    crs = _aoi_crs(aoi)
+    tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID, tile_id=aoi,
+                      bbox=bbox, tile_crs=crs, native_gsd_m=NATIVE_GSD_MAX_M,
+                      acquired_start=None, acquired_end=None, acquired_precision="month",
+                      href=ENDPOINT)
+    req = NativeRequest(tile=tile, bbox_native=bbox, delivered_gsd_m=DELIVERED_GSD_M,
+                        level=None)
+    reader = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION, image_format=IMAGE_FORMAT,
+                             band_order=("R", "G", "B"))  # registry: products.pnoa_ma.bands
+    return reader.read_native(req, transport=transport)
+
+
+def _reachability_check(transport) -> tuple[CheckResult, bytes]:
+    """The real GetCapabilities fetch, parsed with the real parser: a WMS can
+    answer 200 with a ServiceException document, which is not reachability."""
+    from data.aerial.drivers.discovery.ogc_caps import parse_wms_capabilities
+    url = f"{ENDPOINT}?SERVICE=WMS&REQUEST=GetCapabilities&VERSION={WMS_VERSION}"
+    try:
+        payload = transport.get(url)
+    except RequestException as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=f"HTTPS GET to {url} failed: {type(exc).__name__}: {exc}"),
+                b"")
+    try:
+        parse_wms_capabilities(payload.decode("utf-8", errors="replace"))
+    except ValueError as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=(f"HTTP succeeded ({len(payload)} bytes) but the payload "
+                                    f"is not a WMS capabilities document: {exc}")),
+                payload)
+    return (CheckResult(name="reachability", status="pass",
+                        detail=f"HTTPS GET to {url} succeeded, {len(payload)} bytes, "
+                               "parsed as WMS_Capabilities",
+                        metrics={"endpoint": url, "bytes": len(payload)}),
+            payload)
+
+
+def _discovery_check(transport) -> tuple[CheckResult, dict]:
+    disc = OgcCapsDiscovery(kind="ogc_wms_caps", endpoint=ENDPOINT, source_id=SOURCE_ID,
+                            product_id=PRODUCT_ID, transport=transport)
+    layers = disc.layers()
+    missing = [n for n in (LAYER, MOSAIC_LAYER) if n not in layers]
+    if missing:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=f"layer(s) {missing} not found among {list(layers)}",
+                            metrics={"layers": list(layers)}), layers)
+    crs = layers[LAYER].get("crs", [])
+    requested = sorted({_aoi_crs(a) for a in AOIS})
+    unadvertised = [c for c in requested if c not in crs]
+    if unadvertised:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=(f"layer {LAYER!r} does not advertise {unadvertised}; "
+                                    f"declared CRS list is {crs}"),
+                            metrics={"crs_declared_for_layer": crs}), layers)
+    return (CheckResult(
+        name="discovery", status="pass",
+        detail=(f"WMS capabilities parsed from {ENDPOINT}; imagery layer {LAYER!r} and "
+                f"seam layer {MOSAIC_LAYER!r} both present; layer CRS list {crs} covers "
+                f"every UTM zone this harness requests ({requested})"),
+        metrics={"endpoint": ENDPOINT, "layers": list(layers),
+                 "crs_declared_for_layer": crs, "crs_requested": requested}), layers)
+
+
+def _mosaic_element_for_aoi(transport, aoi: str) -> dict:
+    url = _getfeatureinfo_url(_aoi_bbox_native(aoi), _aoi_crs(aoi))
+    body = transport.get(url).decode("utf-8", errors="replace")
+    return parse_mosaic_element(body)
+
+
+def _native_checks_for_aoi(transport, aoi: str) -> tuple[list[CheckResult], dict]:
+    checks: list[CheckResult] = []
+    bbox = _aoi_bbox_native(aoi)
+    try:
+        read = _fetch_read(transport, aoi)
+    except (RequestException, ValueError) as exc:
+        detail = f"{aoi}: live GetMap failed: {type(exc).__name__}: {exc}"
+        for name in ("native_read", "pixel_semantics", "radiometry", "georeferencing"):
+            checks.append(CheckResult(name=name, status="fail", detail=detail,
+                                      metrics={"aoi": aoi}))
+        return checks, {}
+
+    nr = check_native_read(read, expect_bands=3, expect_dtype="uint8", expect_nodata=None)
+    checks.append(CheckResult(name=nr.name, status=nr.status, detail=f"{aoi}: {nr.detail}",
+                              metrics={**nr.metrics, "aoi": aoi}))
+
+    ps = check_pixel_semantics(read, expect_band_order=("R", "G", "B"))
+    blank_ok, blank_metrics = blank_response_guard(read)
+    # The blank guard is folded INTO the gating check, not reported beside it.
+    # A separate non-gating result would let a white response reach
+    # route_probed = True, which is exactly the failure this exists to stop.
+    if ps.status == "pass" and not blank_ok:
+        ps = CheckResult(
+            name="pixel_semantics", status="fail",
+            detail=(f"response is effectively blank: per-band std "
+                    f"{blank_metrics['band_std']} against a {MIN_BAND_STD} floor, "
+                    f"per-band mean {blank_metrics['band_mean']} against a "
+                    f"{MAX_BAND_MEAN} ceiling. {AXIS_ORDER_TRAP_NOTE}"),
+            metrics=blank_metrics)
+    checks.append(CheckResult(name=ps.name, status=ps.status,
+                              detail=f"{aoi}: {ps.detail or ps.metrics.get('band_std')}",
+                              metrics={**ps.metrics, **blank_metrics, "aoi": aoi,
+                                       "blank_guard_ok": blank_ok}))
+
+    rad = check_radiometry(read)
+    checks.append(CheckResult(name=rad.name, status=rad.status,
+                              detail=f"{aoi}: {rad.detail or rad.metrics.get('mean')}",
+                              metrics={**rad.metrics, "aoi": aoi}))
+
+    g = check_georeferencing(read, bbox, tol_m=DELIVERED_GSD_M)
+    crs_honoured = read.provenance.crs == _aoi_crs(aoi)
+    status = "pass" if g.status == "pass" and crs_honoured else "fail"
+    checks.append(CheckResult(
+        name="georeferencing", status=status,
+        detail=(f"{aoi}: {g.detail or 'response corners matched the requested bbox'}; "
+                f"response CRS {read.provenance.crs} "
+                f"({'matches' if crs_honoured else 'DOES NOT MATCH'} requested "
+                f"{_aoi_crs(aoi)})"),
+        metrics={**g.metrics, "aoi": aoi, "requested_crs": _aoi_crs(aoi),
+                 "response_crs": read.provenance.crs, "crs_honoured": crs_honoured}))
+
+    stats = {"aoi": aoi, "shape": list(read.pixels.shape), "crs": read.provenance.crs,
+             "measured_gsd_m": read.provenance.transform[0],
+             "band_std": blank_metrics["band_std"], "band_mean": blank_metrics["band_mean"],
+             "window": list(bbox)}
+    return checks, stats
+
+
+def build_record(run_id: str, checks: list[CheckResult], measurements: dict,
+                 verification: str = "verified_2026-07-30") -> ProbeRecord:
+    all_checks = list(checks) + [
+        CheckResult(name="axis_order_trap_note", status="skip", detail=AXIS_ORDER_TRAP_NOTE,
+                    metrics={"min_band_std_threshold": MIN_BAND_STD,
+                             "max_band_mean_threshold": MAX_BAND_MEAN}),
+        CheckResult(name="mixed_resolution_note", status="skip", detail=MIXED_RESOLUTION_NOTE,
+                    metrics=dict(measurements.get("mosaic_by_aoi", {}))),
+        CheckResult(name="satellite_fallback_note", status="skip",
+                    detail=SATELLITE_FALLBACK_NOTE, metrics={}),
+    ]
+    return ProbeRecord(
+        run_id=run_id, source_id=SOURCE_ID, product_id=PRODUCT_ID, route_id=ROUTE_ID,
+        started_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        checks=all_checks,
+        route_probed=compute_route_probed(all_checks, verification=verification))
+
+
+def run(store: ProbeStore) -> ProbeRecord:
+    run_id = "run_" + time.strftime("%Y-%m-%dT%H-%M-%SZ", time.gmtime())
+    checks: list[CheckResult] = []
+    measurements: dict = {}
+    transport = HttpsTransport(host_pin=HOST_PIN)
+
+    reach, caps = _reachability_check(transport)
+    checks.append(reach)
+    measurements["capabilities_bytes"] = len(caps)
+
+    try:
+        disc, layers = _discovery_check(transport)
+    except (RequestException, ValueError) as exc:
+        disc = CheckResult(name="discovery", status="fail",
+                           detail=f"live fetch/parse failed: {type(exc).__name__}: {exc}")
+        layers = {}
+    checks.append(disc)
+    measurements["layers"] = list(layers)
+
+    per_aoi: dict[str, dict] = {}
+    for aoi in sorted(AOIS):
+        aoi_checks, stats = _native_checks_for_aoi(transport, aoi)
+        checks.extend(aoi_checks)
+        if stats:
+            per_aoi[aoi] = stats
+    measurements["native_by_aoi"] = per_aoi
+
+    mosaic: dict[str, dict] = {}
+    for aoi in sorted(AOIS):
+        try:
+            info = _mosaic_element_for_aoi(transport, aoi)
+        except RequestException as exc:
+            info = {"error": f"{type(exc).__name__}: {exc}"}
+        mosaic[aoi] = info
+    measurements["mosaic_by_aoi"] = mosaic
+
+    resolutions = {a: i.get("resolution_m") for a, i in mosaic.items() if i.get("resolution_m")}
+    upsampling = {a: r for a, r in resolutions.items() if r > DELIVERED_GSD_M}
+    checks.append(CheckResult(
+        name="no_upsample",
+        status=("fail" if upsampling else ("pass" if resolutions else "skip")),
+        detail=(f"delivered_gsd_m={DELIVERED_GSD_M} m against the source resolution the "
+                f"service itself reports per mosaic element: {resolutions}. "
+                + ("no AOI reported a mosaic element to compare against."
+                   if not resolutions else
+                   f"UPSAMPLING at {sorted(upsampling)} - the mosaic is coarser than the "
+                   "delivered pixel size there." if upsampling else
+                   "every probed window is served from a source at least as fine as the "
+                   "delivered pixel size. " + MIXED_RESOLUTION_NOTE)),
+        metrics={"by_aoi": resolutions, "delivered_gsd_m": DELIVERED_GSD_M,
+                 "native_gsd_m": [NATIVE_GSD_MIN_M, NATIVE_GSD_MAX_M]}))
+
+    dates = {a: i.get("date") for a, i in mosaic.items() if i.get("date")}
+    checks.append(CheckResult(
+        name="acquisition_precision_note",
+        status="pass" if len(dates) == len(AOIS) else "fail",
+        detail=(f"OI.MosaicElement returned a 'Fecha (año-mes)' for {len(dates)}/{len(AOIS)} "
+                f"AOIs: {dates}. Precision is MONTH, not day: the service publishes the "
+                "mosaic element's year-month only, so parent §8 season labelling is "
+                "supportable but an exact flight day is not, and any crop whose month "
+                "straddles a season boundary must be labelled 'unknown' by "
+                "data/aerial/acquisition.py rather than assigned."),
+        metrics={"by_aoi": dates}))
+
+    ref = sorted(per_aoi)[0] if per_aoi else None
+    current_hash = None
+    if ref is not None:
+        url = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION,
+                              image_format=IMAGE_FORMAT).build_getmap_url(
+            ENDPOINT, LAYER, _aoi_bbox_native(ref), WINDOW_PX, WINDOW_PX,
+            _aoi_crs(ref), WMS_VERSION, IMAGE_FORMAT)
+        try:
+            t0 = time.monotonic()
+            blob = transport.get(url)
+            elapsed = time.monotonic() - t0
+            current_hash = hashlib.sha256(blob).hexdigest()
+            tp = check_throughput(bytes_moved=len(blob), seconds=elapsed,
+                                  km2=_window_ground_km2())
+            checks.append(CheckResult(
+                name=tp.name, status=tp.status,
+                detail=(f"single {WINDOW_PX}x{WINDOW_PX} GetMap for {ref}: {len(blob)} bytes "
+                        f"in {elapsed:.3f} s. km2_per_hour uses ONE probe window's ground "
+                        f"area ({_window_ground_km2():.6f} km^2), not a bulk ingest rate."),
+                metrics={**tp.metrics, "url_len": len(url)}))
+        except RequestException as exc:
+            checks.append(CheckResult(name="throughput", status="fail",
+                                      detail=f"live fetch failed: {exc}"))
+    else:
+        checks.append(CheckResult(name="throughput", status="fail",
+                                  detail="no successful read to time"))
+
+    previous = None
+    try:
+        previous = store.latest(SOURCE_ID, PRODUCT_ID, ROUTE_ID)
+    except Exception:
+        previous = None
+    previous_hash = previous_run_id = None
+    if previous is not None:
+        prev = next((c for c in previous.checks if c.name == "reproducibility"), None)
+        if prev is not None:
+            previous_hash = prev.metrics.get("current_hash")
+            previous_run_id = previous.run_id
+    if current_hash is not None:
+        checks.append(check_reproducibility(current_hash, previous_hash, previous_run_id))
+    else:
+        checks.append(CheckResult(name="reproducibility", status="fail",
+                                  detail="no successful fetch produced a hash to compare"))
+
+    meta_tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID,
+                           tile_id="probe_metadata", bbox=_aoi_bbox_native("urban_madrid"),
+                           tile_crs=_aoi_crs("urban_madrid"), native_gsd_m=NATIVE_GSD_MAX_M,
+                           acquired_start=None, acquired_end=None,
+                           acquired_precision="month", href=ENDPOINT)
+    mc = check_metadata_completeness(meta_tile, external_date_table=True)
+    checks.append(CheckResult(
+        name=mc.name, status=mc.status,
+        detail=((mc.detail + " ") if mc.detail else "")
+               + "Dates for this route come from a SECOND layer on the same service, "
+                 "OI.MosaicElement, queried per window with GetFeatureInfo - recorded in "
+                 "the registry as acquisition.seam_source. The imagery layer itself "
+                 "declares no time dimension and no per-tile date.",
+        metrics={**mc.metrics, "seam_source": MOSAIC_LAYER}))
+
+    record = build_record(run_id=run_id, checks=checks, measurements=measurements,
+                          verification="verified_2026-07-30")
+    store.write(record)
+    return record
+
+
+def main() -> None:
+    store = ProbeStore(Path("data/aerial/sources/probes"))
+    record = run(store)
+    path = probe_path(store.root, record.source_id, record.product_id, record.route_id,
+                      record.run_id)
+    print(f"wrote {path}")
+    print(f"route_probed={record.route_probed}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 7: Write the offline harness tests**
+
+Create `data/aerial/tests/test_measure_es_pnoa.py`:
+
+```python
+"""Offline tests for the Spain PNOA probe harness. Network stubbed.
+
+    python -m pytest data/aerial/tests/test_measure_es_pnoa.py -v
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from data.aerial.probe import measure_es_pnoa as m
+from data.aerial.probe.checks import CheckResult, GATING_CHECKS
+from data.aerial.probe.runner import ProbeStore
+from data.aerial.types import NativeRead, Provenance, Radiometry
+
+FEATURE_INFO_HTML = (
+    "<html><body><b>Información PNOA</b><table>"
+    "<tr><td>Fecha (año-mes)</td><td>2023-07</td></tr>"
+    "<tr><td>Resolución (metros)</td><td>0.25</td></tr>"
+    "<tr><td>Ortoimagen Verdadera</td><td>NO</td></tr>"
+    "</table></body></html>")
+
+
+def _read(bbox, crs="EPSG:25830", fill=None):
+    rng = np.random.default_rng(11)
+    px = (rng.integers(40, 200, (64, 64, 3), dtype=np.uint8) if fill is None
+          else np.full((64, 64, 3), fill, np.uint8))
+    xmin, ymin, xmax, ymax = bbox
+    prov = Provenance(source_id=m.SOURCE_ID, product_id=m.PRODUCT_ID, route_id="wms_getmap",
+                      tile_id="t", native_window=(0, 0, 64, 64), level=None,
+                      transform=((xmax - xmin) / 64, 0.0, xmin, 0.0, -(ymax - ymin) / 64, ymax),
+                      crs=crs, source_file_sha256=None, licence_ref="",
+                      route_rendered=True, delivered_gsd_m=m.DELIVERED_GSD_M)
+    rad = Radiometry(dtype="uint8", bit_depth=8, nodata=None, band_order=("R", "G", "B"),
+                     colour_space="sRGB", scale=(1.0,) * 3, offset=(0.0,) * 3, codec="wms")
+    return NativeRead(pixels=px, valid=np.ones((64, 64), bool), radiometry=rad,
+                      provenance=prov)
+
+
+def test_parse_mosaic_element_reads_date_resolution_and_true_ortho_flag():
+    got = m.parse_mosaic_element(FEATURE_INFO_HTML)
+    assert got == {"date": "2023-07", "resolution_m": 0.25, "true_ortho": False}
+
+
+def test_parse_mosaic_element_returns_empty_rather_than_defaulting():
+    """A point outside PNOA coverage is a real state. Returning {} lets the
+    caller report 'no mosaic element' instead of inventing a date."""
+    assert m.parse_mosaic_element("<html><body>Sin resultados</body></html>") == {}
+
+
+def test_aois_span_at_least_four_communities_and_three_utm_zones():
+    """Design §7.2 caps any administrative region at 20% of the block target,
+    so a route proven only in one community does not evidence its capacity."""
+    assert len(m.AOIS) >= 4
+    assert len({epsg for _, _, epsg in m.AOIS.values()}) >= 3
+
+
+def test_each_aoi_is_requested_in_its_own_utm_zone():
+    for aoi, (lat, lon, epsg) in m.AOIS.items():
+        assert m._aoi_crs(aoi) == f"EPSG:{epsg}"
+        xmin, ymin, xmax, ymax = m._aoi_bbox_native(aoi)
+        # ETRS89/UTM eastings sit in the 100 km-800 km band inside a zone; a
+        # point transformed into the WRONG zone lands far outside it.
+        assert 100_000 < xmin < 900_000, aoi
+        assert xmax - xmin == pytest.approx(2 * m.WINDOW_HALF_M)
+
+
+def test_blank_response_guard_rejects_the_axis_order_white_raster():
+    ok, metrics = m.blank_response_guard(_read((0.0, 0.0, 32.0, 32.0), fill=255))
+    assert ok is False
+    assert metrics["band_std"] == [0.0, 0.0, 0.0]
+    assert metrics["band_mean"] == [255.0, 255.0, 255.0]
+
+
+def test_blank_response_guard_accepts_real_imagery():
+    ok, _ = m.blank_response_guard(_read((0.0, 0.0, 32.0, 32.0)))
+    assert ok is True
+
+
+def test_a_blank_response_fails_the_GATING_pixel_semantics_check(monkeypatch):
+    """The whole point: an HTTP 200 white raster must not reach
+    route_probed. It has to fail a check that GATING_CHECKS contains."""
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi), fill=255))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_madrid")
+    by = {c.name: c for c in checks}
+    assert by["pixel_semantics"].status == "fail"
+    assert "pixel_semantics" in GATING_CHECKS
+    assert "effectively blank" in by["pixel_semantics"].detail
+
+
+def test_a_wrong_response_crs_fails_georeferencing(monkeypatch):
+    """A server that quietly reprojects to Web Mercator would still return a
+    plausible image; the CRS check is what catches it."""
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi), crs="EPSG:3857"))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_madrid")
+    by = {c.name: c for c in checks}
+    assert by["georeferencing"].status == "fail"
+    assert "DOES NOT MATCH" in by["georeferencing"].detail
+
+
+def test_no_upsample_fails_when_the_mosaic_is_coarser_than_delivered(monkeypatch, tmp_path):
+    rec = _run_with_stubs(monkeypatch, tmp_path, resolution_m=10.0)
+    by = {c.name: c for c in rec.checks}
+    assert by["no_upsample"].status == "fail"
+    assert "UPSAMPLING" in by["no_upsample"].detail
+    assert rec.route_probed is True   # no_upsample is not a GATING check
+
+
+def test_no_upsample_passes_on_the_measured_resolutions(monkeypatch, tmp_path):
+    rec = _run_with_stubs(monkeypatch, tmp_path, resolution_m=0.25)
+    by = {c.name: c for c in rec.checks}
+    assert by["no_upsample"].status == "pass"
+
+
+def test_record_carries_the_three_measured_notes_verbatim():
+    rec = m.build_record("run_x", [], {})
+    names = {c.name: c for c in rec.checks}
+    assert names["axis_order_trap_note"].detail == m.AXIS_ORDER_TRAP_NOTE
+    assert "787,724 bytes" in m.AXIS_ORDER_TRAP_NOTE
+    assert names["mixed_resolution_note"].detail == m.MIXED_RESOLUTION_NOTE
+    assert "0.15, 0.25 and 0.50 m" in m.MIXED_RESOLUTION_NOTE
+    assert names["satellite_fallback_note"].detail == m.SATELLITE_FALLBACK_NOTE
+
+
+def test_route_probed_requires_every_gating_check():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}).route_probed is True
+    partial = [CheckResult(name=n, status="pass") for n in GATING_CHECKS[:-1]]
+    assert m.build_record("r", partial, {}).route_probed is False
+
+
+def test_pending_verification_can_never_reach_route_probed():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}, verification="pending").route_probed is False
+
+
+def _run_with_stubs(monkeypatch, tmp_path, *, resolution_m: float):
+    caps = ('<?xml version="1.0"?><WMS_Capabilities xmlns="http://www.opengis.net/wms" '
+            'version="1.3.0"><Capability><Layer><Layer><Name>OI.OrthoimageCoverage</Name>'
+            '<Title>Ortoimagen</Title><CRS>EPSG:25829</CRS><CRS>EPSG:25830</CRS>'
+            '<CRS>EPSG:25831</CRS></Layer><Layer><Name>OI.MosaicElement</Name>'
+            '<Title>Mosaico</Title><CRS>EPSG:25830</CRS></Layer></Layer></Capability>'
+            '</WMS_Capabilities>').encode()
+    info = FEATURE_INFO_HTML.replace("0.25", str(resolution_m)).encode()
+
+    class T:
+        def __init__(self, host_pin=None):
+            self.host_pin = host_pin
+
+        def get(self, href, *, byte_range=None, timeout=60.0):
+            if "GetCapabilities" in href:
+                return caps
+            if "GetFeatureInfo" in href:
+                return info
+            return b"\x00" * 4096
+
+    monkeypatch.setattr(m, "HttpsTransport", T)
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi),
+                                                     crs=m._aoi_crs(aoi)))
+    return m.run(ProbeStore(tmp_path))
+
+
+def test_run_writes_a_record_with_no_credential_in_any_request(monkeypatch, tmp_path):
+    seen: list[str] = []
+    caps = ('<?xml version="1.0"?><WMS_Capabilities xmlns="http://www.opengis.net/wms" '
+            'version="1.3.0"><Capability><Layer><Layer><Name>OI.OrthoimageCoverage</Name>'
+            '<Title>Ortoimagen</Title><CRS>EPSG:25829</CRS><CRS>EPSG:25830</CRS>'
+            '<CRS>EPSG:25831</CRS></Layer><Layer><Name>OI.MosaicElement</Name>'
+            '<Title>Mosaico</Title><CRS>EPSG:25830</CRS></Layer></Layer></Capability>'
+            '</WMS_Capabilities>').encode()
+
+    class T:
+        def __init__(self, host_pin=None):
+            self.host_pin = host_pin
+
+        def get(self, href, *, byte_range=None, timeout=60.0):
+            seen.append(href)
+            if "GetCapabilities" in href:
+                return caps
+            if "GetFeatureInfo" in href:
+                return FEATURE_INFO_HTML.encode()
+            return b"\x00" * 4096
+
+    monkeypatch.setattr(m, "HttpsTransport", T)
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi),
+                                                     crs=m._aoi_crs(aoi)))
+    rec = m.run(ProbeStore(tmp_path))
+    assert rec.route_probed is True
+    assert seen
+    for href in seen:
+        low = href.lower()
+        assert "key=" not in low and "token=" not in low and "apikey" not in low
+```
+
+- [ ] **Step 8: Run the harness tests**
+
+Run: `python -m pytest data/aerial/tests/test_measure_es_pnoa.py -q`
+Expected: PASS (14).
+
+- [ ] **Step 9: Run the live probe**
+
+Run: `python -m data.aerial.probe.measure_es_pnoa`
+Expected: `route_probed=True`. If it is `False`, read the failing check and stop; do not
+flip the registry. In particular, a `pixel_semantics` failure reading `effectively blank`
+means the BBOX axis order is wrong for the CRS being requested — fix the request, never
+the threshold.
+
+- [ ] **Step 10: Flip to verified and assert release-readiness**
+
+Set `verification: verified_2026-07-30` on `ign_wms`. Append to
+`data/aerial/tests/test_registry_data.py`:
+
+```python
+def test_pnoa_is_release_ready_and_is_eu_rests_second_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert next(r for r in prod.access_routes
+                if r.id == "ign_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, es, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    assert {"de_niedersachsen", "es_pnoa"} <= eu
+```
+
+- [ ] **Step 11: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: PASS.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add data/aerial/sources/registry.yaml \
+        data/aerial/sources/licences/es_ign_ccby40@2026-07-30.txt \
+        data/aerial/sources/licences/es_ign_ccby40@2026-07-30.json \
+        data/aerial/sources/evidence/ev_es_ign_ccby_01.json \
+        data/aerial/sources/evidence/ev_es_pnoa_inband_01.json \
+        data/aerial/sources/probes/es_pnoa \
+        data/aerial/probe/measure_es_pnoa.py \
+        data/aerial/tests/test_measure_es_pnoa.py \
+        data/aerial/tests/test_registry_data.py
+git commit -m "aerial/eu_rest: Spain PNOA MA WMS route, probed
+
+eu_rest targets 15,000 crops and Niedersachsen alone yields capacity
+5,712 under the anti-dominance caps (design §7.3). PNOA adds ~505,000
+km2 of CC-BY-4.0 national coverage over a keyless WMS serving natively
+in ETRS89/UTM, capped by the 50% provider rule at 7,500.
+
+No new driver code: wms_getmap and ogc_wms_caps already exist.
+
+Three things recorded from measurement rather than assumption. The WMS
+1.3.0 axis-order trap is live on this endpoint - a northing-first BBOX to
+a projected CRS returns HTTP 200 with a pure white raster of identical
+byte count - so the probe asserts non-blank pixels per band and folds
+that verdict into the GATING pixel_semantics check rather than reporting
+it alongside. PNOA MA is a mixed-resolution mosaic (0.15/0.25/0.50 m
+measured across four AOIs), so native_gsd_m is a range and
+delivered_gsd_m is pinned to the coarsest value, 0.5 m, which makes
+upsampling impossible. And dates come from a second layer,
+OI.MosaicElement, at month precision, recorded as acquisition.seam_source
+so a later stage can re-derive them instead of guessing.
+
+Licence archived from the CNIG instrument plus the live in-band
+declaration. Crops are an 'obra derivada', so clause 4's derived-work
+attribution form applies, not the plain product form.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 11: Netherlands PDOK Luchtfoto — `eu_rest`'s third provider, on a native RD tile matrix
+
+`eu_rest` targets 15,000 crops. Niedersachsen yields 5,712 and PNOA is clipped by the 50%
+provider cap at 7,500, so two providers reach 13,212 — short. PDOK adds
+`min(floor(41500/100) × 12, 7500) = 4,980`, taking the block to 18,192 against a 15,000
+target (design §7.3). It is keyless, multi-year (2016–2026 archived vintages) and, unlike
+France's `data.geopf.fr` ortho layers or Luxembourg's WMTS, it is **not a Web-Mercator-only
+trap**: the service publishes a real EPSG:28992 (Amersfoort / RD New) tile matrix set.
+
+**The service offers the native matrix; our driver could not use it.** `WmtsTileRaster`
+hard-codes Web Mercator — `EARTH_CIRCUMFERENCE`, `ORIGIN`, and `crs="EPSG:3857"` written
+straight into `Provenance`. Pointing it at PDOK unchanged would compute tile indices on the
+wrong grid and stamp every read `EPSG:3857`. This task therefore makes the tile-grid
+geometry a *parameter* before adding the source. That is an **additive** change: the
+existing constructor signature, the existing `tile_range_for_bbox` and the existing
+basemap.at route all keep their exact current behaviour, and a test asserts the two code
+paths agree on the Web Mercator grid.
+
+**Files:**
+- Modify: `data/aerial/drivers/raster/wmts_tile.py`
+- Modify: `data/aerial/tests/test_raster_wmts.py`
+- Create: `data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt`, `...json`
+- Create: `data/aerial/sources/evidence/ev_nl_pdok_ccby_01.json`, `ev_nl_pdok_keyless_01.json`
+- Create: `data/aerial/probe/measure_nl_pdok.py`
+- Create: `data/aerial/tests/test_measure_nl_pdok.py`
+- Modify: `data/aerial/sources/registry.yaml`
+- Modify: `data/aerial/tests/test_registry_data.py`
+
+**Interfaces:**
+- Consumes: `OgcCapsDiscovery(kind, endpoint, source_id, product_id, transport)` and its
+  `layers()` / `tile_matrix_levels(tms_id)`; `HttpsTransport`; the `check_*` functions;
+  `ProbeRecord`/`ProbeStore`/`compute_route_probed`/`probe_path`; the existing
+  `ev_pdok_nobulk_01` evidence record (already on disk — do **not** re-create it).
+- Produces:
+  - in `data.aerial.drivers.raster.wmts_tile`: `TileMatrix(crs, origin_x, origin_y,
+    resolution, tile_size=256)` (frozen dataclass), `matrix_from_scale_denominator(crs,
+    origin_x, origin_y, scale_denominator, tile_size=256) -> TileMatrix`,
+    `tile_range_for_matrix(bbox, matrix) -> tuple[int, int, int, int]`,
+    `OGC_PIXEL_SIZE_M = 0.00028`, and a new keyword-only `matrix: TileMatrix | None = None`
+    on `WmtsTileRaster.__init__`.
+  - registry source `nl_pdok` (block `eu_rest`) with product `ortho25` and route
+    `pdok_wmts_rd`; licence `nl_beeldmateriaal_ccby40`; module
+    `data.aerial.probe.measure_nl_pdok` exporting `AOIS`, `SOURCE_ID`, `PRODUCT_ID`,
+    `ROUTE_ID`, `CAPS_URL`, `LAYER`, `TMS_ID`, `LEVEL`, `RD_MATRIX`, `TEMPLATE`,
+    `NATIVE_GSD_M`, `DELIVERED_GSD_M`, `MIN_BAND_STD`, `MAX_BAND_MEAN`,
+    `NATIVE_MATRIX_NOTE`, `NO_UPSAMPLE_LEVEL_NOTE`, `VINTAGE_PINNING_NOTE`,
+    `blank_response_guard`, `build_record`, `run`, `main`.
+
+#### Live measurements this task is built on (2026-07-30, this environment)
+
+| Measurement | Value |
+|---|---|
+| `GET https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities` | HTTP 200, 91,360 B, `application/xml` |
+| `<ows:Fees>` / `<ows:AccessConstraints>` | `none` / `none` |
+| TileMatrixSets declared | `EPSG:28992` (20 levels), `EPSG:3857` (22), `EPSG:4258` (20), `EPSG:4326` (20), `EPSG:25831` (20), `EPSG:25832` (20), `OGC:1.0:GoogleMapsCompatible` (22) |
+| `EPSG:28992` set | `<ows:SupportedCRS>EPSG:28992`, every level `TopLeftCorner = -285401.92 903401.92`, `TileWidth/Height = 256`, scale denominators halving from 12,288,000 (level `00`) to 23.4375 (level `19`) |
+| Level `13` | scaleDenominator 1500.0 → `1500.0 × 0.00028 = 0.42` m/px, MatrixWidth/Height 8192 |
+| Level `14` | scaleDenominator 750.0 → 0.21 m/px |
+| Layers | `Actueel_orthoHR`, `Actueel_ortho25`, and year-pinned `2016_ortho25` … `2026_orthoHR`; **every** layer links **all seven** tile matrix sets, including `EPSG:28992` |
+| ResourceURL template | `https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/{Layer}/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.jpeg`, format `image/jpeg` |
+| Live `2024_ortho25` / `EPSG:28992` / `13` tiles | Amsterdam col 3789 row 3875 → 200, `image/jpeg`, 16,067 B, 256×256, std `[44.96, 38.53, 34.61]`; Rotterdam → 11,043 B, std `[33.25, 25.38, 20.41]`; Groningen → 16,229 B, std `[36.80, 34.89, 33.98]`; Veluwe forest → 8,965 B, std `[14.81, 12.90, 9.10]` |
+| ISO 19115 record for the 25 cm open dataset, `https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566` | HTTP 200, 46,125 B, title `Luchtfoto Beeldmateriaal 2025 25cm RGB open data` |
+| Its `gmd:MD_LegalConstraints` | `<gmx:Anchor xlink:href="http://creativecommons.org/licenses/by/4.0/deed.nl">Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>` |
+
+**The licence is CC BY 4.0 with mandatory attribution, not CC0.** `.superpowers/research/eu-sources.md`
+records PDOK as "public domain / CC0-equivalent" on the strength of `<ows:Fees>none` and
+`<ows:AccessConstraints>none` in the capabilities. Those two fields are exactly the kind of
+weak evidence Global Constraints forbids resting an `allow` on: they say the *service* is
+free to call, not that the *data* is public domain. The authoritative ISO 19115 record that
+the capabilities themselves link to says `Naamsvermelding verplicht, Beeldmateriaal.nl`
+("attribution mandatory") anchored to the CC BY 4.0 deed. The registry follows the metadata
+record; the research file's characterisation is wrong and this task's registry note says so.
+
+- [ ] **Step 1: Write the failing driver tests**
+
+Append to `data/aerial/tests/test_raster_wmts.py`:
+
+```python
+# --- Wave A, Task 11: non-Mercator tile matrix sets ---------------------------
+
+from data.aerial.drivers.raster.wmts_tile import (  # noqa: E402
+    EARTH_CIRCUMFERENCE, ORIGIN, OGC_PIXEL_SIZE_M, TileMatrix,
+    matrix_from_scale_denominator, tile_range_for_bbox, tile_range_for_matrix,
+)
+
+# The EPSG:28992 (Amersfoort / RD New) matrix PDOK publishes, read from the
+# live capabilities on 2026-07-30: every level shares TopLeftCorner
+# "-285401.92 903401.92" and 256x256 tiles; level 13's scaleDenominator is
+# 1500.0.
+RD_LEVEL_13 = matrix_from_scale_denominator(
+    "EPSG:28992", -285401.92, 903401.92, 1500.0)
+
+
+def test_ogc_pixel_size_turns_a_scale_denominator_into_metres_per_pixel():
+    """OGC 07-057r7 fixes the standardised rendering pixel at 0.28 mm, which
+    is the only reason 1500.0 means 0.42 m/px. Hard-coding 0.42 would hide
+    that; deriving it means the other 19 levels come out right too."""
+    assert OGC_PIXEL_SIZE_M == 0.00028
+    assert RD_LEVEL_13.resolution == pytest.approx(0.42)
+    assert RD_LEVEL_13.crs == "EPSG:28992"
+    assert RD_LEVEL_13.tile_size == 256
+    assert matrix_from_scale_denominator(
+        "EPSG:28992", -285401.92, 903401.92, 750.0).resolution == pytest.approx(0.21)
+
+
+def test_tile_range_for_matrix_reproduces_the_web_mercator_path_exactly():
+    """The generalisation must not change basemap.at's behaviour. Web
+    Mercator is just the matrix with origin (-ORIGIN, +ORIGIN) and
+    resolution span/tile_size, so both paths must agree everywhere."""
+    for z in (10, 15, 17, 19, 20):
+        span = EARTH_CIRCUMFERENCE / 2 ** z
+        merc = TileMatrix(crs="EPSG:3857", origin_x=-ORIGIN, origin_y=ORIGIN,
+                          resolution=span / 256, tile_size=256)
+        for bbox in ((1_800_000.0, 6_100_000.0, 1_800_500.0, 6_100_500.0),
+                     (-100.0, -100.0, 100.0, 100.0),
+                     (1_820_000.0, 6_140_000.0, 1_821_000.0, 6_141_000.0)):
+            assert tile_range_for_matrix(bbox, merc) == tile_range_for_bbox(bbox, z)
+
+
+def test_tile_range_for_matrix_indexes_the_rd_grid_from_its_own_origin():
+    """Amsterdam, RD (122096.8, 486744.9), level 13. Hand-computed from the
+    published origin: col = floor((x + 285401.92) / (256*0.42)) = 3789,
+    row = floor((903401.92 - y) / (256*0.42)) = 3875 - the indices that
+    returned a real 16,067-byte JPEG from the live service."""
+    x, y = 122096.8, 486744.9
+    x0, y0, x1, y1 = tile_range_for_matrix((x, y, x + 1.0, y + 1.0), RD_LEVEL_13)
+    assert (x0, y0) == (3789, 3875)
+    assert (x1, y1) == (3789, 3875)
+
+
+def test_a_matrix_read_stamps_the_matrix_crs_not_web_mercator():
+    """The bug this prevents: an EPSG:28992 route whose every Provenance
+    says EPSG:3857, which would silently corrupt every downstream re-fetch
+    and every crop footprint."""
+    import numpy as np
+    from data.aerial.types import SourceTile
+    from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
+    from data.aerial.types import NativeRequest
+    import io
+    from PIL import Image
+
+    class T:
+        def get(self, href, *, byte_range=None, timeout=60.0):
+            buf = io.BytesIO()
+            Image.fromarray(np.full((256, 256, 3), 90, np.uint8)).save(buf, format="JPEG")
+            return buf.getvalue()
+
+    span = RD_LEVEL_13.tile_size * RD_LEVEL_13.resolution
+    xmin = -285401.92 + 3789 * span
+    ymax = 903401.92 - 3875 * span
+    tile = SourceTile(source_id="nl_pdok", product_id="ortho25", tile_id="t",
+                      bbox=(xmin, ymax - span, xmin + span, ymax), tile_crs="EPSG:28992",
+                      native_gsd_m=0.25, acquired_start=None, acquired_end=None,
+                      acquired_precision="year", href="https://example.invalid/x")
+    reader = WmtsTileRaster(
+        template=("https://example.invalid/{TileMatrixSet}/{TileMatrix}/"
+                  "{TileCol}/{TileRow}.jpeg"),
+        level=13, tms="EPSG:28992", matrix=RD_LEVEL_13, band_order=("R", "G", "B"))
+    read = reader.read_native(
+        NativeRequest(tile=tile, bbox_native=tile.bbox, delivered_gsd_m=0.42, level=None),
+        transport=T())
+    assert read.provenance.crs == "EPSG:28992"
+    assert read.provenance.transform[0] == pytest.approx(0.42)
+    assert read.provenance.transform[2] == pytest.approx(xmin)
+    assert read.provenance.transform[5] == pytest.approx(ymax)
+
+
+def test_a_matrix_read_refuses_a_level_that_is_not_the_matrixs_level():
+    """`req.level` overrides `self.level` on the Mercator path, where every
+    level is derivable. With an explicit matrix that would fetch level N's
+    tiles and georeference them with level M's resolution. Refuse it."""
+    from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
+    from data.aerial.types import NativeRequest, SourceTile
+    tile = SourceTile(source_id="nl_pdok", product_id="ortho25", tile_id="t",
+                      bbox=(0.0, 0.0, 1.0, 1.0), tile_crs="EPSG:28992", native_gsd_m=0.25,
+                      acquired_start=None, acquired_end=None, acquired_precision="year",
+                      href="https://example.invalid/x")
+    reader = WmtsTileRaster(template="https://example.invalid/{TileMatrix}.jpeg",
+                            level=13, tms="EPSG:28992", matrix=RD_LEVEL_13)
+    with pytest.raises(ValueError, match="matrix is pinned to level 13"):
+        reader.read_native(
+            NativeRequest(tile=tile, bbox_native=tile.bbox, delivered_gsd_m=0.42, level=14),
+            transport=object())
+```
+
+- [ ] **Step 2: Run the driver tests to verify they fail**
+
+Run: `python -m pytest data/aerial/tests/test_raster_wmts.py -q`
+Expected: FAIL — `ImportError: cannot import name 'TileMatrix'`.
+
+- [ ] **Step 3: Generalise the WMTS driver**
+
+Edit `data/aerial/drivers/raster/wmts_tile.py`. Replace the module docstring's first
+paragraph and add the matrix machinery above `WmtsTileRaster`:
+
+```python
+"""WMTS tile mosaic raster driver.
+
+Two tile grids are supported. The default is the Web Mercator pyramid
+basemap.at serves, whose geometry is derivable from the level alone. The
+second is any tile matrix set the service publishes explicitly - PDOK's
+EPSG:28992 (Amersfoort / RD New) set, for instance - passed in as a
+`TileMatrix` read from the capabilities document. The Mercator path is the
+matrix path with a particular origin and resolution, and a test asserts the
+two agree, so adding the second grid did not fork the first.
+
+Every read is flagged route_rendered so those crops stay ablatable; the flag
+is metadata and does not by itself demote the route (design §8.5).
+"""
+from __future__ import annotations
+
+import io
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image
+
+from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
+
+EARTH_CIRCUMFERENCE = 2 * math.pi * 6378137.0
+ORIGIN = EARTH_CIRCUMFERENCE / 2.0  # 20037508.342789244
+
+# OGC 07-057r7 §6.1 fixes the standardised rendering pixel at 0.28 mm. It is
+# the only thing that turns a capabilities scaleDenominator into metres per
+# pixel, so it is named rather than folded into a magic constant.
+OGC_PIXEL_SIZE_M = 0.00028
+
+
+@dataclass(frozen=True)
+class TileMatrix:
+    """One level of a WMTS TileMatrixSet, exactly as the capabilities declare it.
+
+    `origin_x`/`origin_y` are the level's TopLeftCorner in the matrix set's
+    own CRS (x east, y north), and `resolution` is CRS units per pixel.
+    """
+    crs: str
+    origin_x: float
+    origin_y: float
+    resolution: float
+    tile_size: int = 256
+
+
+def matrix_from_scale_denominator(crs: str, origin_x: float, origin_y: float,
+                                  scale_denominator: float,
+                                  tile_size: int = 256) -> TileMatrix:
+    return TileMatrix(crs=crs, origin_x=origin_x, origin_y=origin_y,
+                      resolution=scale_denominator * OGC_PIXEL_SIZE_M,
+                      tile_size=tile_size)
+
+
+def tile_range_for_matrix(
+    bbox: tuple[float, float, float, float], matrix: TileMatrix
+) -> tuple[int, int, int, int]:
+    # Known property, not a bug: when a bbox edge lands exactly on a tile grid
+    # line, floor() on that edge resolves to the next tile index, so a bbox
+    # that is conceptually exactly N tiles wide/tall can return an N+1 range.
+    # This errs toward over-fetch, never toward dropping coverage.
+    xmin, ymin, xmax, ymax = bbox
+    span = matrix.tile_size * matrix.resolution
+    x0 = int((xmin - matrix.origin_x) / span)
+    x1 = int((xmax - matrix.origin_x) / span)
+    y0 = int((matrix.origin_y - ymax) / span)
+    y1 = int((matrix.origin_y - ymin) / span)
+    return x0, y0, x1, y1
+
+
+def webmercator_matrix(z: int, tile_size: int = 256) -> TileMatrix:
+    span = EARTH_CIRCUMFERENCE / 2 ** z
+    return TileMatrix(crs="EPSG:3857", origin_x=-ORIGIN, origin_y=ORIGIN,
+                      resolution=span / tile_size, tile_size=tile_size)
+```
+
+Keep `webmercator_tile_xy` and `webmercator_ground_res` exactly as they are, and re-express
+`tile_range_for_bbox` through the shared helper so the two paths cannot drift:
+
+```python
+def tile_range_for_bbox(
+    bbox_3857: tuple[float, float, float, float], z: int, tile_size: int = 256
+) -> tuple[int, int, int, int]:
+    """Web Mercator tile range. Kept as the module's public entry point for
+    the Mercator pyramid (measure_austria.py imports it by name); the maths
+    now lives in tile_range_for_matrix so there is exactly one
+    implementation."""
+    return tile_range_for_matrix(bbox_3857, webmercator_matrix(z, tile_size))
+```
+
+Then thread the matrix through `WmtsTileRaster`. Add the parameter, and replace the two
+geometry blocks in `read_native`:
+
+```python
+    def __init__(self, template: str = "", level: int = 19, tile_size: int = 256,
+                 style: str = "normal", tms: str = "google3857",
+                 licence_ref: str = "",
+                 band_order: tuple[str, ...] = ("R", "G", "B"),
+                 matrix: TileMatrix | None = None) -> None:
+        # band_order is the PRODUCT's declared band list, threaded in by
+        # drivers.registry.raster_for_route. A rendered tile cache is RGB in
+        # practice, but hard-coding that here is the same positional-inference
+        # mistake that made a 4-band WMS response report near-infrared.
+        # licence_ref default "" means "not recorded" for this route — callers
+        # must not read an empty value as evidence of a valid licence ref.
+        # matrix=None keeps the Web Mercator pyramid basemap.at uses, whose
+        # geometry is derivable from the level alone. A non-Mercator matrix
+        # set is not derivable, so it is passed in from the capabilities.
+        self.band_order = tuple(band_order)
+        self.template = template
+        self.level = level
+        self.tile_size = tile_size
+        self.style = style
+        self.tms = tms
+        self.licence_ref = licence_ref
+        self.matrix = matrix
+```
+
+```python
+    def read_native(self, req: NativeRequest, *, transport) -> NativeRead:
+        if self.matrix is not None:
+            if req.level is not None and req.level != self.level:
+                raise ValueError(
+                    f"matrix is pinned to level {self.level} at "
+                    f"{self.matrix.resolution} {self.matrix.crs} units/px; a request for "
+                    f"level {req.level} would fetch that level's tiles and georeference "
+                    f"them with this level's resolution")
+            z = self.level
+            matrix = self.matrix
+        else:
+            z = req.level if req.level is not None else self.level
+            matrix = webmercator_matrix(z, self.tile_size)
+
+        x0, y0, x1, y1 = tile_range_for_matrix(req.bbox_native, matrix)
+        cols, rows = x1 - x0 + 1, y1 - y0 + 1
+        canvas = np.zeros((rows * matrix.tile_size, cols * matrix.tile_size, 3), np.uint8)
+        valid = np.zeros(canvas.shape[:2], bool)
+
+        for j, y in enumerate(range(y0, y1 + 1)):
+            for i, x in enumerate(range(x0, x1 + 1)):
+                blob = transport.get(self._url(x, y))
+                img = np.asarray(Image.open(io.BytesIO(blob)).convert("RGB"))
+                ys, xs = j * matrix.tile_size, i * matrix.tile_size
+                canvas[ys:ys + matrix.tile_size, xs:xs + matrix.tile_size] = img
+                valid[ys:ys + matrix.tile_size, xs:xs + matrix.tile_size] = True
+
+        span = matrix.tile_size * matrix.resolution
+        res = matrix.resolution
+        origin_x = matrix.origin_x + x0 * span
+        origin_y = matrix.origin_y - y0 * span
+        # native_window is pixel geometry (col_off, row_off, width_px, height_px)
+        # at the tile grid's native resolution, matching every sibling driver's
+        # contract (Task 10's rasterio Window, Task 14's fixture) — NOT tile
+        # indices/counts. Tile indices divide back out via matrix.tile_size.
+        prov = Provenance(
+            source_id=req.tile.source_id, product_id=req.tile.product_id,
+            route_id=f"wmts_z{z}", tile_id=f"{z}/{x0}-{x1}/{y0}-{y1}",
+            native_window=(x0 * matrix.tile_size, y0 * matrix.tile_size,
+                           cols * matrix.tile_size, rows * matrix.tile_size),
+            level=z,
+            transform=(res, 0.0, origin_x, 0.0, -res, origin_y),
+            crs=matrix.crs, source_file_sha256=None, licence_ref=self.licence_ref,
+            route_rendered=True, delivered_gsd_m=req.delivered_gsd_m)
+        rad = Radiometry(dtype="uint8", bit_depth=8, nodata=None,
+                         band_order=self.band_order, colour_space="sRGB",
+                         scale=(1.0, 1.0, 1.0), offset=(0.0, 0.0, 0.0), codec="jpeg")
+        return NativeRead(pixels=canvas, valid=valid, radiometry=rad, provenance=prov)
+```
+
+Also replace `self.tile_size` with `matrix.tile_size` nowhere else — `_url` does not use it.
+
+- [ ] **Step 4: Run the driver tests**
+
+Run: `python -m pytest data/aerial/tests/test_raster_wmts.py -q`
+Expected: PASS, including every pre-existing basemap.at test. If any pre-existing test now
+fails, the generalisation changed Mercator behaviour — fix the driver, not the test.
+
+- [ ] **Step 5: Archive the licence and its evidence**
+
+Write `data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt`, verbatim from
+the ISO 19115 record the capabilities themselves link to:
+
+```
+Samenwerkingsverband Beeldmateriaal / PDOK - Luchtfoto RGB open data
+Licence terms
+Source: https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get
+        ?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566
+        (HTTP 200, 46,125 bytes, ISO 19139; title "Luchtfoto Beeldmateriaal
+        2025 25cm RGB open data"; linked as MetadataURL from
+        https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0)
+Retrieved: 2026-07-30
+
+--- gmd:MD_Constraints, verbatim ---
+
+<gmd:useLimitation>
+  <gco:CharacterString>Geen beperkingen</gco:CharacterString>
+</gmd:useLimitation>
+
+--- gmd:MD_LegalConstraints, verbatim ---
+
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://creativecommons.org/licenses/by/4.0/deed.nl">Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>
+</gmd:otherConstraints>
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply">Er zijn geen condities voor toegang en gebruik</gmx:Anchor>
+</gmd:otherConstraints>
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations">Geen beperkingen voor publieke toegang</gmx:Anchor>
+</gmd:otherConstraints>
+
+--- service-level declaration, verbatim from the live WMTS capabilities ---
+--- (https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0                   ---
+---  ?service=WMTS&request=GetCapabilities, HTTP 200, 91,360 bytes)       ---
+
+<ows:Fees>none</ows:Fees>
+<ows:AccessConstraints>none</ows:AccessConstraints>
+
+NOTE. The two capabilities fields above say the SERVICE is free to call and
+unrestricted to access. They are NOT a licence grant and are not cited by any
+rights decision; the grant is the CC BY 4.0 anchor in the metadata record,
+which additionally makes attribution to "Beeldmateriaal.nl" mandatory.
+```
+
+```bash
+python - <<'PY'
+import hashlib, json, pathlib
+p = pathlib.Path("data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt")
+digest = hashlib.sha256(p.read_bytes()).hexdigest()
+p.with_suffix(".json").write_text(json.dumps({
+    "snapshot_id": "nl_beeldmateriaal_ccby40@2026-07-30",
+    "source_url": ("https://www.nationaalgeoregister.nl/geonetwork/srv/dut/"
+                   "xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566"),
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+}, indent=2) + "\n")
+ev = pathlib.Path("data/aerial/sources/evidence")
+(ev / "ev_nl_pdok_ccby_01.json").write_text(json.dumps({
+    "evidence_id": "ev_nl_pdok_ccby_01",
+    "url": ("https://www.nationaalgeoregister.nl/geonetwork/srv/dut/"
+            "xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566"),
+    "quote": ('<gmx:Anchor xlink:href="http://creativecommons.org/licenses/by/4.0/'
+              'deed.nl">Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>'),
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+    "archived_path": str(p),
+}, indent=2) + "\n")
+(ev / "ev_nl_pdok_keyless_01.json").write_text(json.dumps({
+    "evidence_id": "ev_nl_pdok_keyless_01",
+    "url": ("https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0"
+            "?service=WMTS&request=GetCapabilities"),
+    "quote": "<ows:Fees>none</ows:Fees>",
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+    "archived_path": str(p),
+}, indent=2) + "\n")
+text = p.read_text(encoding="utf-8")
+for q in ('<gmx:Anchor xlink:href="http://creativecommons.org/licenses/by/4.0/deed.nl">'
+          'Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>',
+          "<ows:Fees>none</ows:Fees>"):
+    assert q in text, q
+print(digest)
+PY
+```
+
+Re-fetch the metadata record and confirm the constraint has not drifted:
+
+```bash
+python - <<'PY'
+import certifi, requests
+r = requests.get("https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get",
+                 params={"uuid": "7b424340-25c5-4c95-8dbf-bf1d87888566"},
+                 verify=certifi.where(), timeout=60)
+assert r.status_code == 200, r.status_code
+assert "Naamsvermelding verplicht, Beeldmateriaal.nl" in r.text
+assert "creativecommons.org/licenses/by/4.0/deed.nl" in r.text
+print("CC BY 4.0 + mandatory attribution unchanged;", len(r.content), "bytes")
+PY
+```
+
+- [ ] **Step 6: Write the failing registry-data tests**
+
+Append to `data/aerial/tests/test_registry_data.py`, and add `"nl_pdok"` to the expected
+source-id set:
+
+```python
+# --- Wave A, Task 11: Netherlands PDOK ---------------------------------------
+
+def test_pdok_is_the_eu_rest_blocks_third_provider(registry):
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    assert nl.block == "eu_rest"
+    assert nl.countries == ["NL"]
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.native_gsd_m.min == 0.25 and prod.native_gsd_m.max == 0.25
+    assert prod.bands == ["R", "G", "B"]
+
+
+def test_pdok_route_uses_the_native_rd_tile_matrix_not_web_mercator(registry):
+    """PDOK publishes a real EPSG:28992 tile matrix set alongside EPSG:3857.
+    Taking the Mercator one would be a reprojection of an already-rendered
+    mosaic - a second resampling, for no reason."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    route = next(r for p in nl.products for r in p.access_routes if r.id == "pdok_wmts_rd")
+    assert route.raster.driver == "wmts_tile"
+    assert route.raster.level == 13
+    assert route.discovery.driver == "ogc_wmts_caps"
+    assert "EPSG:28992" in (nl.notes or "")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_pdok_route_never_upsamples(registry):
+    """The RD matrix has no level at 0.25 m: level 13 is 0.42 m and level 14
+    is 0.21 m. Level 14 would interpolate a 0.25 m source up, which parent §4
+    forbids, so the route takes 13."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    route = next(r for r in prod.access_routes if r.id == "pdok_wmts_rd")
+    assert route.delivered_gsd_m == 0.42
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+
+
+def test_pdok_pins_a_dated_vintage_rather_than_the_moving_actueel_layer(registry):
+    """`Actueel_ortho25` changes under you every year, so a probe record
+    against it could never be reproduced and the product would have no
+    knowable acquisition year at all."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "year"
+    assert "2024_ortho25" in (nl.notes or "")
+    assert "Actueel" in (nl.notes or "")
+
+
+def test_pdok_licence_is_cc_by_40_not_public_domain(registry, stores):
+    """The capabilities say Fees=none / AccessConstraints=none, which is not
+    a public-domain grant. The ISO 19115 record the capabilities link to says
+    attribution to Beeldmateriaal.nl is mandatory, under CC BY 4.0."""
+    lic_store, ev = stores
+    lic = registry.licences["nl_beeldmateriaal_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "Beeldmateriaal.nl" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_nl_pdok_ccby_01"]
+    assert ev.load("ev_nl_pdok_ccby_01").quote in text
+    assert ev.load("ev_nl_pdok_keyless_01").quote in text
+```
+
+- [ ] **Step 7: Run the tests to verify they fail**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: FAIL — `StopIteration` on `s.id == "nl_pdok"` and a set mismatch.
+
+- [ ] **Step 8: Edit `registry.yaml`**
+
+Add to `licences:`:
+
+```yaml
+  nl_beeldmateriaal_ccby40:
+    id: nl_beeldmateriaal_ccby40
+    instrument: Creative Commons Naamsvermelding 4.0 Internationaal (CC BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: nl_beeldmateriaal_ccby40@2026-07-30
+    source_url: https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566
+    text_sha256: PASTE_THE_DIGEST_PRINTED_BY_STEP_5
+    attribution:
+      required: true
+      # The archived ISO 19115 record's own constraint: "Naamsvermelding
+      # verplicht, Beeldmateriaal.nl" anchored to the CC BY 4.0 deed. The
+      # named party is the Beeldmateriaal partnership, NOT PDOK - PDOK is the
+      # distribution platform (ev_nl_pdok_ccby_01).
+      string: "Beeldmateriaal.nl / CC BY 4.0"
+      condition: >
+        The instrument makes attribution MANDATORY ("Naamsvermelding
+        verplicht"). The WMTS capabilities' <ows:Fees>none</ows:Fees> and
+        <ows:AccessConstraints>none</ows:AccessConstraints> say the service is
+        free to call, not that the data is public domain, and are recorded as
+        ev_nl_pdok_keyless_01 on the transport rather than cited under rights.
+    rights:
+      # CC-BY-4.0 evidence from the ISO 19115 record linked by the service's
+      # own MetadataURL. Not the capabilities' Fees/AccessConstraints fields:
+      # "no access conditions" is not a licence.
+      train_research:             {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+```
+
+Add to `sources:`:
+
+```yaml
+  - id: nl_pdok
+    name: PDOK / Samenwerkingsverband Beeldmateriaal - Luchtfoto RGB
+    block: eu_rest
+    countries: [NL]
+    notes: >
+      Keyless WMTS, ~41,500 km2, vintages 2016-2026. Four measured facts.
+      (1) The service publishes a genuine EPSG:28992 (Amersfoort / RD New)
+      TileMatrixSet - 20 levels, TopLeftCorner -285401.92 903401.92, 256 px
+      tiles - alongside EPSG:3857, and every layer links it. This route takes
+      the native RD matrix; taking the Mercator one would resample an
+      already-rendered mosaic a second time for no reason. WmtsTileRaster was
+      Web-Mercator-only until Wave A Task 11 made the tile grid a parameter.
+      (2) The RD matrix has no 0.25 m level: level 13 is 0.42 m and level 14
+      is 0.21 m. Level 14 would interpolate this 0.25 m product UP, so the
+      route pins level 13 and delivers 0.42 m - a real downsample, never an
+      upsample.
+      (3) The route pins the dated 2024_ortho25 layer, not Actueel_ortho25.
+      Actueel is a moving alias whose content changes yearly, which would make
+      both the probe record and the product's acquisition year unreproducible.
+      (4) Licence: the WMTS capabilities declare <ows:Fees>none</ows:Fees> and
+      <ows:AccessConstraints>none</ows:AccessConstraints>, which is NOT a
+      public-domain grant. The ISO 19115 record the capabilities link to makes
+      attribution to Beeldmateriaal.nl mandatory under CC BY 4.0
+      (ev_nl_pdok_ccby_01). Any characterisation of PDOK as CC0-grade is
+      wrong.
+      Bulk file downloads are not offered by PDOK (ev_pdok_nobulk_01), so the
+      rendered tile service is the only programmatic route.
+      The Netherlands has 12 provinces; design §7.2's administrative-region
+      cap (<=20% of the block target) has to be evaluated per province, so
+      AOIs are drawn across four.
+    products:
+      - id: ortho25
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.25, max: 0.25}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The tile service's only advertised format is image/jpeg; the cache
+        # is JPEG at rest, so this is lossy at source, not merely in transit.
+        compression: {codec: jpeg, lossy: true}
+        licence: nl_beeldmateriaal_ccby40@2026-07-30
+        acquisition:
+          level: product
+          precision: year
+          provenance: layer_identifier      # the pinned "2024_ortho25" layer name
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, native EPSG:28992 tile matrix (not Web Mercator)"
+            - "eleven archived vintages 2016-2026 give real temporal spread"
+            - "rendered JPEG tile cache; delivered 0.42 m from a 0.25 m source, never upsampled"
+            - "acquisition is year precision from the pinned layer name, so season is unknown per design §7.4"
+        access_routes:
+          - id: pdok_wmts_rd
+            rendered: true
+            verification: pending          # flipped by measure_nl_pdok.py
+            delivered_gsd_m: 0.42
+            preference: 1
+            discovery:
+              driver: ogc_wmts_caps
+              endpoint: "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "service.pdok.nl"
+              evidence: [ev_nl_pdok_keyless_01, ev_pdok_nobulk_01]
+            raster: {driver: wmts_tile, level: 13}
+```
+
+- [ ] **Step 9: Run the registry tests**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: PASS.
+
+- [ ] **Step 10: Write the probe harness**
+
+Create `data/aerial/probe/measure_nl_pdok.py`:
+
+```python
+"""PDOK Luchtfoto WMTS route (`nl_pdok/ortho25/pdok_wmts_rd`) probe.
+
+Same shape as measure_austria.py, the other WMTS harness: module-level AOI
+constants, small pure helpers, build_record(...), run(store) -> ProbeRecord.
+This harness never reads registry.yaml; the route's registry values are
+restated as constants.
+
+The thing this harness exists to prove is that the route really rides the
+NATIVE EPSG:28992 tile matrix and not the Web Mercator one sitting beside it
+in the same capabilities document. It therefore reads the matrix definition
+out of the live capabilities rather than trusting the constant below, and
+fails if the two disagree.
+
+    python -m data.aerial.probe.measure_nl_pdok
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from requests.exceptions import RequestException
+
+from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery
+from data.aerial.drivers.raster.wmts_tile import (
+    TileMatrix, WmtsTileRaster, matrix_from_scale_denominator, tile_range_for_matrix,
+)
+from data.aerial.drivers.transport.https import HttpsTransport
+from data.aerial.probe.checks import (
+    CheckResult, check_georeferencing, check_metadata_completeness, check_native_read,
+    check_pixel_semantics, check_radiometry, check_reproducibility, check_throughput,
+)
+from data.aerial.probe.runner import ProbeRecord, ProbeStore, compute_route_probed, probe_path
+from data.aerial.types import NativeRead, NativeRequest, SourceTile
+
+SOURCE_ID = "nl_pdok"
+PRODUCT_ID = "ortho25"
+ROUTE_ID = "pdok_wmts_rd"
+LICENCE_REF = "nl_beeldmateriaal_ccby40@2026-07-30"
+
+# registry.yaml nl_pdok.ortho25.access_routes.pdok_wmts_rd
+CAPS_URL = ("https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0"
+            "?service=WMTS&request=GetCapabilities")
+LAYER = "2024_ortho25"     # dated vintage, NOT the moving "Actueel_ortho25" alias
+TMS_ID = "EPSG:28992"      # the native RD matrix set, not EPSG:3857
+LEVEL = 13                 # registry: access_routes.pdok_wmts_rd.raster.level
+HOST_PIN = "service.pdok.nl"
+TEMPLATE = ("https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/" + LAYER +
+            "/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.jpeg")
+
+NATIVE_GSD_M = 0.25        # registry: products.ortho25.native_gsd_m
+DELIVERED_GSD_M = 0.42     # registry: access_routes.pdok_wmts_rd.delivered_gsd_m
+
+# Read from the live capabilities on 2026-07-30 and restated here so the
+# harness has something to CHECK the live document against, not something to
+# substitute for it. Every EPSG:28992 level shares this TopLeftCorner; level
+# 13's scaleDenominator is 1500.0, i.e. 1500.0 * 0.00028 = 0.42 m/px.
+RD_ORIGIN_X = -285401.92
+RD_ORIGIN_Y = 903401.92
+RD_SCALE_DENOMINATOR_L13 = 1500.0
+RD_MATRIX = matrix_from_scale_denominator(TMS_ID, RD_ORIGIN_X, RD_ORIGIN_Y,
+                                          RD_SCALE_DENOMINATOR_L13)
+
+# Blank-tile thresholds. A blank tile measures std 0.0 / mean 255.0 on every
+# band; the lowest per-band std measured across the four AOIs on 2026-07-30
+# was 9.10 (forest_veluwe, blue). 5.0 sits below that and infinitely above a
+# blank tile, so it separates the two without rejecting low-contrast canopy.
+MIN_BAND_STD = 5.0
+MAX_BAND_MEAN = 250.0
+
+# Four AOIs in four provinces, given in EPSG:28992 metres directly - RD is
+# the CRS this whole route works in, so transforming from WGS84 here would
+# add a conversion the route itself never performs. Design §7.2 caps any
+# administrative region at 20% of the block target, so a route proven only in
+# Noord-Holland would not evidence the capacity this source is added for.
+AOIS = {
+    "urban_amsterdam": (122096.8, 486744.9),    # Noord-Holland
+    "port_rotterdam": (92800.0, 437500.0),      # Zuid-Holland
+    "north_groningen": (233500.0, 582000.0),    # Groningen
+    "forest_veluwe": (186000.0, 458000.0),      # Gelderland
+}
+
+NATIVE_MATRIX_NOTE = (
+    "This route rides the service's NATIVE EPSG:28992 (Amersfoort / RD New) "
+    "tile matrix set, not the EPSG:3857 set published beside it. Measured "
+    "2026-07-30, the capabilities declare seven tile matrix sets - EPSG:28992, "
+    "EPSG:3857, EPSG:4258, EPSG:4326, EPSG:25831, EPSG:25832 and "
+    "OGC:1.0:GoogleMapsCompatible - and every layer links all seven, so the "
+    "Web-Mercator-only trap that disqualifies France's data.geopf.fr ortho "
+    "layers and Luxembourg's wmts1.geoportail.lu does NOT apply here. The RD "
+    "set has 20 levels, all sharing TopLeftCorner (-285401.92, 903401.92) with "
+    "256 px tiles. WmtsTileRaster was Web-Mercator-only until Wave A Task 11 "
+    "made the tile grid a TileMatrix parameter; the Mercator path is that same "
+    "code with origin (-ORIGIN, +ORIGIN), and a driver test asserts the two "
+    "agree, so basemap.at's geometry did not change. This check re-reads the "
+    "matrix from the LIVE capabilities and fails if it differs from the "
+    "constants this harness computes tile indices with.")
+
+NO_UPSAMPLE_LEVEL_NOTE = (
+    "The RD matrix is a power-of-two ladder from 3440.64 m at level 00, so it "
+    "has no level at this product's 0.25 m native resolution: level 13 is "
+    "0.42 m (scaleDenominator 1500.0) and level 14 is 0.21 m "
+    "(scaleDenominator 750.0). Level 14 would serve interpolated pixels - "
+    "0.21 m of grid from a 0.25 m source - which parent §4 forbids and which "
+    "is the same 'resampled beyond native zoom' trap recorded for Flanders' "
+    "WMTS bottom level. This route therefore pins level 13 and declares "
+    "delivered_gsd_m 0.42: a genuine downsample of a 0.25 m source, coarser "
+    "than native by design rather than finer by fabrication.")
+
+VINTAGE_PINNING_NOTE = (
+    "The route pins the dated layer '2024_ortho25', not 'Actueel_ortho25'. "
+    "Actueel is a moving alias: its pixels change when a new national "
+    "coverage lands, so a probe record taken against it could never be "
+    "reproduced, the reproducibility check would report a spurious drift, and "
+    "the product would have no knowable acquisition year at all. Measured "
+    "2026-07-30, the service publishes 2016_ortho25 through 2026_orthoHR as "
+    "separate dated layers, so pinning costs nothing and buys both "
+    "reproducibility and a real acquisition year. Precision is YEAR - the "
+    "layer name is the only date this route carries - so per design §7.4 "
+    "every crop from this source is labelled season 'unknown' rather than "
+    "assigned a season from a year.")
+
+
+def _matrix_from_live_capabilities(xml_bytes: bytes) -> TileMatrix:
+    """Read the EPSG:28992 level-13 TileMatrix straight out of the live
+    capabilities document. Raises rather than falling back to the constants:
+    a silent fallback would defeat the point of checking."""
+    ns = {"w": "http://www.opengis.net/wmts/1.0", "ows": "http://www.opengis.net/ows/1.1"}
+    root = ET.fromstring(xml_bytes)
+    for tms in root.iter("{http://www.opengis.net/wmts/1.0}TileMatrixSet"):
+        ident = tms.find("ows:Identifier", ns)
+        supported = tms.find("ows:SupportedCRS", ns)
+        if ident is None or ident.text != TMS_ID or supported is None:
+            continue
+        for mat in tms.findall("w:TileMatrix", ns):
+            mid = mat.find("ows:Identifier", ns)
+            # Level identifiers are zero-padded in some capabilities documents
+            # ("07") and bare in others ("7"); PDOK uses two digits throughout,
+            # so both spellings are accepted rather than assumed.
+            if mid is None or mid.text not in (str(LEVEL), f"{LEVEL:02d}"):
+                continue
+            top = mat.find("w:TopLeftCorner", ns).text.split()
+            return matrix_from_scale_denominator(
+                supported.text.strip(), float(top[0]), float(top[1]),
+                float(mat.find("w:ScaleDenominator", ns).text),
+                int(mat.find("w:TileWidth", ns).text))
+    raise ValueError(f"capabilities declare no TileMatrix {LEVEL} in set {TMS_ID!r}")
+
+
+def _tile_indices(aoi: str) -> tuple[int, int]:
+    x, y = AOIS[aoi]
+    x0, y0, _, _ = tile_range_for_matrix((x, y, x, y), RD_MATRIX)
+    return x0, y0
+
+
+def _tile_bbox_rd(col: int, row: int) -> tuple[float, float, float, float]:
+    """The exact footprint of one tile, used as the requested window so the
+    probe fetches a whole tile rather than an arbitrary crop of one."""
+    span = RD_MATRIX.tile_size * RD_MATRIX.resolution
+    xmin = RD_MATRIX.origin_x + col * span
+    ymax = RD_MATRIX.origin_y - row * span
+    return (xmin, ymax - span, xmin + span, ymax)
+
+
+def _expected_read_bbox(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """The footprint the driver will ACTUALLY return for `bbox`, computed the
+    same way the driver computes its tile range.
+
+    This is check_georeferencing's ground truth, exactly as
+    measure_austria.py's helper of the same name is. It matters here because
+    a requested bbox whose edges land exactly on grid lines - which is what
+    _tile_bbox_rd produces by construction - resolves OUTWARD to an extra row
+    and column, a documented property of tile_range_for_matrix that errs
+    toward over-fetch. Comparing the read against the requested bbox instead
+    would report a one-tile displacement that is not an error.
+    """
+    x0, y0, x1, y1 = tile_range_for_matrix(bbox, RD_MATRIX)
+    span = RD_MATRIX.tile_size * RD_MATRIX.resolution
+    xmin = RD_MATRIX.origin_x + x0 * span
+    ymax = RD_MATRIX.origin_y - y0 * span
+    return (xmin, ymax - (y1 - y0 + 1) * span, xmin + (x1 - x0 + 1) * span, ymax)
+
+
+def _window_ground_km2() -> float:
+    """One 256 px tile at 0.42 m. EPSG:28992 is a stereographic projection
+    whose scale factor stays within ~0.01% of unity over the Netherlands, so
+    CRS-unit metres are ground metres to well within probe tolerance."""
+    span = RD_MATRIX.tile_size * RD_MATRIX.resolution
+    return (span / 1000.0) ** 2
+
+
+def blank_response_guard(read: NativeRead) -> tuple[bool, dict]:
+    """True when the tile carries real imagery. A WMTS outside coverage, or a
+    cache miss, can answer 200 with a solid-colour tile."""
+    px = read.pixels
+    stds = [float(px[:, :, i].std()) for i in range(px.shape[2])]
+    means = [float(px[:, :, i].mean()) for i in range(px.shape[2])]
+    ok = all(s >= MIN_BAND_STD for s in stds) and all(m <= MAX_BAND_MEAN for m in means)
+    return ok, {"band_std": stds, "band_mean": means,
+                "min_band_std_threshold": MIN_BAND_STD,
+                "max_band_mean_threshold": MAX_BAND_MEAN}
+
+
+def _reader() -> WmtsTileRaster:
+    return WmtsTileRaster(template=TEMPLATE, level=LEVEL, tms=TMS_ID, matrix=RD_MATRIX,
+                          licence_ref=LICENCE_REF,
+                          band_order=("R", "G", "B"))  # registry: products.ortho25.bands
+
+
+def _fetch_read(transport, aoi: str) -> tuple[NativeRead, tuple[float, float, float, float]]:
+    col, row = _tile_indices(aoi)
+    bbox = _tile_bbox_rd(col, row)
+    tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID,
+                      tile_id=f"{TMS_ID}/{LEVEL}/{col}/{row}", bbox=bbox,
+                      tile_crs=TMS_ID, native_gsd_m=NATIVE_GSD_M,
+                      acquired_start=None, acquired_end=None, acquired_precision="year",
+                      href=TEMPLATE)
+    req = NativeRequest(tile=tile, bbox_native=bbox, delivered_gsd_m=DELIVERED_GSD_M,
+                        level=None)
+    return _reader().read_native(req, transport=transport), bbox
+
+
+def _reachability_check(transport) -> tuple[CheckResult, bytes]:
+    try:
+        payload = transport.get(CAPS_URL)
+    except RequestException as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=f"HTTPS GET to {CAPS_URL} failed: "
+                                   f"{type(exc).__name__}: {exc}"), b"")
+    try:
+        from data.aerial.drivers.discovery.ogc_caps import parse_wmts_capabilities
+        parse_wmts_capabilities(payload.decode("utf-8", errors="replace"))
+    except (ValueError, ET.ParseError) as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=(f"HTTP succeeded ({len(payload)} bytes) but the payload "
+                                    f"is not a WMTS capabilities document: {exc}")), payload)
+    return (CheckResult(name="reachability", status="pass",
+                        detail=f"HTTPS GET to {CAPS_URL} succeeded, {len(payload)} bytes, "
+                               "parsed as WMTS Capabilities",
+                        metrics={"endpoint": CAPS_URL, "bytes": len(payload)}), payload)
+
+
+def _discovery_check(transport) -> tuple[CheckResult, dict]:
+    disc = OgcCapsDiscovery(kind="ogc_wmts_caps", endpoint=CAPS_URL, source_id=SOURCE_ID,
+                            product_id=PRODUCT_ID, transport=transport)
+    layers = disc.layers()
+    if LAYER not in layers:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=f"layer {LAYER!r} not found among {sorted(layers)}",
+                            metrics={"layers": sorted(layers)}), layers)
+    linked = layers[LAYER].get("tile_matrix_sets", [])
+    if TMS_ID not in linked:
+        return (CheckResult(
+            name="discovery", status="fail",
+            detail=(f"layer {LAYER!r} does not link the native {TMS_ID} tile matrix set; "
+                    f"it links {linked}. A Web-Mercator-only route is a fidelity loss and "
+                    "must not be substituted silently."),
+            metrics={"tile_matrix_sets": linked}), layers)
+    try:
+        levels = disc.tile_matrix_levels(TMS_ID)
+    except KeyError:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=f"capabilities declare no tile matrix set {TMS_ID!r}"),
+                layers)
+    if str(LEVEL) not in levels and f"{LEVEL:02d}" not in levels:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=f"tile matrix set {TMS_ID!r} has no level {LEVEL}; "
+                                   f"levels are {levels}",
+                            metrics={"levels": levels}), layers)
+    return (CheckResult(
+        name="discovery", status="pass",
+        detail=(f"WMTS capabilities parsed from {CAPS_URL}; layer {LAYER!r} links the "
+                f"native {TMS_ID} matrix set ({len(levels)} levels) and template "
+                f"{layers[LAYER].get('template')!r}. " + NATIVE_MATRIX_NOTE),
+        metrics={"layers": sorted(layers), "tile_matrix_sets": linked, "levels": levels,
+                 "template": layers[LAYER].get("template")}), layers)
+
+
+def _native_checks_for_aoi(transport, aoi: str) -> tuple[list[CheckResult], dict]:
+    checks: list[CheckResult] = []
+    try:
+        read, bbox = _fetch_read(transport, aoi)
+    except (RequestException, OSError, ValueError) as exc:
+        detail = f"{aoi}: live tile fetch failed: {type(exc).__name__}: {exc}"
+        for name in ("native_read", "pixel_semantics", "radiometry", "georeferencing"):
+            checks.append(CheckResult(name=name, status="fail", detail=detail,
+                                      metrics={"aoi": aoi}))
+        return checks, {}
+
+    nr = check_native_read(read, expect_bands=3, expect_dtype="uint8", expect_nodata=None)
+    checks.append(CheckResult(name=nr.name, status=nr.status, detail=f"{aoi}: {nr.detail}",
+                              metrics={**nr.metrics, "aoi": aoi}))
+
+    ps = check_pixel_semantics(read, expect_band_order=("R", "G", "B"))
+    blank_ok, blank_metrics = blank_response_guard(read)
+    if ps.status == "pass" and not blank_ok:
+        ps = CheckResult(name="pixel_semantics", status="fail",
+                         detail=(f"tile is effectively blank: per-band std "
+                                 f"{blank_metrics['band_std']} against a {MIN_BAND_STD} "
+                                 f"floor, per-band mean {blank_metrics['band_mean']} "
+                                 f"against a {MAX_BAND_MEAN} ceiling"),
+                         metrics=blank_metrics)
+    checks.append(CheckResult(name=ps.name, status=ps.status,
+                              detail=f"{aoi}: {ps.detail or ps.metrics.get('band_std')}",
+                              metrics={**ps.metrics, **blank_metrics, "aoi": aoi,
+                                       "blank_guard_ok": blank_ok}))
+
+    rad = check_radiometry(read)
+    checks.append(CheckResult(name=rad.name, status=rad.status,
+                              detail=f"{aoi}: {rad.detail or rad.metrics.get('mean')}",
+                              metrics={**rad.metrics, "aoi": aoi}))
+
+    g = check_georeferencing(read, _expected_read_bbox(bbox), tol_m=DELIVERED_GSD_M)
+    crs_ok = read.provenance.crs == TMS_ID
+    checks.append(CheckResult(
+        name="georeferencing", status="pass" if g.status == "pass" and crs_ok else "fail",
+        detail=(f"{aoi}: {g.detail or 'read footprint matched the tile footprint'}; "
+                f"provenance CRS {read.provenance.crs} "
+                f"({'matches' if crs_ok else 'DOES NOT MATCH'} the native {TMS_ID} matrix)"),
+        metrics={**g.metrics, "aoi": aoi, "provenance_crs": read.provenance.crs,
+                 "expected_crs": TMS_ID}))
+
+    stats = {"aoi": aoi, "tile": read.provenance.tile_id, "shape": list(read.pixels.shape),
+             "crs": read.provenance.crs, "measured_res": read.provenance.transform[0],
+             "band_std": blank_metrics["band_std"], "band_mean": blank_metrics["band_mean"]}
+    return checks, stats
+
+
+def build_record(run_id: str, checks: list[CheckResult], measurements: dict,
+                 verification: str = "verified_2026-07-30") -> ProbeRecord:
+    all_checks = list(checks) + [
+        CheckResult(name="native_matrix_note", status="skip", detail=NATIVE_MATRIX_NOTE,
+                    metrics=dict(measurements.get("matrix", {}))),
+        CheckResult(name="no_upsample_level_note", status="skip",
+                    detail=NO_UPSAMPLE_LEVEL_NOTE,
+                    metrics={"level": LEVEL, "delivered_gsd_m": DELIVERED_GSD_M,
+                             "native_gsd_m": NATIVE_GSD_M}),
+        CheckResult(name="vintage_pinning_note", status="skip", detail=VINTAGE_PINNING_NOTE,
+                    metrics={"layer": LAYER}),
+    ]
+    return ProbeRecord(
+        run_id=run_id, source_id=SOURCE_ID, product_id=PRODUCT_ID, route_id=ROUTE_ID,
+        started_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        checks=all_checks,
+        route_probed=compute_route_probed(all_checks, verification=verification))
+
+
+def run(store: ProbeStore) -> ProbeRecord:
+    run_id = "run_" + time.strftime("%Y-%m-%dT%H-%M-%SZ", time.gmtime())
+    checks: list[CheckResult] = []
+    measurements: dict = {}
+    transport = HttpsTransport(host_pin=HOST_PIN)
+
+    reach, caps = _reachability_check(transport)
+    checks.append(reach)
+    measurements["capabilities_bytes"] = len(caps)
+
+    try:
+        disc, layers = _discovery_check(transport)
+    except (RequestException, ValueError, ET.ParseError) as exc:
+        disc = CheckResult(name="discovery", status="fail",
+                           detail=f"live fetch/parse failed: {type(exc).__name__}: {exc}")
+        layers = {}
+    checks.append(disc)
+
+    # The matrix this harness computes indices with must be the one the
+    # service publishes today, not the one it published when this was written.
+    live = None
+    if caps:
+        try:
+            live = _matrix_from_live_capabilities(caps)
+        except (ValueError, ET.ParseError, AttributeError, TypeError) as exc:
+            checks.append(CheckResult(name="tile_matrix_agreement", status="fail",
+                                      detail=f"could not read {TMS_ID} level {LEVEL} from "
+                                             f"the live capabilities: "
+                                             f"{type(exc).__name__}: {exc}"))
+    if live is not None:
+        agrees = (live.crs == RD_MATRIX.crs
+                  and abs(live.origin_x - RD_MATRIX.origin_x) < 1e-6
+                  and abs(live.origin_y - RD_MATRIX.origin_y) < 1e-6
+                  and abs(live.resolution - RD_MATRIX.resolution) < 1e-9
+                  and live.tile_size == RD_MATRIX.tile_size)
+        measurements["matrix"] = {
+            "live": {"crs": live.crs, "origin": [live.origin_x, live.origin_y],
+                     "resolution": live.resolution, "tile_size": live.tile_size},
+            "harness": {"crs": RD_MATRIX.crs,
+                        "origin": [RD_MATRIX.origin_x, RD_MATRIX.origin_y],
+                        "resolution": RD_MATRIX.resolution,
+                        "tile_size": RD_MATRIX.tile_size}}
+        checks.append(CheckResult(
+            name="tile_matrix_agreement", status="pass" if agrees else "fail",
+            detail=(f"live {TMS_ID} level {LEVEL}: origin ({live.origin_x}, "
+                    f"{live.origin_y}), {live.resolution} m/px, {live.tile_size} px tiles"
+                    + ("" if agrees else " - DISAGREES with the matrix this harness "
+                                         "computed tile indices with; every index and "
+                                         "every transform in this record is suspect")),
+            metrics=measurements["matrix"]))
+    elif not caps:
+        # When caps is non-empty but unreadable, _matrix_from_live_capabilities
+        # already appended its own fail result above.
+        checks.append(CheckResult(name="tile_matrix_agreement", status="fail",
+                                  detail="no capabilities payload to read the matrix from"))
+
+    per_aoi: dict[str, dict] = {}
+    for aoi in sorted(AOIS):
+        aoi_checks, stats = _native_checks_for_aoi(transport, aoi)
+        checks.extend(aoi_checks)
+        if stats:
+            per_aoi[aoi] = stats
+    measurements["native_by_aoi"] = per_aoi
+
+    checks.append(CheckResult(
+        name="no_upsample",
+        status="pass" if DELIVERED_GSD_M >= NATIVE_GSD_M else "fail",
+        detail=(f"level {LEVEL} of the {TMS_ID} matrix is {RD_MATRIX.resolution} m/px "
+                f"against a {NATIVE_GSD_M} m native product, so the route downsamples. "
+                + NO_UPSAMPLE_LEVEL_NOTE),
+        metrics={"level": LEVEL, "level_resolution_m": RD_MATRIX.resolution,
+                 "delivered_gsd_m": DELIVERED_GSD_M, "native_gsd_m": NATIVE_GSD_M}))
+
+    current_hash = None
+    if per_aoi:
+        aoi = sorted(per_aoi)[0]
+        col, row = _tile_indices(aoi)
+        url = _reader()._url(col, row)
+        try:
+            t0 = time.monotonic()
+            blob = transport.get(url)
+            elapsed = time.monotonic() - t0
+            current_hash = hashlib.sha256(blob).hexdigest()
+            tp = check_throughput(bytes_moved=len(blob), seconds=elapsed,
+                                  km2=_window_ground_km2())
+            checks.append(CheckResult(
+                name=tp.name, status=tp.status,
+                detail=(f"single 256x256 tile {url}: {len(blob)} bytes in {elapsed:.3f} s. "
+                        f"km2_per_hour uses ONE tile's ground area "
+                        f"({_window_ground_km2():.6f} km^2), not a bulk ingest rate."),
+                metrics={**tp.metrics, "url": url}))
+        except RequestException as exc:
+            checks.append(CheckResult(name="throughput", status="fail",
+                                      detail=f"live fetch failed: {exc}"))
+    else:
+        checks.append(CheckResult(name="throughput", status="fail",
+                                  detail="no successful read to time"))
+
+    previous = None
+    try:
+        previous = store.latest(SOURCE_ID, PRODUCT_ID, ROUTE_ID)
+    except Exception:
+        previous = None
+    previous_hash = previous_run_id = None
+    if previous is not None:
+        prev = next((c for c in previous.checks if c.name == "reproducibility"), None)
+        if prev is not None:
+            previous_hash = prev.metrics.get("current_hash")
+            previous_run_id = previous.run_id
+    if current_hash is not None:
+        checks.append(check_reproducibility(current_hash, previous_hash, previous_run_id))
+    else:
+        checks.append(CheckResult(name="reproducibility", status="fail",
+                                  detail="no successful fetch produced a hash to compare"))
+
+    col, row = _tile_indices("urban_amsterdam")
+    meta_tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID,
+                           tile_id="probe_metadata", bbox=_tile_bbox_rd(col, row),
+                           tile_crs=TMS_ID, native_gsd_m=NATIVE_GSD_M,
+                           acquired_start=None, acquired_end=None,
+                           acquired_precision="year", href=TEMPLATE)
+    mc = check_metadata_completeness(meta_tile, external_date_table=True)
+    checks.append(CheckResult(
+        name=mc.name, status=mc.status,
+        detail=((mc.detail + " ") if mc.detail else "") + VINTAGE_PINNING_NOTE,
+        metrics={**mc.metrics, "layer": LAYER}))
+
+    record = build_record(run_id=run_id, checks=checks, measurements=measurements,
+                          verification="verified_2026-07-30")
+    store.write(record)
+    return record
+
+
+def main() -> None:
+    store = ProbeStore(Path("data/aerial/sources/probes"))
+    record = run(store)
+    path = probe_path(store.root, record.source_id, record.product_id, record.route_id,
+                      record.run_id)
+    print(f"wrote {path}")
+    print(f"route_probed={record.route_probed}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 11: Write the offline harness tests**
+
+Create `data/aerial/tests/test_measure_nl_pdok.py`:
+
+```python
+"""Offline tests for the PDOK Luchtfoto probe harness. Network stubbed.
+
+    python -m pytest data/aerial/tests/test_measure_nl_pdok.py -v
+"""
+from __future__ import annotations
+
+import io
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from data.aerial.probe import measure_nl_pdok as m
+from data.aerial.probe.checks import CheckResult, GATING_CHECKS
+from data.aerial.probe.runner import ProbeStore
+from data.aerial.types import NativeRead, Provenance, Radiometry
+
+CAPS = ('<?xml version="1.0" encoding="UTF-8"?>'
+        '<Capabilities xmlns="http://www.opengis.net/wmts/1.0" '
+        'xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">'
+        '<Contents>'
+        '<Layer><ows:Identifier>2024_ortho25</ows:Identifier>'
+        '<Format>image/jpeg</Format>'
+        '<TileMatrixSetLink><TileMatrixSet>EPSG:28992</TileMatrixSet></TileMatrixSetLink>'
+        '<TileMatrixSetLink><TileMatrixSet>EPSG:3857</TileMatrixSet></TileMatrixSetLink>'
+        '<ResourceURL format="image/jpeg" resourceType="tile" '
+        'template="https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/'
+        '{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.jpeg"/></Layer>'
+        '<TileMatrixSet><ows:Identifier>EPSG:28992</ows:Identifier>'
+        '<ows:SupportedCRS>EPSG:28992</ows:SupportedCRS>'
+        '<TileMatrix><ows:Identifier>13</ows:Identifier>'
+        '<ScaleDenominator>1500.0</ScaleDenominator>'
+        '<TopLeftCorner>-285401.92 903401.92</TopLeftCorner>'
+        '<TileWidth>256</TileWidth><TileHeight>256</TileHeight>'
+        '<MatrixWidth>8192</MatrixWidth><MatrixHeight>8192</MatrixHeight>'
+        '</TileMatrix></TileMatrixSet>'
+        '</Contents></Capabilities>').encode()
+
+
+def _jpeg(value=None):
+    arr = (np.random.default_rng(7).integers(40, 200, (256, 256, 3), dtype=np.uint8)
+           if value is None else np.full((256, 256, 3), value, np.uint8))
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="JPEG", quality=95)
+    return buf.getvalue()
+
+
+class Transport:
+    def __init__(self, host_pin=None, tile=None):
+        self.host_pin = host_pin
+        self.tile = tile if tile is not None else _jpeg()
+        self.seen: list[str] = []
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        self.seen.append(href)
+        return CAPS if "GetCapabilities" in href or "request=GetCapabilities" in href \
+            else self.tile
+
+
+def _read(aoi="urban_amsterdam", crs=m.TMS_ID, res=None, fill=None):
+    """A stub read whose geometry is the one the real driver would produce for
+    `aoi`, so georeferencing passes unless a test deliberately breaks it."""
+    res = res if res is not None else m.RD_MATRIX.resolution
+    xmin, _, _, ymax = m._expected_read_bbox(m._tile_bbox_rd(*m._tile_indices(aoi)))
+    n = 2 * m.RD_MATRIX.tile_size      # the grid-line bbox resolves to 2x2 tiles
+    px = (np.random.default_rng(5).integers(40, 200, (n, n, 3), dtype=np.uint8)
+          if fill is None else np.full((n, n, 3), fill, np.uint8))
+    prov = Provenance(source_id=m.SOURCE_ID, product_id=m.PRODUCT_ID, route_id="wmts_z13",
+                      tile_id="t", native_window=(0, 0, n, n), level=13,
+                      transform=(res, 0.0, xmin, 0.0, -res, ymax), crs=crs,
+                      source_file_sha256=None, licence_ref=m.LICENCE_REF,
+                      route_rendered=True, delivered_gsd_m=m.DELIVERED_GSD_M)
+    rad = Radiometry(dtype="uint8", bit_depth=8, nodata=None, band_order=("R", "G", "B"),
+                     colour_space="sRGB", scale=(1.0,) * 3, offset=(0.0,) * 3, codec="jpeg")
+    return NativeRead(pixels=px, valid=np.ones((n, n), bool), radiometry=rad,
+                      provenance=prov)
+
+
+def test_the_route_pins_a_dated_vintage_not_the_moving_actueel_alias():
+    assert m.LAYER == "2024_ortho25"
+    assert "Actueel" not in m.LAYER
+    assert m.TEMPLATE.startswith(
+        "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/")
+
+
+def test_the_route_uses_the_native_rd_matrix_at_a_level_that_never_upsamples():
+    assert m.TMS_ID == "EPSG:28992"
+    assert m.RD_MATRIX.crs == "EPSG:28992"
+    assert m.RD_MATRIX.resolution == pytest.approx(0.42)
+    assert m.DELIVERED_GSD_M >= m.NATIVE_GSD_M      # 0.42 from a 0.25 m source
+    # level 14 would be 0.21 m, finer than native - the trap this avoids
+    assert m.RD_MATRIX.resolution / 2 < m.NATIVE_GSD_M
+
+
+def test_tile_indices_match_the_hand_computed_rd_grid():
+    """Amsterdam (122096.8, 486744.9) at level 13: col 3789, row 3875 - the
+    indices that returned a real 16,067-byte JPEG from the live service."""
+    assert m._tile_indices("urban_amsterdam") == (3789, 3875)
+
+
+def test_tile_bbox_is_the_tiles_own_footprint():
+    col, row = m._tile_indices("urban_amsterdam")
+    xmin, ymin, xmax, ymax = m._tile_bbox_rd(col, row)
+    x, y = m.AOIS["urban_amsterdam"]
+    assert xmin <= x <= xmax and ymin <= y <= ymax
+    span = m.RD_MATRIX.tile_size * m.RD_MATRIX.resolution
+    assert xmax - xmin == pytest.approx(span)
+
+
+def test_expected_read_bbox_absorbs_the_grid_line_overfetch():
+    """A bbox whose edges land exactly on grid lines resolves outward to an
+    extra row and column - documented behaviour of tile_range_for_matrix.
+    Georeferencing must be checked against what the driver will return, not
+    against what was asked for, or it would report a phantom displacement."""
+    col, row = m._tile_indices("urban_amsterdam")
+    requested = m._tile_bbox_rd(col, row)
+    expected = m._expected_read_bbox(requested)
+    span = m.RD_MATRIX.tile_size * m.RD_MATRIX.resolution
+    assert expected[0] == pytest.approx(requested[0])
+    assert expected[3] == pytest.approx(requested[3])
+    assert expected[2] - expected[0] == pytest.approx(2 * span)
+    assert expected[3] - expected[1] == pytest.approx(2 * span)
+
+
+def test_aois_span_four_provinces():
+    """Design §7.2 caps any administrative region at 20% of the block target."""
+    assert len(m.AOIS) >= 4
+
+
+def test_matrix_read_from_live_capabilities_matches_the_harness_constants():
+    live = m._matrix_from_live_capabilities(CAPS)
+    assert live.crs == m.RD_MATRIX.crs
+    assert live.origin_x == pytest.approx(m.RD_MATRIX.origin_x)
+    assert live.origin_y == pytest.approx(m.RD_MATRIX.origin_y)
+    assert live.resolution == pytest.approx(m.RD_MATRIX.resolution)
+    assert live.tile_size == m.RD_MATRIX.tile_size
+
+
+def test_a_drifted_live_matrix_fails_tile_matrix_agreement(monkeypatch, tmp_path):
+    drifted = CAPS.replace(b"<ScaleDenominator>1500.0</ScaleDenominator>",
+                           b"<ScaleDenominator>3000.0</ScaleDenominator>")
+
+    class T(Transport):
+        def get(self, href, *, byte_range=None, timeout=60.0):
+            self.seen.append(href)
+            return drifted if "GetCapabilities" in href else self.tile
+
+    monkeypatch.setattr(m, "HttpsTransport", lambda host_pin=None: T(host_pin))
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: (_read(aoi),
+                                                m._tile_bbox_rd(*m._tile_indices(aoi))))
+    rec = m.run(ProbeStore(tmp_path))
+    by = {c.name: c for c in rec.checks}
+    assert by["tile_matrix_agreement"].status == "fail"
+    assert "DISAGREES" in by["tile_matrix_agreement"].detail
+
+
+class _CapsOnly:
+    """Transport that answers every request with one capabilities document."""
+
+    def __init__(self, caps):
+        self.caps = caps
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        return self.caps
+
+
+def test_discovery_fails_when_the_layer_does_not_link_the_native_matrix():
+    """A silent fall back to EPSG:3857 would reproject an already-rendered
+    mosaic a second time and stamp every crop with the wrong CRS."""
+    mercator_only = CAPS.replace(
+        b"<TileMatrixSetLink><TileMatrixSet>EPSG:28992</TileMatrixSet></TileMatrixSetLink>",
+        b"")
+    check, _ = m._discovery_check(_CapsOnly(mercator_only))
+    assert check.status == "fail"
+    assert "Web-Mercator-only route is a fidelity loss" in check.detail
+
+
+def test_a_blank_tile_fails_the_GATING_pixel_semantics_check(monkeypatch):
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: (_read(aoi, fill=255),
+                                                m._tile_bbox_rd(*m._tile_indices(aoi))))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_amsterdam")
+    by = {c.name: c for c in checks}
+    assert by["pixel_semantics"].status == "fail"
+    assert "pixel_semantics" in GATING_CHECKS
+    assert "effectively blank" in by["pixel_semantics"].detail
+
+
+def test_a_web_mercator_provenance_fails_georeferencing(monkeypatch):
+    """The exact bug the driver change prevents: EPSG:28992 tiles stamped
+    EPSG:3857."""
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: (_read(aoi, crs="EPSG:3857"),
+                                                m._tile_bbox_rd(*m._tile_indices(aoi))))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_amsterdam")
+    by = {c.name: c for c in checks}
+    assert by["georeferencing"].status == "fail"
+    assert "DOES NOT MATCH" in by["georeferencing"].detail
+
+
+def test_record_carries_the_three_measured_notes_verbatim():
+    rec = m.build_record("run_x", [], {})
+    names = {c.name: c for c in rec.checks}
+    assert names["native_matrix_note"].detail == m.NATIVE_MATRIX_NOTE
+    assert "seven tile matrix sets" in m.NATIVE_MATRIX_NOTE
+    assert names["no_upsample_level_note"].detail == m.NO_UPSAMPLE_LEVEL_NOTE
+    assert "level 14 is 0.21 m" in m.NO_UPSAMPLE_LEVEL_NOTE
+    assert names["vintage_pinning_note"].detail == m.VINTAGE_PINNING_NOTE
+    assert "Actueel is a moving alias" in m.VINTAGE_PINNING_NOTE
+
+
+def test_route_probed_requires_every_gating_check():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}).route_probed is True
+    partial = [CheckResult(name=n, status="pass") for n in GATING_CHECKS[:-1]]
+    assert m.build_record("r", partial, {}).route_probed is False
+
+
+def test_pending_verification_can_never_reach_route_probed():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}, verification="pending").route_probed is False
+
+
+def test_run_writes_a_record_over_the_real_driver_with_no_credential(monkeypatch, tmp_path):
+    """No _fetch_read stub here: the real WmtsTileRaster decodes the stubbed
+    JPEG, so this exercises the matrix path end to end."""
+    t = Transport()
+    monkeypatch.setattr(m, "HttpsTransport", lambda host_pin=None: t)
+    rec = m.run(ProbeStore(tmp_path))
+    assert rec.route_probed is True
+    by = {c.name: c for c in rec.checks}
+    assert by["tile_matrix_agreement"].status == "pass"
+    assert by["no_upsample"].status == "pass"
+    tile_urls = [h for h in t.seen if h.endswith(".jpeg")]
+    assert tile_urls
+    assert all("EPSG:28992/13/" in h for h in tile_urls)
+    for href in t.seen:
+        low = href.lower()
+        assert "key=" not in low and "token=" not in low and "apikey" not in low
+```
+
+- [ ] **Step 12: Run the harness tests**
+
+Run: `python -m pytest data/aerial/tests/test_measure_nl_pdok.py -q`
+Expected: PASS (15).
+
+- [ ] **Step 13: Run the live probe**
+
+Run: `python -m data.aerial.probe.measure_nl_pdok`
+Expected: `route_probed=True`, with `tile_matrix_agreement` passing. If
+`tile_matrix_agreement` fails, PDOK has republished its matrix set — re-read the live
+capabilities, update `RD_ORIGIN_X`/`RD_ORIGIN_Y`/`RD_SCALE_DENOMINATOR_L13` and the
+registry's `delivered_gsd_m` together, and re-probe. Do not proceed with a disagreeing
+matrix.
+
+- [ ] **Step 14: Flip to verified and assert release-readiness**
+
+Set `verification: verified_2026-07-30` on `pdok_wmts_rd`. Append to
+`data/aerial/tests/test_registry_data.py`:
+
+```python
+def test_pdok_is_release_ready_and_completes_eu_rests_three_providers(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert next(r for r in prod.access_routes
+                if r.id == "pdok_wmts_rd").verification == "verified_2026-07-30"
+    res = release_ready(registry, nl, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    assert {"de_niedersachsen", "es_pnoa", "nl_pdok"} <= eu
+```
+
+- [ ] **Step 15: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: PASS.
+
+- [ ] **Step 16: Commit**
+
+```bash
+git add data/aerial/drivers/raster/wmts_tile.py \
+        data/aerial/tests/test_raster_wmts.py \
+        data/aerial/sources/registry.yaml \
+        data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt \
+        data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.json \
+        data/aerial/sources/evidence/ev_nl_pdok_ccby_01.json \
+        data/aerial/sources/evidence/ev_nl_pdok_keyless_01.json \
+        data/aerial/sources/probes/nl_pdok \
+        data/aerial/probe/measure_nl_pdok.py \
+        data/aerial/tests/test_measure_nl_pdok.py \
+        data/aerial/tests/test_registry_data.py
+git commit -m "aerial/eu_rest: PDOK Luchtfoto on the native EPSG:28992 matrix, probed
+
+eu_rest needs three providers: Niedersachsen yields 5,712 and PNOA is
+clipped by the 50% provider cap at 7,500, so two reach 13,212 against a
+15,000 target. PDOK adds 4,980, taking the block to 18,192 (design §7.3).
+
+PDOK publishes a genuine EPSG:28992 (RD New) tile matrix set alongside
+EPSG:3857, and every layer links it - so this is not the Web-Mercator-only
+trap that disqualifies France's ortho WMS and Luxembourg's WMTS. Our
+WmtsTileRaster, however, was Mercator-only: EARTH_CIRCUMFERENCE, ORIGIN
+and crs=EPSG:3857 were written into the geometry. This commit makes the
+tile grid a TileMatrix parameter. The change is additive - the Mercator
+path is that same code with origin (-ORIGIN, +ORIGIN), a test asserts the
+two agree across five zoom levels, and basemap.at is untouched. The probe
+re-reads the matrix from the live capabilities and fails if it disagrees
+with the constants tile indices were computed from.
+
+Two more things recorded from measurement. The RD ladder has no 0.25 m
+level - 13 is 0.42 m, 14 is 0.21 m - so the route pins 13 and downsamples
+rather than pinning 14 and interpolating a 0.25 m source up. And it pins
+the dated 2024_ortho25 layer, not the moving Actueel_ortho25 alias, which
+would make both the probe record and the acquisition year unreproducible.
+
+Licence corrected against the research note: PDOK is NOT CC0-grade. The
+capabilities' Fees=none / AccessConstraints=none say the service is free
+to call, not that the data is public domain; the ISO 19115 record the
+capabilities themselves link to makes attribution to Beeldmateriaal.nl
+mandatory under CC BY 4.0. Rights cite that record, not the capabilities
+fields.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 12: Italy Friuli-Venezia Giulia true-ortho — the `si_neighbours` block's margin
+
+`si_neighbours` targets 10,000 crops. SI GURS and CH swisstopo are each clipped by the 50%
+provider cap at exactly 5,000, so the block lands on **exactly** 10,000 — zero slack for QC
+rejection and dedup attrition (design §7.3). That is not a margin, it is a coincidence.
+FVG adds `min(floor(7932/100) × 30, 5000) = 2,370` (the block's cell cap is 30, not 12, per
+parent §3's ~30% sampling density), taking capacity to 12,370. It is also the geographically
+right neighbour: FVG borders Slovenia directly, at 0.2 m true-ortho.
+
+No new driver code: `wms_getmap` + `ogc_wms_caps`, both already implemented.
+
+**Files:**
+- Create: `data/aerial/sources/licences/it_iodl20@2026-07-30.txt`, `...json`
+- Create: `data/aerial/sources/evidence/ev_it_iodl_grant_01.json`,
+  `ev_it_iodl_commercial_01.json`, `ev_it_fvg_adoption_01.json`, `ev_it_fvg_dgr_01.json`
+- Create: `data/aerial/probe/measure_it_fvg.py`
+- Create: `data/aerial/tests/test_measure_it_fvg.py`
+- Modify: `data/aerial/sources/registry.yaml`
+- Modify: `data/aerial/tests/test_registry_data.py`
+
+**Interfaces:**
+- Consumes: `OgcCapsDiscovery(kind, endpoint, source_id, product_id, transport)` and
+  `parse_wms_capabilities`; `WmsGetMapRaster(layer, version, image_format, band_order)`;
+  `HttpsTransport`; the `check_*` functions;
+  `ProbeRecord`/`ProbeStore`/`compute_route_probed`/`probe_path`.
+- Produces: registry source `it_fvg` (block `si_neighbours`) with product `trueorto_1720`
+  and route `irdat_wms`; licence `it_iodl20`; module `data.aerial.probe.measure_it_fvg`
+  exporting `AOIS`, `SOURCE_ID`, `PRODUCT_ID`, `ROUTE_ID`, `ENDPOINT`, `LAYER`,
+  `WMS_VERSION`, `IMAGE_FORMAT`, `REQUEST_CRS`, `DECLARED_LAYER_CRS`, `NATIVE_GSD_M`,
+  `DELIVERED_GSD_M`, `MIN_BAND_STD`, `MAX_BAND_MEAN`, `AXIS_ORDER_TRAP_NOTE`,
+  `NARROW_CRS_DECLARATION_NOTE`, `ACQUISITION_RANGE_NOTE`, `blank_response_guard`,
+  `build_record`, `run`, `main`.
+
+#### Live measurements this task is built on (2026-07-30, this environment)
+
+| Measurement | Value |
+|---|---|
+| `GET https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows?service=WMS&request=GetCapabilities&version=1.3.0` | HTTP 200, 26,737 B, `text/xml`, `<Title>GeoServer Web Map Service IRDAT FVG` |
+| `<Fees>` / `<AccessConstraints>` | `NONE` / `NONE` |
+| Layer | `trueorto_FVG_1720`, `<Title>TrueOrtofoto FVG 2020</Title>`, `queryable="1"`, KeywordList `trueorto_FVG_1720`, `WCS`, `ECW` |
+| CRS declared **on the layer** | `EPSG:3045`, `CRS:84` — and nothing else |
+| CRS present anywhere in the document | `EPSG:25833`, `EPSG:3004`, `EPSG:3045`, `EPSG:32633`, `EPSG:4326`, `EPSG:6708`, `EPSG:900913`, `CRS:84` |
+| Layer `EX_GeographicBoundingBox` | lon 12.292988–13.927388, lat 45.554110–46.668384 |
+| Formats | incl. `image/geotiff`, `image/tiff`, `image/jpeg`, `image/png` |
+| GetMap 640×640 at 0.2 m, `image/geotiff`, **EPSG:32633**, Trieste | HTTP 200, 1,229,820 B, 3 bands uint8, `crs EPSG:32633`, `res (0.2, 0.2)`, `nodata 0.0`, bounds **exactly** the requested bbox, std `[61.58, 50.79, 48.68]` |
+| Same over Udine / Pordenone / Tarvisio | HTTP 200, 1,229,820 B each, 3 bands, res (0.2, 0.2), bounds exact, std minimum `45.13` |
+| 2560×2560 at 0.2 m, EPSG:32633, Trieste | HTTP 200, `image/geotiff`, 19,663,740 B, EPSG:32633, res (0.2, 0.2), 3 bands |
+| Same request with BBOX sent **northing-first** | **HTTP 200**, `image/geotiff`, 26,216,072 B, **4 bands**, per-band std `[0.0, 0.0, 0.0, 0.0]`, per-band mean `[255.0, 255.0, 255.0, 255.0]` |
+| `EPSG:3045` easting-first (the declared CRS, wrong order) | **HTTP 200**, 4 bands, std `[0.0]×4`, mean `[255.0]×4` — pure white |
+| `EPSG:3045` northing-first (correct order for 3045) | HTTP 200, 3 bands, std `[63.12, 49.12, 46.24]` — identical imagery to the EPSG:32633 request |
+| WFS on the same workspace | GetCapabilities HTTP 200 but **511 B and zero feature types** — no per-block date index exists here |
+| IODL 2.0 text, `https://www.dati.gov.it/content/italian-open-data-license-v20` | HTTP 200, `text/html` |
+| IRDAT catalogue home, `https://irdat.regione.fvg.it/consultatore-dati-ambientali-territoriali/home?language=it` | HTTP 200, 11,976 B, declares IODL 2.0 as the Region's standard licence and links DGR 2626/2014 |
+| DGR 2626/2014 Allegato 1, `http://mtom.regione.fvg.it/storage/2014_2626/Allegato 1 alla Delibera 2626-2014.pdf` | HTTP 200, 290,006 B, `application/pdf`, 21 pages |
+
+Three consequences.
+
+1. **`EPSG:3045` is a northing-first trap and must not be the pinned CRS.** EPSG:3045 is
+   ETRS89/UTM 33N in the authority's **N,E** axis order — the layer's own `<BoundingBox
+   CRS="EPSG:3045" minx="5047935.0" miny="292830.0" ...>` gives it away, northing in `minx`.
+   `WmsGetMapRaster.build_getmap_url` flips the BBOX only when the CRS `is_geographic`,
+   which is correct for every route the registry has today but wrong for EPSG:3045. Sending
+   easting-first to EPSG:3045 returns HTTP 200 and a pure white 4-band raster — measured.
+   The route therefore pins `EPSG:32633`, the easting-first WGS84/UTM 33N code the server
+   honours and stamps into the response, which measurably returns the identical imagery.
+2. **The layer's declared CRS list is misleadingly narrow.** It advertises only `EPSG:3045`
+   and `CRS:84`, yet the server serves `EPSG:32633` correctly and echoes it in the response
+   GeoTIFF. The discovery check must therefore assert the *layer exists* and record the
+   narrow declaration as a finding, not assert that the requested CRS appears in it — that
+   assertion would fail against a server that demonstrably works.
+3. **The blank response has a *different band count*, so a band-count check will not catch
+   it.** The white raster comes back with 4 bands, alpha 255 everywhere, so
+   `split_footprint` folds it into `valid = alpha > 0` — all True — leaving 3 white bands
+   and a fully-valid mask. Nothing about the shape is wrong. Only a pixel-statistics
+   assertion catches this.
+
+#### Licence: IODL 2.0, confirmed to permit all three uses
+
+The brief's instruction was to confirm IODL 2.0 permits research training, commercial
+training **and** redistribution of derived crops, and to report BLOCKED if it does not. It
+does, and the grant is explicit rather than inferred:
+
+- **§2 Concessione della Licenza** grants, worldwide, free, perpetual, irrevocable and
+  non-exclusive, the right to *"riprodurre, distribuire al pubblico … pubblicare, estrarre e
+  reimpiegare le Informazioni"* and to *"creare un Lavoro derivato ed esercitare sul Lavoro
+  derivato i diritti di cui al punto precedente"* — i.e. derivative works carry the same
+  distribution rights. A crop is a `Lavoro derivato` under §1's definition ("ogni traduzione,
+  adattamento, trasformazione, diversa disposizione ed ogni altra modifica delle
+  Informazioni").
+- **§3 Usi consentiti** states outright: *"Tu puoi esercitare i diritti concessi con la
+  presente licenza in modo libero e gratuito, anche qualora la finalità da Te perseguita sia
+  di tipo commerciale."*
+- The only condition is attribution: *"indicare la fonte delle Informazioni e il nome del
+  Licenziante, includendo, se possibile, una copia di questa licenza o un collegamento
+  (link) ad essa"*, plus not implying official endorsement.
+- Unlike IODL 1.0, IODL 2.0 carries **no share-alike obligation** on derivative works.
+
+**The binding of that licence to this layer is weaker than Niedersachsen's and the registry
+says so.** The WMS capabilities declare `<AccessConstraints>NONE</AccessConstraints>`, which
+is not a grant, and the per-dataset IRDAT metadata records carry no licence field at all
+(checked). The chain is catalogue-level, not layer-level: the IRDAT catalogue that serves
+this WMS declares IODL 2.0 as the Region's standard licence under art. 8 D.Lgs 36/2006 and
+art. 4 c.4 LR 7/2014, and the regional rules it links (DGR 2626/2014 Allegato 1 §7) state
+the data are licensed *"consentendone la più ampia e libera utilizzazione gratuita, previa
+citazione della fonte, anche per fini commerciali e con finalità di lucro"* and *"devono
+essere licenziati con l'Italian Open Data Licence v2.0"*. Both links are archived, both are
+cited, and the registry `notes` record that no layer-level declaration exists.
+
+- [ ] **Step 1: Archive the licence and its four evidence records**
+
+Write `data/aerial/sources/licences/it_iodl20@2026-07-30.txt`. Every quote cited by a rights
+decision below is a literal substring of this file:
+
+```
+Italian Open Data Licence v2.0 (IODL 2.0)
+as adopted by the Regione Autonoma Friuli Venezia Giulia
+Sources:
+  A) https://www.dati.gov.it/content/italian-open-data-license-v20
+     HTTP 200, retrieved 2026-07-30 - the licence text itself
+  B) https://irdat.regione.fvg.it/consultatore-dati-ambientali-territoriali/home?language=it
+     HTTP 200, 11,976 bytes, retrieved 2026-07-30 - the catalogue that serves
+     the trueorto_FVG_1720 WMS, declaring its standard licence
+  C) http://mtom.regione.fvg.it/storage/2014_2626/Allegato 1 alla Delibera 2626-2014.pdf
+     HTTP 200, 290,006 bytes, application/pdf, 21 pages, retrieved 2026-07-30 -
+     "Regole in materia di dati aperti e loro utilizzo", the instrument the
+     IRDAT page links, section 7
+Retrieved: 2026-07-30
+
+NOTE ON SOURCES B AND C: extracted from HTML and from a PDF text layer
+respectively. Whitespace artefacts (line breaks mid-word, doubled spaces) are
+normalised. No word has been added, removed or reordered.
+
+--- A: IODL 2.0, section 1, "Definizioni" ---
+
+"Lavoro derivato", ogni traduzione, adattamento, trasformazione, diversa
+disposizione ed ogni altra modifica delle Informazioni o di una parte
+sostanziale della banca di dati;
+
+--- A: IODL 2.0, section 2, "Concessione della Licenza" ---
+
+Il Licenziante concede una licenza per tutto il mondo, gratuita, perpetua, non
+revocabile e non esclusiva alle condizioni di seguito indicate:
+
+Sei libero di:
+
+riprodurre, distribuire al pubblico, concedere in locazione, presentare e
+dimostrare in pubblico, comunicare al pubblico, messa a disposizione del
+pubblico inclusa, trasmettere e ritrasmettere in qualunque modo, eseguire,
+recitare, rappresentare, includere in opere collettive e/o composte pubblicare,
+estrarre e reimpiegare le Informazioni;
+
+creare un Lavoro derivato ed esercitare sul Lavoro derivato i diritti di cui al
+punto precedente, per esempio attraverso la combinazione con altre informazioni
+(mashup).
+
+A condizione di:
+
+indicare la fonte delle Informazioni e il nome del Licenziante, includendo, se
+possibile, una copia di questa licenza o un collegamento (link) ad essa.
+
+non riutilizzare le Informazioni in un modo che suggerisca che abbiano carattere
+di ufficialità o che il Licenziante approvi l'uso che fai delle Informazioni;
+
+prendere ogni misura ragionevole affinché gli usi innanzi consentiti non traggano
+in inganno altri soggetti e le Informazioni medesime non vengano travisate.
+
+--- A: IODL 2.0, section 3, "Usi consentiti" ---
+
+Tu puoi esercitare i diritti concessi con la presente licenza in modo libero e
+gratuito, anche qualora la finalità da Te perseguita sia di tipo commerciale.
+
+--- B: IRDAT catalogue, standard-licence declaration ---
+
+Regole in materia di dati aperti e loro utilizzo. ITALIA OPEN DATA LICENSE V2.0
+(IODL 2.0). Licenza adottata dalla Regione autonoma Friuli Venezia Giulia come
+"standard" ai sensi dell'articolo 8 del Decreto Legislativo 36/2006 ed in
+ottemperanza a quanto stabilito dall'articolo 4, comma 4, della Legge Regionale
+7/2014 "Disposizioni in materia di dati aperti e loro riutilizzo".
+
+--- C: DGR 2626/2014 Allegato 1, section 7, "Licenze standard" ---
+
+Le licenze per il riutilizzo definiscono le condizioni e le modalità di
+riutilizzo dei dati pubblici e dei documenti contenenti dati pubblici di cui la
+Regione Autonoma Friuli Venezia Giulia abbia la titolarità o la piena
+disponibilità, consentendone la più ampia e libera utilizzazione gratuita,
+previa citazione della fonte, anche per fini commerciali e con finalità di
+lucro, in conformità all'art 8 del d.lgs. 36/2006, richiamato dall'articolo 4,
+comma 4, della legge regionale 7/2014.
+
+--- SCOPE NOTE, recorded rather than glossed over ---
+
+The trueorto_FVG_1720 WMS declares <AccessConstraints>NONE</AccessConstraints>,
+which is not a licence grant, and the per-dataset IRDAT metadata records carry
+no licence field. The binding of IODL 2.0 to this layer is therefore
+CATALOGUE-LEVEL (source B, the catalogue that serves the WMS, plus source C,
+the regional rules it links), not layer-level. That is weaker than an in-band
+per-layer declaration such as Niedersachsen's and is recorded as such in the
+registry notes.
+```
+
+```bash
+python - <<'PY'
+import hashlib, json, pathlib
+p = pathlib.Path("data/aerial/sources/licences/it_iodl20@2026-07-30.txt")
+digest = hashlib.sha256(p.read_bytes()).hexdigest()
+p.with_suffix(".json").write_text(json.dumps({
+    "snapshot_id": "it_iodl20@2026-07-30",
+    "source_url": "https://www.dati.gov.it/content/italian-open-data-license-v20",
+    "retrieved_on": "2026-07-30",
+    "sha256": digest,
+}, indent=2) + "\n")
+ev = pathlib.Path("data/aerial/sources/evidence")
+records = [
+    ("ev_it_iodl_grant_01",
+     "https://www.dati.gov.it/content/italian-open-data-license-v20",
+     "creare un Lavoro derivato ed esercitare sul Lavoro derivato i diritti di cui al"),
+    ("ev_it_iodl_commercial_01",
+     "https://www.dati.gov.it/content/italian-open-data-license-v20",
+     "anche qualora la finalità da Te perseguita sia di tipo commerciale."),
+    ("ev_it_fvg_adoption_01",
+     ("https://irdat.regione.fvg.it/consultatore-dati-ambientali-territoriali/"
+      "home?language=it"),
+     ("ITALIA OPEN DATA LICENSE V2.0\n(IODL 2.0). Licenza adottata dalla Regione "
+      "autonoma Friuli Venezia Giulia come\n\"standard\"")),
+    ("ev_it_fvg_dgr_01",
+     ("http://mtom.regione.fvg.it/storage/2014_2626/"
+      "Allegato%201%20alla%20Delibera%202626-2014.pdf"),
+     "anche per fini commerciali e con finalità di\nlucro"),
+]
+text = p.read_text(encoding="utf-8")
+for ev_id, url, quote in records:
+    assert quote in text, ev_id      # literal substring of the archive, or stop
+    (ev / f"{ev_id}.json").write_text(json.dumps({
+        "evidence_id": ev_id, "url": url, "quote": quote,
+        "retrieved_on": "2026-07-30", "sha256": digest,
+        "archived_path": str(p),
+    }, indent=2, ensure_ascii=False) + "\n")
+print(digest)
+PY
+```
+
+The three quotes that span a line break in the archive above are written with `\n` in the
+exact position the archive has it. If the archive is re-wrapped, re-run this script — it
+asserts each quote is a substring before writing, so a mismatch stops here rather than
+surfacing in Task 13.
+
+Re-fetch all three sources and confirm none has drifted:
+
+```bash
+python - <<'PY'
+import certifi, requests
+checks = [
+    ("https://www.dati.gov.it/content/italian-open-data-license-v20",
+     ["anche qualora la finalit", "di tipo commerciale",
+      "creare un Lavoro derivato"]),
+    ("https://irdat.regione.fvg.it/consultatore-dati-ambientali-territoriali/home",
+     ["ITALIA OPEN DATA LICENSE V2.0", "IODL 2.0"]),
+]
+for url, needles in checks:
+    r = requests.get(url, params={"language": "it"} if "irdat" in url else None,
+                     verify=certifi.where(), timeout=90)
+    assert r.status_code == 200, (url, r.status_code)
+    for n in needles:
+        assert n in r.text, (url, n)
+    print("ok", url, len(r.content), "bytes")
+r = requests.get("http://mtom.regione.fvg.it/storage/2014_2626/"
+                 "Allegato%201%20alla%20Delibera%202626-2014.pdf",
+                 verify=certifi.where(), timeout=120)
+assert r.status_code == 200 and r.content[:4] == b"%PDF", r.status_code
+print("ok DGR 2626/2014 Allegato 1,", len(r.content), "bytes")
+PY
+```
+
+- [ ] **Step 2: Write the failing registry-data tests**
+
+Append to `data/aerial/tests/test_registry_data.py`, and add `"it_fvg"` to the expected
+source-id set:
+
+```python
+# --- Wave A, Task 12: Italy Friuli-Venezia Giulia -----------------------------
+
+def test_fvg_gives_si_neighbours_its_margin(registry):
+    """SI and CH are each clipped at 5,000 by the 50% provider cap, so the
+    block lands on exactly its 10,000 target with zero slack for QC and dedup
+    attrition (design §7.3). FVG is the third provider."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    assert it.block == "si_neighbours"
+    assert it.countries == ["IT"]
+    providers = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    assert {"si_dof", "ch_swisstopo", "it_fvg"} <= providers
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.native_gsd_m.min == 0.2 and prod.native_gsd_m.max == 0.2
+    assert prod.bands == ["R", "G", "B"]
+    assert prod.geometry == "true_ortho"
+
+
+def test_fvg_pins_the_easting_first_crs_not_the_declared_northing_first_one(registry):
+    """EPSG:3045 is ETRS89/UTM33N in the authority's N,E order, and it is the
+    only projected CRS the layer advertises. WmsGetMapRaster flips the BBOX
+    only for GEOGRAPHIC CRSs, so a route pinned to 3045 would send
+    easting-first and get HTTP 200 with a pure white raster - measured
+    2026-07-30. The route pins EPSG:32633, which the server honours and
+    echoes, and which returns identical imagery."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "EPSG:32633" in notes
+    assert "EPSG:3045" in notes
+    route = next(r for p in it.products for r in p.access_routes if r.id == "irdat_wms")
+    assert route.raster.driver == "wms_getmap"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_fvg_route_delivers_at_native_resolution(registry):
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    route = next(r for r in prod.access_routes if r.id == "irdat_wms")
+    assert route.delivered_gsd_m == 0.2 == prod.native_gsd_m.max
+
+
+def test_fvg_acquisition_is_a_multi_year_range_not_a_fabricated_date(registry):
+    """The layer is a 2017-2020 survey composite, there is no per-block date
+    index (the workspace's WFS declares zero feature types), and the only
+    date signal is the layer identifier. Recording that as `range` is what
+    makes data/aerial/acquisition.py label these crops season 'unknown'
+    rather than assigning one."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "range"
+
+
+def test_fvg_licence_is_iodl_20_and_every_allow_cites_a_backing_quote(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["it_iodl20"]
+    assert lic.spdx is None          # IODL 2.0 has no SPDX identifier; do not invent one
+    assert "Italian Open Data Licence v2.0" in lic.instrument
+    assert lic.attribution.required is True
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    expected = ["ev_it_iodl_grant_01", "ev_it_iodl_commercial_01",
+                "ev_it_fvg_adoption_01", "ev_it_fvg_dgr_01"]
+    for name in ("train_research", "train_commercial", "redistribute_pixels_source",
+                 "redistribute_pixels_crops", "redistribute_examples"):
+        right = lic.rights[name]
+        assert right.decision == "allow", name
+        assert right.evidence == expected, name
+    for ev_id in expected:
+        assert ev.load(ev_id).quote in text, ev_id
+
+
+def test_fvg_records_that_the_licence_binding_is_catalogue_level(registry):
+    """The WMS says AccessConstraints NONE and the per-dataset IRDAT records
+    carry no licence field. That is a real weakness in the evidence chain and
+    must be stated, not glossed."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "catalogue-level" in notes
+    assert "AccessConstraints" in notes
+```
+
+- [ ] **Step 3: Run the tests to verify they fail**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: FAIL — `StopIteration` on `s.id == "it_fvg"` and a set mismatch.
+
+- [ ] **Step 4: Edit `registry.yaml`**
+
+Add to `licences:`:
+
+```yaml
+  it_iodl20:
+    id: it_iodl20
+    instrument: Italian Open Data Licence v2.0 (IODL 2.0)
+    # IODL 2.0 has no SPDX identifier. Leaving this null is a statement that
+    # none exists, not an omission; mapping it to CC-BY-4.0 would assert an
+    # equivalence this repo has not established.
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: it_iodl20@2026-07-30
+    source_url: https://www.dati.gov.it/content/italian-open-data-license-v20
+    text_sha256: PASTE_THE_DIGEST_PRINTED_BY_STEP_1
+    attribution:
+      required: true
+      # IODL 2.0 §2's only substantive condition: "indicare la fonte delle
+      # Informazioni e il nome del Licenziante, includendo, se possibile, una
+      # copia di questa licenza o un collegamento (link) ad essa"
+      # (ev_it_iodl_grant_01). The Licenziante here is the Region, named as
+      # the data owner by DGR 2626/2014 §7 (ev_it_fvg_dgr_01).
+      string: "Regione Autonoma Friuli Venezia Giulia - IRDAT FVG, IODL 2.0 (https://www.dati.gov.it/content/italian-open-data-license-v20)"
+      condition: >
+        The instrument requires BOTH the source and the Licenziante's name,
+        with a link to the licence where possible, AND forbids reuse that
+        suggests official character or regional endorsement
+        (ev_it_iodl_grant_01). A dataset card carrying these crops must
+        therefore state that the Region does not endorse the derived work.
+    rights:
+      # Four evidence records, because the chain has four links and each is
+      # archived separately: the derivative-work grant (IODL 2.0 §2), the
+      # explicit commercial permission (§3), the FVG catalogue's declaration
+      # that IODL 2.0 is its standard licence, and the regional rules
+      # (DGR 2626/2014 Allegato 1 §7) that mandate it and independently state
+      # commercial reuse is permitted. No capabilities field is cited: this
+      # service's <AccessConstraints>NONE</AccessConstraints> is not a grant.
+      train_research:             {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+```
+
+Add to `sources:`:
+
+```yaml
+  - id: it_fvg
+    name: Regione Autonoma Friuli Venezia Giulia - TrueOrtofoto FVG 2017-2020
+    block: si_neighbours
+    countries: [IT]
+    notes: >
+      Slovenia's direct western neighbour, ~7,932 km2 of 0.2 m true-ortho over
+      a keyless GeoServer WMS. Added because si_neighbours would otherwise
+      land on EXACTLY its 10,000-crop target from SI and CH alone, both
+      clipped by the 50% provider cap, leaving zero slack for QC and dedup
+      attrition (design §7.3).
+      Three measured traps.
+      (1) CRS. The layer advertises only EPSG:3045 and CRS:84. EPSG:3045 is
+      ETRS89/UTM 33N in the authority's NORTHING-FIRST axis order - its own
+      BoundingBox proves it, minx="5047935.0" - and WmsGetMapRaster flips the
+      BBOX only for geographic CRSs, so a route pinned to EPSG:3045 would send
+      easting-first and receive HTTP 200 with a pure WHITE 4-band raster.
+      Measured 2026-07-30. This route therefore pins EPSG:32633, which the
+      server honours and echoes in the response GeoTIFF and which returns
+      byte-for-byte the same imagery as a correctly-ordered EPSG:3045 request.
+      (2) The blank response has a DIFFERENT band count (4, alpha 255
+      everywhere) from the good one (3), so it passes every shape check and
+      the footprint fold leaves valid all-True. Only pixel statistics catch
+      it, and the probe asserts them.
+      (3) The declared layer CRS list is narrower than what the server serves,
+      so discovery records it as a finding rather than asserting the requested
+      CRS appears in it.
+      Licence binding is CATALOGUE-LEVEL, not layer-level: the WMS declares
+      <AccessConstraints>NONE</AccessConstraints>, which is not a grant, and
+      per-dataset IRDAT metadata records carry no licence field. The IRDAT
+      catalogue that serves this WMS declares IODL 2.0 as the Region's
+      standard licence (ev_it_fvg_adoption_01) and the regional rules it links
+      mandate it and permit commercial reuse (ev_it_fvg_dgr_01). That is a
+      weaker chain than an in-band per-layer declaration and is recorded here
+      as such.
+      FVG has four provinces (Gorizia, Pordenone, Trieste, Udine); design
+      §7.2's administrative-region cap is evaluated at province granularity
+      for Italy, so a crop's region attribute must be its province, not the
+      region.
+    products:
+      - id: trueorto_1720
+        geometry: true_ortho
+        native_gsd_m: {min: 0.2, max: 0.2}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The layer's own KeywordList names ECW, a lossy wavelet format, as
+        # the underlying store; the WMS re-renders from it per request.
+        # Neither the wavelet rate nor the render quality is declared, so the
+        # codec is recorded as what the service names and the lossiness as
+        # what ECW is - not guessed at as lossless because the response
+        # happens to arrive as a GeoTIFF.
+        compression: {codec: ecw, lossy: true}
+        licence: it_iodl20@2026-07-30
+        acquisition:
+          level: product
+          precision: range                # 2017-2020 survey composite
+          provenance: layer_identifier    # "trueorto_FVG_1720" == 17-20
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, IODL 2.0, native EPSG:32633 at 0.2 m true-ortho"
+            - "direct Slovenian border neighbour; gives si_neighbours its only slack"
+            - "true-ortho, so building lean is corrected - structurally unlike SI DOF's ortho"
+            - "acquisition is a 2017-2020 range, so season is unknown per design §7.4"
+        access_routes:
+          - id: irdat_wms
+            rendered: true
+            verification: pending          # flipped by measure_it_fvg.py
+            delivered_gsd_m: 0.2
+            preference: 1
+            discovery:
+              driver: ogc_wms_caps
+              endpoint: "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "irdat-ortofoto.regione.fvg.it"
+              evidence: [ev_it_fvg_adoption_01]
+            raster: {driver: wms_getmap}
+```
+
+- [ ] **Step 5: Run the registry tests**
+
+Run: `python -m pytest data/aerial/tests/test_registry_data.py -q`
+Expected: PASS.
+
+- [ ] **Step 6: Write the probe harness**
+
+Create `data/aerial/probe/measure_it_fvg.py`:
+
+```python
+"""FVG true-ortho WMS route (`it_fvg/trueorto_1720/irdat_wms`) probe.
+
+Same shape as measure_si_dof.py: module-level AOI constants, small pure
+helpers, build_record(...), run(store) -> ProbeRecord. This harness never
+reads registry.yaml; the route's registry values are restated as constants.
+
+The route's whole risk is CRS axis order, and this endpoint expresses it in
+the nastiest available form. The layer advertises EPSG:3045 - ETRS89/UTM 33N
+in the authority's NORTHING-FIRST order - as its only projected CRS. Sending
+that code easting-first, which is what WmsGetMapRaster does for any
+non-geographic CRS, returns HTTP 200 with a pure white raster carrying FOUR
+bands instead of three: the alpha channel is 255 everywhere, so
+split_footprint folds it into valid = all True and hands back three white
+bands with a fully-valid mask. Every shape check passes. Only pixel
+statistics catch it, which is why blank_response_guard's verdict is folded
+into the GATING pixel_semantics result here rather than reported beside it.
+
+    python -m data.aerial.probe.measure_it_fvg
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+from pathlib import Path
+
+from requests.exceptions import RequestException
+
+from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery, parse_wms_capabilities
+from data.aerial.drivers.raster.wms_getmap import WmsGetMapRaster
+from data.aerial.drivers.transport.https import HttpsTransport
+from data.aerial.probe.checks import (
+    CheckResult, check_georeferencing, check_metadata_completeness, check_native_read,
+    check_pixel_semantics, check_radiometry, check_reproducibility, check_throughput,
+)
+from data.aerial.probe.runner import ProbeRecord, ProbeStore, compute_route_probed, probe_path
+from data.aerial.types import NativeRead, NativeRequest, SourceTile
+
+SOURCE_ID = "it_fvg"
+PRODUCT_ID = "trueorto_1720"
+ROUTE_ID = "irdat_wms"
+LICENCE_REF = "it_iodl20@2026-07-30"
+
+# registry.yaml it_fvg.trueorto_1720.access_routes.irdat_wms
+ENDPOINT = "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows"
+LAYER = "trueorto_FVG_1720"      # measured from the live capabilities document
+WMS_VERSION = "1.3.0"
+IMAGE_FORMAT = "image/geotiff"   # carries real server-embedded georeferencing
+HOST_PIN = "irdat-ortofoto.regione.fvg.it"
+
+# EPSG:32633 (WGS84 / UTM 33N), NOT the EPSG:3045 the layer advertises: 3045
+# is the same projection in the authority's northing-first axis order, and
+# WmsGetMapRaster sends easting-first for every non-geographic CRS. See
+# AXIS_ORDER_TRAP_NOTE.
+REQUEST_CRS = "EPSG:32633"
+DECLARED_LAYER_CRS = ("EPSG:3045", "CRS:84")   # what the layer actually advertises
+
+NATIVE_GSD_M = 0.2       # registry: products.trueorto_1720.native_gsd_m
+DELIVERED_GSD_M = 0.2    # registry: access_routes.irdat_wms.delivered_gsd_m
+
+# One 128 m x 128 m window per AOI (640x640 px at 0.2 m, ~1.23 MB measured) -
+# enough to characterise the route, nothing bulk (Phase 0 ships no crops).
+WINDOW_HALF_M = 64.0
+WINDOW_PX = int(round((2 * WINDOW_HALF_M) / DELIVERED_GSD_M))
+
+# Blank-response thresholds. The axis-order response measures exactly
+# std 0.0 / mean 255.0 on every band; the lowest per-band std measured across
+# the four AOIs on 2026-07-30 was 45.13 (Pordenone, blue). 5.0 sits an order
+# of magnitude below any real observation and infinitely above a blank one.
+MIN_BAND_STD = 5.0
+MAX_BAND_MEAN = 250.0
+
+# One AOI in each of FVG's four provinces, all inside the layer's own
+# advertised extent (lon 12.292988-13.927388, lat 45.554110-46.668384, read
+# live). Design §7.2's administrative-region cap is evaluated per province
+# for Italy, so a route proven only around Trieste would not evidence the
+# capacity this source is added for. Coordinates are approximate town centres.
+AOIS = {
+    "urban_trieste": (45.6495, 13.7768),        # provincia di Trieste
+    "urban_udine": (46.0637, 13.2350),          # provincia di Udine
+    "plain_pordenone": (45.9626, 12.6558),      # provincia di Pordenone
+    "alpine_tarvisio": (46.5050, 13.5800),      # provincia di Udine, Alpi Giulie
+}
+
+AXIS_ORDER_TRAP_NOTE = (
+    "This layer advertises exactly two CRSs: EPSG:3045 and CRS:84. EPSG:3045 "
+    "is ETRS89 / UTM zone 33N in the AUTHORITY's axis order, which for that "
+    "code is NORTHING first - the layer's own capabilities entry gives it "
+    "away, <BoundingBox CRS=\"EPSG:3045\" minx=\"5047935.0\" miny=\"292830.0\">, "
+    "a northing in minx. WmsGetMapRaster.build_getmap_url flips the BBOX only "
+    "when the CRS is GEOGRAPHIC, so it would send EPSG:3045 easting-first. "
+    "Measured directly on 2026-07-30, that request returns HTTP 200, "
+    "image/geotiff, 26,216,072 bytes, FOUR bands, per-band std "
+    "[0.0, 0.0, 0.0, 0.0] and per-band mean [255.0, 255.0, 255.0, 255.0] - a "
+    "pure white image with an alpha channel that is 255 everywhere. Because "
+    "the alpha is fully opaque, split_footprint folds it into valid = all "
+    "True and returns three white bands with a perfect mask: the band count, "
+    "the dtype, the nodata and the georeferencing all check out. Only pixel "
+    "statistics catch it. This route therefore pins EPSG:32633 - the "
+    "easting-first WGS84/UTM 33N code the server honours and echoes in the "
+    "response, measured to return the identical imagery to a correctly "
+    "northing-ordered EPSG:3045 request (std [63.12, 49.12, 46.24] vs "
+    "[62.77, 48.75, 45.84]) - and this probe asserts non-blank pixels per "
+    "band, folding that verdict into the GATING pixel_semantics check.")
+
+NARROW_CRS_DECLARATION_NOTE = (
+    "The layer's declared CRS list is NARROWER than what the server actually "
+    "serves. Measured 2026-07-30, layer trueorto_FVG_1720 advertises only "
+    "EPSG:3045 and CRS:84, while the capabilities document as a whole "
+    "mentions EPSG:25833, EPSG:3004, EPSG:3045, EPSG:32633, EPSG:4326, "
+    "EPSG:6708 and EPSG:900913, and a live GetMap in EPSG:32633 succeeds and "
+    "is echoed back as EPSG:32633 in the response GeoTIFF. The discovery "
+    "check therefore asserts the LAYER exists and records the declared list "
+    "as a finding; asserting that the requested CRS appears in the layer's "
+    "declaration would fail against a server that demonstrably works. What "
+    "gates instead is the response: georeferencing fails unless the server "
+    "stamps EPSG:32633 into the GeoTIFF it returns.")
+
+ACQUISITION_RANGE_NOTE = (
+    "The only date signal this route carries is the layer identifier: "
+    "'trueorto_FVG_1720' encodes the 2017-2020 survey window, and the layer "
+    "title is 'TrueOrtofoto FVG 2020'. There is no per-block date index to "
+    "join against - measured 2026-07-30, the same GeoServer workspace's WFS "
+    "GetCapabilities returns HTTP 200 with 511 bytes and ZERO feature types, "
+    "and the IRDAT per-dataset metadata records carry no acquisition field. "
+    "acquisition is therefore recorded as level: product, precision: range, "
+    "which is what makes data/aerial/acquisition.py label every crop from "
+    "this source season 'unknown' (design §7.4) rather than assigning a "
+    "season to a four-year window. That is a real, quantified shortfall for "
+    "this source, not a defect in the recording.")
+
+
+def _aoi_bbox_native(aoi: str, half_m: float = WINDOW_HALF_M):
+    """WGS84 lat/lon -> EPSG:32633, via rasterio.warp - the same CRS-transform
+    utility measure_si_dof.py uses at the harness level (grid/resample.py
+    remains the only module that resamples pixels; this transforms a point)."""
+    from rasterio.warp import transform
+    lat, lon = AOIS[aoi]
+    xs, ys = transform("EPSG:4326", REQUEST_CRS, [lon], [lat])
+    cx, cy = xs[0], ys[0]
+    return (cx - half_m, cy - half_m, cx + half_m, cy + half_m)
+
+
+def _window_ground_km2(half_m: float = WINDOW_HALF_M) -> float:
+    """UTM 33N's scale factor stays within ~0.04% of unity across FVG's
+    east-west extent, so CRS-unit metres are ground metres to well within
+    probe tolerance."""
+    return ((2 * half_m) / 1000.0) ** 2
+
+
+def blank_response_guard(read: NativeRead) -> tuple[bool, dict]:
+    """True when the response carries real imagery rather than the blank
+    white raster an axis-order mistake produces. See AXIS_ORDER_TRAP_NOTE:
+    on this endpoint the blank response has a different band count from the
+    good one and still passes every shape check, so this is the only thing
+    between it and route_probed."""
+    px = read.pixels
+    stds = [float(px[:, :, i].std()) for i in range(px.shape[2])]
+    means = [float(px[:, :, i].mean()) for i in range(px.shape[2])]
+    ok = all(s >= MIN_BAND_STD for s in stds) and all(m <= MAX_BAND_MEAN for m in means)
+    return ok, {"band_std": stds, "band_mean": means,
+                "min_band_std_threshold": MIN_BAND_STD,
+                "max_band_mean_threshold": MAX_BAND_MEAN}
+
+
+def _fetch_read(transport, aoi: str) -> NativeRead:
+    bbox = _aoi_bbox_native(aoi)
+    tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID, tile_id=aoi, bbox=bbox,
+                      tile_crs=REQUEST_CRS, native_gsd_m=NATIVE_GSD_M,
+                      acquired_start=None, acquired_end=None, acquired_precision="range",
+                      href=ENDPOINT)
+    req = NativeRequest(tile=tile, bbox_native=bbox, delivered_gsd_m=DELIVERED_GSD_M,
+                        level=None)
+    reader = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION, image_format=IMAGE_FORMAT,
+                             band_order=("R", "G", "B"))  # registry: products bands
+    return reader.read_native(req, transport=transport)
+
+
+def _reachability_check(transport) -> tuple[CheckResult, bytes]:
+    url = f"{ENDPOINT}?service=WMS&request=GetCapabilities&version={WMS_VERSION}"
+    try:
+        payload = transport.get(url)
+    except RequestException as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=f"HTTPS GET to {url} failed: {type(exc).__name__}: {exc}"),
+                b"")
+    try:
+        parse_wms_capabilities(payload.decode("utf-8", errors="replace"))
+    except ValueError as exc:
+        return (CheckResult(name="reachability", status="fail",
+                            detail=(f"HTTP succeeded ({len(payload)} bytes) but the payload "
+                                    f"is not a WMS capabilities document (GeoServer answers "
+                                    f"ServiceExceptions with HTTP 200): {exc}")), payload)
+    return (CheckResult(name="reachability", status="pass",
+                        detail=f"HTTPS GET to {url} succeeded, {len(payload)} bytes, "
+                               "parsed as WMS_Capabilities",
+                        metrics={"endpoint": url, "bytes": len(payload)}), payload)
+
+
+def _discovery_check(transport) -> tuple[CheckResult, dict]:
+    disc = OgcCapsDiscovery(kind="ogc_wms_caps", endpoint=ENDPOINT, source_id=SOURCE_ID,
+                            product_id=PRODUCT_ID, transport=transport)
+    layers = disc.layers()
+    if LAYER not in layers:
+        return (CheckResult(name="discovery", status="fail",
+                            detail=f"layer {LAYER!r} not found among {sorted(layers)}",
+                            metrics={"layers": sorted(layers)}), layers)
+    declared = layers[LAYER].get("crs", [])
+    return (CheckResult(
+        name="discovery", status="pass",
+        detail=(f"WMS capabilities parsed from {ENDPOINT}; layer {LAYER!r} present, title "
+                f"{layers[LAYER].get('title')!r}, declaring CRS {declared}. The requested "
+                f"{REQUEST_CRS} is deliberately NOT asserted to be in that list. "
+                + NARROW_CRS_DECLARATION_NOTE),
+        metrics={"endpoint": ENDPOINT, "layers": sorted(layers),
+                 "crs_declared_for_layer": declared,
+                 "crs_declared_at_write_time": list(DECLARED_LAYER_CRS),
+                 "crs_requested": REQUEST_CRS}), layers)
+
+
+def _native_checks_for_aoi(transport, aoi: str) -> tuple[list[CheckResult], dict]:
+    checks: list[CheckResult] = []
+    bbox = _aoi_bbox_native(aoi)
+    try:
+        read = _fetch_read(transport, aoi)
+    except (RequestException, ValueError) as exc:
+        detail = f"{aoi}: live GetMap failed: {type(exc).__name__}: {exc}"
+        for name in ("native_read", "pixel_semantics", "radiometry", "georeferencing"):
+            checks.append(CheckResult(name=name, status="fail", detail=detail,
+                                      metrics={"aoi": aoi}))
+        return checks, {}
+
+    # nodata 0.0 is what the server embeds, measured on every AOI.
+    nr = check_native_read(read, expect_bands=3, expect_dtype="uint8", expect_nodata=0.0)
+    checks.append(CheckResult(name=nr.name, status=nr.status, detail=f"{aoi}: {nr.detail}",
+                              metrics={**nr.metrics, "aoi": aoi}))
+
+    ps = check_pixel_semantics(read, expect_band_order=("R", "G", "B"))
+    blank_ok, blank_metrics = blank_response_guard(read)
+    if ps.status == "pass" and not blank_ok:
+        ps = CheckResult(
+            name="pixel_semantics", status="fail",
+            detail=(f"response is effectively blank: per-band std "
+                    f"{blank_metrics['band_std']} against a {MIN_BAND_STD} floor, "
+                    f"per-band mean {blank_metrics['band_mean']} against a "
+                    f"{MAX_BAND_MEAN} ceiling. {AXIS_ORDER_TRAP_NOTE}"),
+            metrics=blank_metrics)
+    checks.append(CheckResult(name=ps.name, status=ps.status,
+                              detail=f"{aoi}: {ps.detail or ps.metrics.get('band_std')}",
+                              metrics={**ps.metrics, **blank_metrics, "aoi": aoi,
+                                       "blank_guard_ok": blank_ok}))
+
+    rad = check_radiometry(read)
+    checks.append(CheckResult(name=rad.name, status=rad.status,
+                              detail=f"{aoi}: {rad.detail or rad.metrics.get('mean')}",
+                              metrics={**rad.metrics, "aoi": aoi}))
+
+    g = check_georeferencing(read, bbox, tol_m=DELIVERED_GSD_M)
+    crs_honoured = read.provenance.crs == REQUEST_CRS
+    checks.append(CheckResult(
+        name="georeferencing",
+        status="pass" if g.status == "pass" and crs_honoured else "fail",
+        detail=(f"{aoi}: {g.detail or 'response corners matched the requested bbox'}; "
+                f"response CRS {read.provenance.crs} "
+                f"({'matches' if crs_honoured else 'DOES NOT MATCH'} requested "
+                f"{REQUEST_CRS})"),
+        metrics={**g.metrics, "aoi": aoi, "requested_crs": REQUEST_CRS,
+                 "response_crs": read.provenance.crs, "crs_honoured": crs_honoured}))
+
+    stats = {"aoi": aoi, "shape": list(read.pixels.shape), "crs": read.provenance.crs,
+             "measured_gsd_m": read.provenance.transform[0],
+             "nodata": read.radiometry.nodata,
+             "valid_fraction": float(read.valid.mean()),
+             "band_std": blank_metrics["band_std"], "band_mean": blank_metrics["band_mean"],
+             "window": list(bbox)}
+    return checks, stats
+
+
+def build_record(run_id: str, checks: list[CheckResult], measurements: dict,
+                 verification: str = "verified_2026-07-30") -> ProbeRecord:
+    all_checks = list(checks) + [
+        CheckResult(name="axis_order_trap_note", status="skip", detail=AXIS_ORDER_TRAP_NOTE,
+                    metrics={"requested_crs": REQUEST_CRS,
+                             "declared_layer_crs": list(DECLARED_LAYER_CRS),
+                             "min_band_std_threshold": MIN_BAND_STD,
+                             "max_band_mean_threshold": MAX_BAND_MEAN}),
+        CheckResult(name="narrow_crs_declaration_note", status="skip",
+                    detail=NARROW_CRS_DECLARATION_NOTE,
+                    metrics=dict(measurements.get("crs", {}))),
+        CheckResult(name="acquisition_precision_note", status="skip",
+                    detail=ACQUISITION_RANGE_NOTE,
+                    metrics={"layer": LAYER, "precision": "range",
+                             "window": "2017-2020"}),
+    ]
+    return ProbeRecord(
+        run_id=run_id, source_id=SOURCE_ID, product_id=PRODUCT_ID, route_id=ROUTE_ID,
+        started_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        checks=all_checks,
+        route_probed=compute_route_probed(all_checks, verification=verification))
+
+
+def run(store: ProbeStore) -> ProbeRecord:
+    run_id = "run_" + time.strftime("%Y-%m-%dT%H-%M-%SZ", time.gmtime())
+    checks: list[CheckResult] = []
+    measurements: dict = {}
+    transport = HttpsTransport(host_pin=HOST_PIN)
+
+    reach, caps = _reachability_check(transport)
+    checks.append(reach)
+    measurements["capabilities_bytes"] = len(caps)
+
+    try:
+        disc, layers = _discovery_check(transport)
+    except (RequestException, ValueError) as exc:
+        disc = CheckResult(name="discovery", status="fail",
+                           detail=f"live fetch/parse failed: {type(exc).__name__}: {exc}")
+        layers = {}
+    checks.append(disc)
+    measurements["crs"] = {"declared_for_layer": disc.metrics.get("crs_declared_for_layer"),
+                           "requested": REQUEST_CRS}
+
+    per_aoi: dict[str, dict] = {}
+    for aoi in sorted(AOIS):
+        aoi_checks, stats = _native_checks_for_aoi(transport, aoi)
+        checks.extend(aoi_checks)
+        if stats:
+            per_aoi[aoi] = stats
+    measurements["native_by_aoi"] = per_aoi
+
+    gsds = {a: s["measured_gsd_m"] for a, s in per_aoi.items()}
+    at_native = bool(gsds) and all(abs(v - NATIVE_GSD_M) < 1e-6 for v in gsds.values())
+    checks.append(CheckResult(
+        name="delivered_vs_native_gsd",
+        status="pass" if at_native else ("fail" if gsds else "skip"),
+        detail=(f"measured pixel size from the server-embedded GeoTIFF transform per AOI: "
+                f"{gsds} m, vs native_gsd_m={NATIVE_GSD_M} and "
+                f"delivered_gsd_m={DELIVERED_GSD_M}. "
+                + ("server delivers at native resolution; no oversampling observed."
+                   if at_native else "no successful read to measure." if not gsds
+                   else "MISMATCH between measured and declared GSD.")),
+        metrics={"by_aoi": gsds, "native_gsd_m": NATIVE_GSD_M,
+                 "delivered_gsd_m": DELIVERED_GSD_M}))
+
+    ref = sorted(per_aoi)[0] if per_aoi else None
+    current_hash = None
+    if ref is not None:
+        url = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION,
+                              image_format=IMAGE_FORMAT).build_getmap_url(
+            ENDPOINT, LAYER, _aoi_bbox_native(ref), WINDOW_PX, WINDOW_PX, REQUEST_CRS,
+            WMS_VERSION, IMAGE_FORMAT)
+        try:
+            t0 = time.monotonic()
+            blob = transport.get(url)
+            elapsed = time.monotonic() - t0
+            current_hash = hashlib.sha256(blob).hexdigest()
+            tp = check_throughput(bytes_moved=len(blob), seconds=elapsed,
+                                  km2=_window_ground_km2())
+            checks.append(CheckResult(
+                name=tp.name, status=tp.status,
+                detail=(f"single {WINDOW_PX}x{WINDOW_PX} GetMap for {ref}: {len(blob)} bytes "
+                        f"in {elapsed:.3f} s. km2_per_hour uses ONE probe window's ground "
+                        f"area ({_window_ground_km2():.6f} km^2), not a bulk ingest rate."),
+                metrics=tp.metrics))
+        except RequestException as exc:
+            checks.append(CheckResult(name="throughput", status="fail",
+                                      detail=f"live fetch failed: {exc}"))
+    else:
+        checks.append(CheckResult(name="throughput", status="fail",
+                                  detail="no successful read to time"))
+
+    previous = None
+    try:
+        previous = store.latest(SOURCE_ID, PRODUCT_ID, ROUTE_ID)
+    except Exception:
+        previous = None
+    previous_hash = previous_run_id = None
+    if previous is not None:
+        prev = next((c for c in previous.checks if c.name == "reproducibility"), None)
+        if prev is not None:
+            previous_hash = prev.metrics.get("current_hash")
+            previous_run_id = previous.run_id
+    if current_hash is not None:
+        checks.append(check_reproducibility(current_hash, previous_hash, previous_run_id))
+    else:
+        checks.append(CheckResult(name="reproducibility", status="fail",
+                                  detail="no successful fetch produced a hash to compare"))
+
+    meta_tile = SourceTile(source_id=SOURCE_ID, product_id=PRODUCT_ID,
+                           tile_id="probe_metadata", bbox=_aoi_bbox_native("urban_trieste"),
+                           tile_crs=REQUEST_CRS, native_gsd_m=NATIVE_GSD_M,
+                           acquired_start=None, acquired_end=None,
+                           acquired_precision="range", href=ENDPOINT)
+    mc = check_metadata_completeness(meta_tile, external_date_table=False)
+    checks.append(CheckResult(
+        name=mc.name, status=mc.status,
+        detail=((mc.detail + " ") if mc.detail else "") + ACQUISITION_RANGE_NOTE,
+        metrics=mc.metrics))
+
+    record = build_record(run_id=run_id, checks=checks, measurements=measurements,
+                          verification="verified_2026-07-30")
+    store.write(record)
+    return record
+
+
+def main() -> None:
+    store = ProbeStore(Path("data/aerial/sources/probes"))
+    record = run(store)
+    path = probe_path(store.root, record.source_id, record.product_id, record.route_id,
+                      record.run_id)
+    print(f"wrote {path}")
+    print(f"route_probed={record.route_probed}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 7: Write the offline harness tests**
+
+Create `data/aerial/tests/test_measure_it_fvg.py`:
+
+```python
+"""Offline tests for the FVG true-ortho probe harness. Network stubbed.
+
+    python -m pytest data/aerial/tests/test_measure_it_fvg.py -v
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from data.aerial.probe import measure_it_fvg as m
+from data.aerial.probe.checks import CheckResult, GATING_CHECKS
+from data.aerial.probe.runner import ProbeStore
+from data.aerial.types import NativeRead, Provenance, Radiometry
+
+CAPS = ('<?xml version="1.0" encoding="UTF-8"?>'
+        '<WMS_Capabilities xmlns="http://www.opengis.net/wms" version="1.3.0">'
+        '<Capability><Layer><Title>GeoServer Web Map Service IRDAT FVG</Title>'
+        '<Layer queryable="1"><Name>trueorto_FVG_1720</Name>'
+        '<Title>TrueOrtofoto FVG 2020</Title>'
+        '<CRS>EPSG:3045</CRS><CRS>CRS:84</CRS>'
+        '</Layer></Layer></Capability></WMS_Capabilities>').encode()
+
+
+def _read(bbox, crs=m.REQUEST_CRS, fill=None, nodata=0.0, bands=3):
+    px = (np.random.default_rng(13).integers(40, 200, (64, 64, bands), dtype=np.uint8)
+          if fill is None else np.full((64, 64, bands), fill, np.uint8))
+    xmin, ymin, xmax, ymax = bbox
+    prov = Provenance(source_id=m.SOURCE_ID, product_id=m.PRODUCT_ID, route_id="wms_getmap",
+                      tile_id="t", native_window=(0, 0, 64, 64), level=None,
+                      transform=((xmax - xmin) / 64, 0.0, xmin, 0.0, -(ymax - ymin) / 64, ymax),
+                      crs=crs, source_file_sha256=None, licence_ref="",
+                      route_rendered=True, delivered_gsd_m=m.DELIVERED_GSD_M)
+    rad = Radiometry(dtype="uint8", bit_depth=8, nodata=nodata,
+                     band_order=("R", "G", "B", "A")[:bands], colour_space="sRGB",
+                     scale=(1.0,) * bands, offset=(0.0,) * bands, codec="wms")
+    return NativeRead(pixels=px, valid=np.ones((64, 64), bool), radiometry=rad,
+                      provenance=prov)
+
+
+class _Caps:
+    def __init__(self, caps=CAPS):
+        self.caps = caps
+        self.seen: list[str] = []
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        self.seen.append(href)
+        return self.caps
+
+
+def test_the_route_pins_the_easting_first_crs_not_the_declared_one():
+    assert m.REQUEST_CRS == "EPSG:32633"
+    assert "EPSG:3045" in m.DECLARED_LAYER_CRS
+    assert m.REQUEST_CRS not in m.DECLARED_LAYER_CRS
+
+
+def test_aois_cover_all_four_fvg_provinces_and_sit_inside_the_layer_extent():
+    """Design §7.2's administrative-region cap is per province for Italy."""
+    assert len(m.AOIS) == 4
+    for aoi, (lat, lon) in m.AOIS.items():
+        assert 12.292988 <= lon <= 13.927388, aoi
+        assert 45.554110 <= lat <= 46.668384, aoi
+
+
+def test_window_is_a_square_of_the_declared_size_in_projected_metres():
+    xmin, ymin, xmax, ymax = m._aoi_bbox_native("urban_trieste")
+    assert xmax - xmin == pytest.approx(2 * m.WINDOW_HALF_M)
+    assert ymax - ymin == pytest.approx(2 * m.WINDOW_HALF_M)
+    # UTM 33N eastings over FVG sit in the 300-410 km band
+    assert 250_000 < xmin < 450_000
+
+
+def test_blank_response_guard_rejects_the_axis_order_white_raster():
+    ok, metrics = m.blank_response_guard(_read((0.0, 0.0, 12.8, 12.8), fill=255))
+    assert ok is False
+    assert metrics["band_std"] == [0.0, 0.0, 0.0]
+    assert metrics["band_mean"] == [255.0, 255.0, 255.0]
+
+
+def test_blank_response_guard_accepts_real_imagery():
+    ok, _ = m.blank_response_guard(_read((0.0, 0.0, 12.8, 12.8)))
+    assert ok is True
+
+
+def test_the_white_axis_order_response_fails_the_GATING_pixel_semantics_check(monkeypatch):
+    """The exact shape of the trap: after split_footprint folds the opaque
+    alpha channel away, the blank response is a well-formed 3-band uint8
+    raster with nodata 0.0 and correct georeferencing. native_read passes.
+    Only the pixel statistics stop it."""
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi), fill=255))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_trieste")
+    by = {c.name: c for c in checks}
+    assert by["native_read"].status == "pass"        # nothing wrong with the shape
+    assert by["georeferencing"].status == "pass"     # nothing wrong with the geometry
+    assert by["pixel_semantics"].status == "fail"    # only this catches it
+    assert "pixel_semantics" in GATING_CHECKS
+    assert "effectively blank" in by["pixel_semantics"].detail
+
+
+def test_a_wrong_response_crs_fails_georeferencing(monkeypatch):
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi),
+                                                     crs="EPSG:3045"))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_trieste")
+    by = {c.name: c for c in checks}
+    assert by["georeferencing"].status == "fail"
+    assert "DOES NOT MATCH" in by["georeferencing"].detail
+
+
+def test_native_read_expects_the_servers_own_nodata_of_zero(monkeypatch):
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi), nodata=None))
+    checks, _ = m._native_checks_for_aoi(object(), "urban_trieste")
+    by = {c.name: c for c in checks}
+    assert by["native_read"].status == "fail"
+    assert "nodata" in by["native_read"].detail
+
+
+def test_discovery_passes_despite_the_narrow_declared_crs_list():
+    """The layer advertises only EPSG:3045 and CRS:84 yet serves EPSG:32633
+    correctly. Asserting the requested CRS is in the declared list would fail
+    against a server that demonstrably works."""
+    check, layers = m._discovery_check(_Caps())
+    assert check.status == "pass"
+    assert check.metrics["crs_declared_for_layer"] == ["EPSG:3045", "CRS:84"]
+    assert check.metrics["crs_requested"] == "EPSG:32633"
+    assert "NARROWER" in check.detail
+
+
+def test_discovery_fails_when_the_layer_is_absent():
+    renamed = CAPS.replace(b"trueorto_FVG_1720", b"trueorto_FVG_2126")
+    check, _ = m._discovery_check(_Caps(renamed))
+    assert check.status == "fail"
+    assert "not found" in check.detail
+
+
+def test_record_carries_the_three_measured_notes_verbatim():
+    rec = m.build_record("run_x", [], {})
+    names = {c.name: c for c in rec.checks}
+    assert names["axis_order_trap_note"].detail == m.AXIS_ORDER_TRAP_NOTE
+    assert "26,216,072 bytes" in m.AXIS_ORDER_TRAP_NOTE
+    assert "FOUR bands" in m.AXIS_ORDER_TRAP_NOTE
+    assert names["narrow_crs_declaration_note"].detail == m.NARROW_CRS_DECLARATION_NOTE
+    assert names["acquisition_precision_note"].detail == m.ACQUISITION_RANGE_NOTE
+    assert "ZERO feature types" in m.ACQUISITION_RANGE_NOTE
+
+
+def test_route_probed_requires_every_gating_check():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}).route_probed is True
+    partial = [CheckResult(name=n, status="pass") for n in GATING_CHECKS[:-1]]
+    assert m.build_record("r", partial, {}).route_probed is False
+
+
+def test_pending_verification_can_never_reach_route_probed():
+    ok = [CheckResult(name=n, status="pass") for n in GATING_CHECKS]
+    assert m.build_record("r", ok, {}, verification="pending").route_probed is False
+
+
+def test_run_writes_a_record_with_no_credential_in_any_request(monkeypatch, tmp_path):
+    t = _Caps()
+    monkeypatch.setattr(m, "HttpsTransport", lambda host_pin=None: t)
+    monkeypatch.setattr(m, "_fetch_read",
+                        lambda transport, aoi: _read(m._aoi_bbox_native(aoi)))
+    rec = m.run(ProbeStore(tmp_path))
+    assert rec.route_probed is True
+    by = {c.name: c for c in rec.checks}
+    assert by["delivered_vs_native_gsd"].status == "pass"
+    assert t.seen
+    for href in t.seen:
+        low = href.lower()
+        assert "key=" not in low and "token=" not in low and "apikey" not in low
+    # Every GetMap this harness issues must name the pinned CRS, never the
+    # northing-first code the layer advertises.
+    getmaps = [h for h in t.seen if "GetMap" in h]
+    assert getmaps
+    assert all("EPSG%3A32633" in h or "EPSG:32633" in h for h in getmaps)
+    assert not any("3045" in h for h in getmaps)
+```
+
+- [ ] **Step 8: Run the harness tests**
+
+Run: `python -m pytest data/aerial/tests/test_measure_it_fvg.py -q`
+Expected: PASS (14).
+
+- [ ] **Step 9: Run the live probe**
+
+Run: `python -m data.aerial.probe.measure_it_fvg`
+Expected: `route_probed=True`. If `pixel_semantics` reports `effectively blank`, the BBOX
+axis order is wrong for the CRS being sent — fix the request or the pinned CRS, never the
+threshold. This endpoint is the reason the threshold exists.
+
+- [ ] **Step 10: Flip to verified and assert release-readiness**
+
+Set `verification: verified_2026-07-30` on `irdat_wms`. Append to
+`data/aerial/tests/test_registry_data.py`:
+
+```python
+def test_fvg_is_release_ready_and_gives_si_neighbours_a_third_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert next(r for r in prod.access_routes
+                if r.id == "irdat_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, it, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    sn = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    assert {"si_dof", "ch_swisstopo", "it_fvg"} <= sn
+```
+
+- [ ] **Step 11: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: PASS.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add data/aerial/sources/registry.yaml \
+        data/aerial/sources/licences/it_iodl20@2026-07-30.txt \
+        data/aerial/sources/licences/it_iodl20@2026-07-30.json \
+        data/aerial/sources/evidence/ev_it_iodl_grant_01.json \
+        data/aerial/sources/evidence/ev_it_iodl_commercial_01.json \
+        data/aerial/sources/evidence/ev_it_fvg_adoption_01.json \
+        data/aerial/sources/evidence/ev_it_fvg_dgr_01.json \
+        data/aerial/sources/probes/it_fvg \
+        data/aerial/probe/measure_it_fvg.py \
+        data/aerial/tests/test_measure_it_fvg.py \
+        data/aerial/tests/test_registry_data.py
+git commit -m "aerial/si_neighbours: FVG true-ortho WMS route, probed
+
+si_neighbours targets 10,000 crops and SI + CH are each clipped by the 50%
+provider cap at exactly 5,000, so the block lands on exactly its target
+with zero slack for QC and dedup attrition (design §7.3). FVG adds 2,370
+at 0.2 m true-ortho, from Slovenia's direct western neighbour.
+
+No new driver code: wms_getmap and ogc_wms_caps already exist.
+
+The CRS trap here is the sharpest in the registry. The layer advertises
+EPSG:3045 - ETRS89/UTM 33N in the authority's NORTHING-first order - as its
+only projected code, and WmsGetMapRaster flips the BBOX only for geographic
+CRSs. Sending 3045 easting-first returns HTTP 200 with a pure white
+raster carrying FOUR bands; the alpha is 255 everywhere, so split_footprint
+folds it into valid = all True and hands back a well-formed 3-band uint8
+image with correct nodata and correct georeferencing. native_read passes.
+georeferencing passes. Only pixel statistics catch it, so the probe's
+blank guard is folded into the GATING pixel_semantics check and a test
+asserts exactly that asymmetry. The route pins EPSG:32633, which the server
+honours and echoes and which returns the identical imagery.
+
+Two more measured facts recorded rather than assumed. The layer's declared
+CRS list is narrower than what the server serves, so discovery records it
+as a finding instead of asserting the requested CRS appears in it. And
+there is no per-block date index - the workspace's WFS declares zero
+feature types - so acquisition is level: product, precision: range over
+2017-2020, which makes every crop from this source season 'unknown' per
+design §7.4 rather than being assigned one.
+
+Licence is IODL 2.0, confirmed to permit research training, commercial
+training AND redistribution of derived crops: §2 grants derivative works
+the same distribution rights, §3 permits commercial purposes outright, and
+unlike IODL 1.0 there is no share-alike obligation. The binding to this
+layer is catalogue-level rather than in-band - the WMS says
+AccessConstraints NONE, which is not a grant, and per-dataset IRDAT
+records carry no licence field - so all four links in the chain are
+archived and cited, and the registry notes say plainly that this evidence
+is weaker than Niedersachsen's.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 13: Wave A close-out — prove every block has a credential-free release-ready product
 
 The whole point of Wave A is one claim. This task makes it a test, and writes the report that states it with numbers.
 
@@ -6304,7 +10165,7 @@ The whole point of Wave A is one claim. This task makes it a test, and writes th
 - Create: `data/aerial/tests/test_wave_a_blocks.py`
 
 **Interfaces:**
-- Consumes: `load_registry`, `DEFAULT_REGISTRY_PATH` from `data.aerial.sources.loader`; `usable_products`, `release_ready` from `data.aerial.gate`; `ProbeStore` from `data.aerial.probe.runner`; the registry data landed by Tasks 1, 3, 4, 6 and 9.
+- Consumes: `load_registry`, `DEFAULT_REGISTRY_PATH` from `data.aerial.sources.loader`; `usable_products`, `release_ready` from `data.aerial.gate`; `ProbeStore` from `data.aerial.probe.runner`; the registry data landed by Tasks 1, 3, 4, 6, 9, 10, 11 and 12.
 - Produces: `data/aerial/tests/test_wave_a_blocks.py` and the report file. No new module.
 
 - [ ] **Step 1: Write the failing block-coverage test**
@@ -6369,6 +10230,26 @@ def test_block_release_ready_product_needs_no_credential(registry, store, block)
     assert free, f"block {block!r} has release_ready products but none with auth: none"
 
 
+# Design §7.2 caps any one provider at 50% of a block's target, so a block
+# with fewer than two release-ready providers cannot be filled at all. naip
+# and southern are exempt: parent §3 DEFINES them as single programmes, so a
+# provider cap there would make them infeasible by construction.
+MIN_PROVIDERS = {"si_neighbours": 3, "eu_rest": 3, "naip": 1, "southern": 1}
+
+
+@pytest.mark.parametrize("block", BLOCKS)
+def test_block_has_enough_release_ready_providers_for_its_quota(registry, store, block):
+    """Coverage is not capacity. eu_rest reaches only 5,712 of its 15,000
+    target from Niedersachsen alone, and si_neighbours lands on exactly
+    10,000 from SI + CH with zero slack for QC and dedup attrition
+    (design §7.3). Both need a third provider."""
+    providers = {s.id for s, _ in usable_products(registry, store, USES) if s.block == block}
+    assert len(providers) >= MIN_PROVIDERS[block], (
+        f"block {block!r} has {len(providers)} release_ready provider(s) "
+        f"({sorted(providers)}); design §7.2's 50% provider cap needs at least "
+        f"{MIN_PROVIDERS[block]}")
+
+
 def test_no_release_ready_product_depends_on_an_unimplemented_driver(registry, store):
     from data.aerial.sources.schema import IMPLEMENTED_DRIVERS
     for src, prod in usable_products(registry, store, USES):
@@ -6416,7 +10297,7 @@ def test_no_allow_right_cites_evidence_belonging_to_another_licence(registry):
 - [ ] **Step 2: Run the test to see where the registry stands**
 
 Run: `python -m pytest data/aerial/tests/test_wave_a_blocks.py -q`
-Expected: PASS if Tasks 1, 3, 4, 6 and 9 have all landed. If a block fails, the assertion message names the per-product refusal reasons — fix the source, never the test.
+Expected: PASS if Tasks 1, 3, 4, 6, 9, 10, 11 and 12 have all landed. If a block fails, the assertion message names the per-product refusal reasons — fix the source, never the test.
 
 Note on `test_no_allow_right_cites_evidence_belonging_to_another_licence`: the pre-existing `at_ogd_ccby40`, `us_naip_pd_attrib`, `si_gurs_ccby40` and `esa_worldcover_ccby40` licences must also satisfy it. If one does not, that is a real finding from a real check — record the mismatch, fix the evidence record's quote so it is a literal substring of that licence's own archived text, and re-run. Do not relax the assertion to a substring-of-anything test.
 
@@ -6463,18 +10344,37 @@ Acceptance test: `data/aerial/tests/test_wave_a_blocks.py`.
 ## Claim
 
 Every geographic block of `Sd35l_aerial_dataset_v1.3.md` §3 now holds at least
-one `release_ready` product reachable with **no credential of any kind**.
+one `release_ready` product reachable with **no credential of any kind**, and
+`eu_rest` and `si_neighbours` each hold enough providers to fill their pilot
+quota under the anti-dominance caps of `2026-07-30-corpus-pipeline-design.md`
+§7.2.
 
 ## Release-ready products by block
 
 | Block | Source / product | Native GSD | Route (auth) | Licence | Reachable km² (measured) |
 |---|---|---|---|---|---|
 | naip | (paste from Step 3) | | | | ~92,000 sampled from CONUS 2010–2023 |
-| eu_rest | | | | | ~47,600 |
-| si_neighbours | | | | | 20,271 (SI) + 41,291 (CH) |
+| eu_rest | | | | | ~47,600 (DE NI) + ~505,000 (ES) + ~41,500 (NL) |
+| si_neighbours | | | | | 20,271 (SI) + 41,291 (CH) + ~7,932 (IT FVG) |
 | southern | | | | | 299,705 |
 
 Corpus requirement is 262,144 km² of unique ground split 35 / 30 / 20 / 15.
+
+## Provider capacity against the pilot quota
+
+Capacity is `floor(km² / 100) × cell_cap`, clipped by the 50% provider cap
+(design §7.3). Cell cap is 12, except `si_neighbours` at 30.
+
+| Block | Target | Providers and capacity | Total | Slack |
+|---|---:|---|---:|---:|
+| si_neighbours | 10,000 | SI GURS 5,000 · CH swisstopo 5,000 · IT FVG 2,370 | 12,370 | +2,370 |
+| eu_rest | 15,000 | DE Niedersachsen 5,712 · ES PNOA 7,500 · NL PDOK 4,980 | 18,192 | +3,192 |
+| naip | 17,500 | USDA NAIP (no provider cap, §7.2) | 960,000 | +942,500 |
+| southern | 7,500 | NZ LINZ (no provider cap, §7.2) | 35,964 | +28,464 |
+
+Without Tasks 10–12, `eu_rest` would cap at 5,712 against 15,000 and
+`si_neighbours` would land on exactly 10,000 with zero slack for QC rejection
+and dedup attrition. That is the whole reason those three sources exist.
 
 ## Products still not release-ready, and why
 
@@ -6489,6 +10389,9 @@ Corpus requirement is 262,144 km² of unique ground split 35 / 30 / 20 / 15.
 | `nz_linz/nz_imagery` | per-tile dates are the whole flying season (`precision: range`); overviews are lossy WEBP so reads must be full-resolution | registry `acquisition.precision: range` and `overview_fidelity: lossy`; probe checks `acquisition_precision_note`, `overview_fidelity` |
 | `si_dof/dof050` `jv_download_dof` | no byte-range support and no overviews: ~16.8 MB per km² regardless of crop size, so the fetch stage must cut every crop it wants from a sheet it already holds | probe checks `whole_file_note`, `no_overviews_note` |
 | `de_niedersachsen/dop20` | JPEG-compressed at source; overview reads are not fidelity-safe until the measured PSNR/SSIM says so | registry `compression: {codec: jpeg, lossy: true}`; probe check `overview_fidelity` |
+| `es_pnoa/pnoa_ma` | a mixed-resolution rendered mosaic (0.15 / 0.25 / 0.50 m measured), so `delivered_gsd_m` is pinned to 0.5 m and the 0.15 m zones are downsampled; dates are month precision only, and the layer substitutes Sentinel-2 below ~1:70,000 | registry `native_gsd_m: {min: 0.15, max: 0.5}`, `acquisition.precision: month`; probe checks `mixed_resolution_note`, `no_upsample`, `satellite_fallback_note` |
+| `nl_pdok/ortho25` | the RD tile ladder has no 0.25 m level, so the route delivers 0.42 m from a 0.25 m source; acquisition is year precision from the pinned layer name, so every crop is season `unknown` | registry `delivered_gsd_m: 0.42`, `acquisition.precision: year`; probe checks `no_upsample_level_note`, `vintage_pinning_note` |
+| `it_fvg/trueorto_1720` | no per-block date index exists (the workspace's WFS declares zero feature types), so acquisition is a 2017–2020 range and every crop is season `unknown`; the licence binding is catalogue-level, not in-band | registry `acquisition.precision: range` and the source `notes`; probe check `acquisition_precision_note` |
 
 ## Compliance obligations Wave A creates
 
@@ -6499,6 +10402,9 @@ Corpus requirement is 262,144 km² of unique ground split 35 / 30 / 20 / 15.
 | `ch_swisstopo` | attribute `© swisstopo`; some vintages carry Planet-derived material with a different required wording (`ev_swisstopo_planet_01`) |
 | `de_niedersachsen` | attribute `LGLN (<year of data access>)` with the CC BY 4.0 name |
 | `si_dof` | attribute `© Geodetska uprava Republike Slovenije` |
+| `es_pnoa` | crops are an *obra derivada*, so clause 4 of the CNIG instrument applies: `Obra derivada de PNOA <date-range> CC-BY 4.0 scne.es`, with the same string repeated in the derived dataset's abstract, lineage and access-constraints metadata (clause 5) |
+| `nl_pdok` | attribute `Beeldmateriaal.nl` under CC BY 4.0 — attribution is **mandatory**; PDOK is the platform, not the licensor, and the data is **not** public domain |
+| `it_fvg` | name both the source and the Licenziante (`Regione Autonoma Friuli Venezia Giulia - IRDAT FVG`) with a link to IODL 2.0, **and** state that the Region does not endorse the derived work — IODL 2.0 §2 forbids reuse that suggests official character |
 
 ## What Wave A does not do
 
@@ -6540,9 +10446,11 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 
 Recorded so a reviewer can check the same things quickly.
 
-**Spec coverage.** Phase 1 design §3's five sources are Tasks 1, 3, 4, 6, 9. §4's four driver modules are Tasks 2, 5, 7, 8. §5's invariants: (1) `release_ready` is asserted per source and again in Task 10; (2) no-upsample is asserted for swisstopo and holds trivially elsewhere since `delivered == native` on every new route; (3) the valid mask is exercised by the Slovenian footprint band (Task 8/9) and the NZ alpha band (Task 6); (5) every rejection carries a reason — every `CheckResult` fail in every harness has a `detail`. Phase 0 §4 (registry never machine-written), §6 (rights + evidence), §9 (acquisition dates), §10 (evidence store) are enforced by the per-task tests and by Task 10's cross-licence evidence check. Parent §3 blocks, §4 GSD and no-upsample, §6 per-crop metadata (via `Provenance`, extended with `source_file_sha256` in Task 8), §9 rejection (via `valid`) are all touched.
+**Spec coverage.** Phase 1 design §3's five sources are Tasks 1, 3, 4, 6, 9, and §7.3's three capacity sources are Tasks 10, 11, 12. §4's four driver modules are Tasks 2, 5, 7, 8. §7 (targets, anti-dominance caps, feasibility) is covered by Tasks 10–12 and asserted in Task 13. §5's invariants: (1) `release_ready` is asserted per source and again in Task 13; (2) no-upsample is asserted for swisstopo, and explicitly for ES PNOA (a mixed-resolution mosaic, `delivered` pinned to the coarsest native value and checked per AOI against the service's own reported resolution) and NL PDOK (no 0.25 m level exists on the RD ladder, so level 13's 0.42 m is taken rather than level 14's 0.21 m); it holds trivially elsewhere since `delivered == native` on every other new route; (3) the valid mask is exercised by the Slovenian footprint band (Task 8/9) and the NZ alpha band (Task 6); (5) every rejection carries a reason — every `CheckResult` fail in every harness has a `detail`. Phase 0 §4 (registry never machine-written), §6 (rights + evidence), §9 (acquisition dates), §10 (evidence store) are enforced by the per-task tests and by Task 13's cross-licence evidence check. Parent §3 blocks, §4 GSD and no-upsample, §6 per-crop metadata (via `Provenance`, extended with `source_file_sha256` in Task 8), §9 rejection (via `valid`) are all touched.
 
 **Known gaps, stated rather than hidden.**
 - Wave A does not add registry-level driver parameters. Every harness hardcodes its collection, asset key and layer, as `measure_si_dof.py` already does. The corpus fetch stage will need those in the registry; that is Wave B or the `corpus/` work, not this plan.
+- **Task 11 makes that gap sharper for `nl_pdok` and it is named rather than hidden.** `Raster` in `schema.py` is `extra="forbid"` and carries only `driver`, `level` and `overview_fidelity`, so the registry cannot carry a `TileMatrix`, a `tms` id or a URL template. `drivers.registry.raster_for_route` therefore builds `WmtsTileRaster` with `matrix=None`, `tms="google3857"` and `template=""` for that route. That cannot silently ingest Web-Mercator pixels — an empty template produces an unusable URL and the fetch fails — but it does mean the `nl_pdok` route is reachable *only* through its probe harness until Wave B moves those three parameters into the registry. The same is true of `at_basemap`'s template today; Task 11 does not make it worse, it makes it one route wider.
+- **The `es_pnoa` and `nl_pdok` `no_upsample` checks are not in `GATING_CHECKS`,** so a route that started upsampling would still reach `route_probed = True` on the strength of the five gating checks. That is the shipped gate's behaviour and this plan does not change it. What the plan does instead is make upsampling impossible by construction — `delivered_gsd_m` is pinned to the coarsest native value for PNOA and to a level coarser than native for PDOK — and record the measured resolutions in the probe record so a later drift is visible. The blank-response guards, by contrast, ARE gating, because they are folded into `pixel_semantics` rather than reported beside it.
 - `check_metadata_completeness` is not a gating check, so NZ's `range` precision does not block `route_probed`. That is the shipped gate's behaviour and this plan does not change it; the limitation is recorded in the registry, the probe record and the close-out report instead.
 - `CogRaster`'s fixed `_BAND_NAMES` labels a fourth band `"N"`. For NZ that band is alpha. Wave A reads no crops, so nothing is mislabelled downstream yet; Task 6's `alpha_band_note` records it as a follow-up for the corpus fetch stage.
