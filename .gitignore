@@ -31,3 +31,10 @@ logs/*
 !logs/sv2_build.log
 !logs/sv2_baseline_sha256.txt
 !logs/sv2_marker_prebuild
+
+# Admin boundary layers (corpus Task 14): derived data rebuilt by
+# `python scripts/fetch_admin_boundaries.py`. Only the lockfile - which records
+# the url, sha256 and feature count of each upstream download - is tracked, so
+# a provider republishing shows up as a diff instead of silently.
+data/aerial/corpus/boundaries/*
+!data/aerial/corpus/boundaries/SOURCES.lock.json

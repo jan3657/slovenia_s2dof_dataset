@@ -1,0 +1,14 @@
+{
+  "de_bkg_vg250_kreise": {
+    "features": 434,
+    "md5": "19abb1eda644eea121ac037ca3c12e46",
+    "sha256": "a21bd17e3616fded6a1cae3311f6b0e8f156ba3939d113b8b760fec5664dd529",
+    "url": "https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/vg250_01-01.utm32s.shape.ebenen.zip"
+  },
+  "natural_earth_admin1": {
+    "features": 479,
+    "sha256": "efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05",
+    "url": "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip",
+    "version": "5.1.1"
+  }
+}
