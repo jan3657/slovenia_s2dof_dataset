@@ -258,10 +258,38 @@ class Transport(_Strict):
     )
 
 
+# Raster drivers that consume `max_request_px`. Declaring a ceiling on any
+# other driver is refused rather than ignored: a value that does nothing is
+# indistinguishable from a value that works until a crop is lost to it.
+MAX_REQUEST_PX_DRIVERS = ("wms_getmap",)
+
+
 class Raster(_Strict):
     driver: Literal[RASTER_DRIVERS]  # type: ignore[valid-type]
     level: int | None = None
     overview_fidelity: Literal["safe", "lossy", "unusable", "unknown"] = "unknown"
+    max_request_px: int | None = Field(
+        default=None, gt=0,
+        description=(
+            "Largest WIDTH or HEIGHT this service will render in one GetMap, "
+            "MEASURED against the live endpoint. A request above it is split "
+            "into a grid of sub-requests in the same CRS and assembled "
+            "(drivers/raster/wms_getmap.tile_request_grid). None means no "
+            "ceiling has been measured for the route, and the driver issues "
+            "one request whatever its size - it is deliberately not defaulted, "
+            "because the value differs per service (es_pnoa publishes a hard "
+            "4096 per-axis cap; it_fvg publishes nothing and enforces a "
+            "22.4-megapixel render-memory budget instead) and a default would "
+            "assert an unmeasured fact about every other route."),
+    )
+
+    @model_validator(mode="after")
+    def _max_request_px_is_consumed(self) -> "Raster":
+        if self.max_request_px is not None and self.driver not in MAX_REQUEST_PX_DRIVERS:
+            raise ValueError(
+                f"max_request_px is declared for driver {self.driver!r}, which "
+                f"ignores it; only {MAX_REQUEST_PX_DRIVERS} consume it")
+        return self
 
 
 class AccessRoute(_Strict):

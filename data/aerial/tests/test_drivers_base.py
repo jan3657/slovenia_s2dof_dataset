@@ -99,3 +99,29 @@ def test_raster_for_route_carries_rgb_for_an_rgb_product():
     )
     driver = raster_for_route(product, product.access_routes[0])
     assert driver.band_order == ("R", "G", "B")
+
+
+def test_raster_for_route_forwards_the_declared_request_ceiling():
+    """`raster_for_route` forwards route-level raster options as kwargs, so a
+    ceiling declared in registry.yaml must arrive at the driver without the
+    caller restating it. it_fvg's 1024 m crops depend on exactly this."""
+    from data.aerial.drivers.registry import raster_for_route
+    from data.aerial.sources.schema import AccessRoute, Product
+
+    product = Product(
+        id="trueorto_1720", geometry="true_ortho",
+        native_gsd_m={"min": 0.2, "max": 0.2}, bands=["R", "G", "B"],
+        bit_depth=8, compression={"codec": "ecw", "lossy": True},
+        licence="it_iodl20@2026-07-30",
+        acquisition={"level": "product", "precision": "range",
+                     "provenance": "layer_identifier"},
+        training_suitability={"rating": "good", "reasons": ["x"]},
+        access_routes=[AccessRoute(
+            id="irdat_wms", rendered=True, verification="pending", delivered_gsd_m=0.2,
+            discovery={"driver": "ogc_wms_caps", "endpoint": "https://example.invalid"},
+            transport={"driver": "https", "auth": "none"},
+            raster={"driver": "wms_getmap", "max_request_px": 4096})],
+    )
+    driver = raster_for_route(product, product.access_routes[0], layer="L")
+    assert driver.max_request_px == 4096
+    assert driver.layer == "L"

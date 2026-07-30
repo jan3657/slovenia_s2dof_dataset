@@ -744,7 +744,7 @@ sources:
     countries: [ES]
     notes: >
       Keyless WMS serving natively in ETRS89/UTM (EPSG:25828-25831), 4096 px
-      per request, ~505,000 km2 of national coverage. Three measured traps.
+      per request, ~505,000 km2 of national coverage. Four measured traps.
       (1) WMS 1.3.0 axis order: sending the BBOX northing-first to a projected
       CRS returns HTTP 200 with a pure white image of identical byte count,
       not an error - measured 2026-07-30, per-band std 0.0, mean 255.0. Every
@@ -757,6 +757,22 @@ sources:
       at 0.5 m/px keeps every request far inside the aerial regime, and the
       per-element check below records the resolution the service itself
       reports for each window.
+      (4) The 4096 px per request is a HARD per-axis cap, published as
+      <MaxWidth>/<MaxHeight> and confirmed by request (4096 serves, 4097 is
+      refused in-band). It is declared as raster.max_request_px so the driver
+      splits rather than being refused. A 1024 m crop at 0.5 m is 2048 px and
+      needs no split - but a tiled read of this route is NOT byte-identical to
+      an untiled one, because the service re-renders the 0.15/0.25 m mosaic
+      down to the requested pixel size per request. Measured 2026-07-30 over
+      the same 1024 m of Madrid: the service is deterministic (two identical
+      untiled requests are byte-identical), the tiled 16-request assembly
+      differs by mean 1.63 / max 89 DN, and that difference is spread
+      uniformly - mean |diff| is 1.71 within 4 px of a seam against 1.63
+      elsewhere, and the mean column-to-column step at each seam (17.7, 17.4,
+      16.8) sits below the 99th percentile of all columns (21.1) and matches
+      what the same columns measure in the untiled image. So it is a
+      re-render, not a seam. it_fvg, which serves a fixed-resolution store,
+      is byte-identical tiled vs untiled (max abs diff 0 over 2560x2560).
       Spain is one country but many autonomous communities; design §7.2's
       administrative-region cap (<=20% of the block target) has to be
       evaluated per community, so AOIs are drawn across at least four.
@@ -797,7 +813,15 @@ sources:
               auth: none
               host_pin: "www.ign.es"
               evidence: [ev_es_pnoa_inband_01]
-            raster: {driver: wms_getmap}
+            # max_request_px: the service's own <MaxWidth>4096</MaxWidth> and
+            # <MaxHeight>4096</MaxHeight>, confirmed by request 2026-07-30:
+            # 4096x4096 -> HTTP 200 image/tiff 50,364,884 bytes; 4097x4097 ->
+            # HTTP 200 text/xml ServiceExceptionReport, "Image size out of
+            # range, WIDTH and HEIGHT must be between 1 and 4096 pixels". A
+            # 1024 m crop at this route's 0.5 m is 2048 px and fits in one
+            # request; the ceiling is declared anyway so nothing above it can
+            # ever be sent unsplit.
+            raster: {driver: wms_getmap, max_request_px: 4096}
 
   - id: nl_pdok
     name: PDOK / Samenwerkingsverband Beeldmateriaal - Luchtfoto RGB
@@ -876,7 +900,7 @@ sources:
       land on EXACTLY its 10,000-crop target from SI and CH alone, both
       clipped by the 50% provider cap, leaving zero slack for QC and dedup
       attrition (design §7.3).
-      Three measured traps.
+      Four measured traps.
       (1) CRS. The layer advertises only EPSG:3045 and CRS:84. EPSG:3045 is
       ETRS89/UTM 33N in the authority's NORTHING-FIRST axis order - its own
       BoundingBox proves it, minx="5047935.0" - and WmsGetMapRaster flips the
@@ -892,6 +916,20 @@ sources:
       (3) The declared layer CRS list is narrower than what the server serves,
       so discovery records it as a finding rather than asserting the requested
       CRS appears in it.
+      (4) REQUEST SIZE. The capabilities publish no MaxWidth/MaxHeight, but
+      GeoServer caps a render at 65,536 KB of memory and this layer costs 3
+      bytes per pixel, so the real ceiling is ~22.4 megapixels PER REQUEST
+      with no per-axis limit at all. Measured 2026-07-30: 4729x4729 serves
+      (67,095,439 bytes), 4730x4730 answers HTTP 200 with
+      <ServiceException code="MaxMemoryExceeded"> "Rendering request would use
+      65545KB, whilst the maximum memory allowed is 65536KB", and 8192x2048 -
+      the same pixel count as 4096x4096 but twice as wide - serves fine. A
+      1024 m crop at the declared 0.2 m is 5120x5120 = 76,800 KB and was
+      refused: 16 of 16 crops lost on the first live corpus run. The route
+      therefore declares max_request_px 4096 and the driver splits such a crop
+      into a 2x2 grid of 2560 px sub-requests. delivered_gsd_m stays 0.2 -
+      lowering it would dodge the ceiling by silently reducing the fidelity
+      the registry promises.
       Licence binding is catalogue-level, NOT layer-level: the WMS declares
       <AccessConstraints>NONE</AccessConstraints>, which is not a grant, and
       per-dataset IRDAT metadata records carry no licence field. The IRDAT
@@ -943,7 +981,11 @@ sources:
               auth: none
               host_pin: "irdat-ortofoto.regione.fvg.it"
               evidence: [ev_it_fvg_adoption_01]
-            raster: {driver: wms_getmap}
+            # max_request_px: see trap (4) in the source notes. This service
+            # publishes NO MaxWidth/MaxHeight, so the ceiling is measured, not
+            # read. 4096x4096 = 49,152 KB of render memory, well inside the
+            # 65,536 KB budget, and measured to serve.
+            raster: {driver: wms_getmap, max_request_px: 4096}
   - id: nz_linz
     name: Toitū Te Whenua Land Information New Zealand - nz-imagery
     block: southern
