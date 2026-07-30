@@ -460,3 +460,62 @@ def test_the_repair_never_changes_the_cell_counts():
     assert len(res.by_cell[("naip", "agriculture")]) == 6
     assert len(res.by_cell[("naip", "forest")]) == 6
     assert res.transition_fraction >= 0.30
+
+
+# ── the entropy repair must be bounded ───────────────────────────────────────
+def _scarce_transition_pool(n=60, n_transition=30):
+    """A cell needing many swaps to reach the quota, so a small budget binds
+    BEFORE supply runs out. With too few alternates the loop exhausts `ins`
+    first and the residual is a supply shortfall, not a budget one - the two
+    must stay distinguishable, which is the point of the flag."""
+    cands, cover, scene = pool(n)
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i >= n - n_transition))
+    return cands, cover, scene
+
+
+def test_entropy_repair_is_bounded_and_reports_exhausting_its_budget():
+    """Measured at quarter scale: fill costs 0.8 s regardless, but repair goes
+    0.0 s / 22.2 s / 27.3 s as transition supply falls 35% / 25% / 18%, and
+    worse than linearly at full scale - 18% supply had not finished at 13
+    minutes. The loop is O(outs x ins) cap evaluations per cell with rollback
+    churn, so scarce supply is its worst case.
+
+    An unbounded repair yields no corpus at all, which is worse than a
+    reported residual. The budget must therefore bind, be deterministic, and
+    SAY that it bound - a residual indistinguishable from "supply ran out" is
+    not auditable."""
+    cands, cover, scene = _scarce_transition_pool()
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 40}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE,
+                   max_repair_attempts=1)
+    assert res.transition_repair_exhausted is True
+    assert res.transition_swaps <= 1
+    # and the residual is real, not a rounding artefact
+    assert res.transition_fraction < 0.30
+
+
+def test_entropy_repair_reports_not_exhausted_when_it_reaches_the_target():
+    cands, cover, scene = pool(20)
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i >= 10))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE,
+                   max_repair_attempts=10_000)
+    assert res.transition_repair_exhausted is False
+    assert res.transition_fraction >= 0.30
+
+
+def test_entropy_repair_budget_is_deterministic():
+    """Same inputs and same budget must give the same corpus - a bounded
+    search that varied run to run would break reproducibility, the property
+    the whole seeded pipeline rests on."""
+    cands, cover, scene = _scarce_transition_pool()
+    runs = [allocate(cands, cover=cover, scene=scene,
+                     quotas=quotas({("naip", "agriculture"): 40}),
+                     family_shares=FAMILY_SHARES, caps=LOOSE,
+                     max_repair_attempts=1) for _ in range(3)]
+    picked = [tuple(sorted(r.selected)) for r in runs]
+    assert picked[0] == picked[1] == picked[2]
