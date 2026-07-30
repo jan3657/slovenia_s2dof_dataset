@@ -167,3 +167,142 @@ def test_the_table_version_is_recorded_for_provenance():
     """Every SceneLabel records which table produced it, so a re-labelled
     corpus can be told from an original one."""
     assert load_family_table().version == "scene_families_v1"
+
+
+# --- posterior and agreement -------------------------------------------
+import numpy as np
+
+from data.aerial.corpus.label_cover import CoverLabel
+from data.aerial.corpus.label_scene import (
+    REMOTECLIP_FILES, REMOTECLIP_REPO, SceneLabel, consistency_reasons,
+    family_posterior, model_id, scene_label,
+)
+
+TABLE = load_family_table()
+
+
+def _cover(props, *, usable=True, entropy=1.0):
+    return CoverLabel(crop_id="c", proportions=tuple(sorted(props.items())),
+                      entropy_bits=entropy, is_transition=entropy >= 1.0,
+                      covered_fraction=1.0, worldcover_version="v200-2021",
+                      worldcover_keys=("k",), usable=usable)
+
+
+def _posterior(**probs):
+    vec = np.zeros(len(TABLE.family_ids), dtype=np.float64)
+    for name, p in probs.items():
+        vec[TABLE.family_ids.index(name)] = p
+    return vec
+
+
+def test_posterior_peaks_on_the_nearest_prompt_embedding():
+    text = np.eye(len(TABLE.family_ids), dtype=np.float64)
+    image = text[TABLE.family_ids.index("forest")]
+    probs = family_posterior(image, text, logit_scale=10.0)
+    assert probs.argmax() == TABLE.family_ids.index("forest")
+    assert probs.sum() == pytest.approx(1.0)
+
+
+def test_posterior_is_flat_for_an_orthogonal_embedding():
+    text = np.eye(len(TABLE.family_ids), dtype=np.float64)
+    image = np.zeros(len(TABLE.family_ids), dtype=np.float64)
+    probs = family_posterior(image, text, logit_scale=10.0)
+    assert probs == pytest.approx(np.full(10, 0.1))
+
+
+def test_agreeing_sources_give_a_primary_family():
+    label = scene_label("c1", _posterior(forest=0.7, agriculture=0.2),
+                        _cover({"tree_cover": 0.8, "grassland": 0.2}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.primary_family == "forest"
+    assert label.disputed is False
+    assert label.dispute_reason is None
+    assert label.secondary_families == ("agriculture",)
+
+
+def test_worldcover_vetoes_a_contradicted_argmax():
+    """RemoteCLIP is confident about dense urban over a crop WorldCover
+    measures as 95% tree cover. Parent §7 says RemoteCLIP is not ground
+    truth, so the crop is disputed, not urban."""
+    label = scene_label("c2", _posterior(dense_urban=0.9, forest=0.05),
+                        _cover({"tree_cover": 0.95, "built_up": 0.05}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.primary_family is None
+    assert label.disputed is True
+    assert label.dispute_reason.startswith("worldcover_inconsistent:")
+    assert "built" in label.dispute_reason
+
+
+def test_a_disputed_crop_keeps_its_secondary_labels():
+    label = scene_label("c3", _posterior(dense_urban=0.6, forest=0.3),
+                        _cover({"tree_cover": 0.95, "built_up": 0.05}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.disputed is True
+    assert "forest" in label.secondary_families
+
+
+def test_a_low_confidence_argmax_is_disputed():
+    label = scene_label("c4", _posterior(forest=0.15, agriculture=0.14),
+                        _cover({"tree_cover": 0.9}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.disputed is True
+    assert label.dispute_reason.startswith("low_confidence:")
+
+
+def test_a_narrow_margin_is_disputed():
+    label = scene_label("c5", _posterior(forest=0.40, agriculture=0.38),
+                        _cover({"tree_cover": 0.9}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.disputed is True
+    assert label.dispute_reason.startswith("low_margin:")
+
+
+def test_an_unusable_cover_label_disputes_the_crop():
+    label = scene_label("c6", _posterior(forest=0.9),
+                        _cover({"tree_cover": 0.9}, usable=False), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.disputed is True
+    assert label.dispute_reason == "cover_incomplete"
+
+
+def test_consistency_reasons_report_the_measured_value():
+    reasons = consistency_reasons(TABLE.spec("dense_urban"),
+                                  _cover({"tree_cover": 0.95, "built_up": 0.05}),
+                                  TABLE)
+    assert len(reasons) == 1
+    assert "built=0.050" in reasons[0]
+    assert "min 0.5" in reasons[0]
+
+
+def test_a_satisfied_predicate_produces_no_reason():
+    assert consistency_reasons(TABLE.spec("dense_urban"),
+                               _cover({"built_up": 0.7, "tree_cover": 0.3}),
+                               TABLE) == ()
+
+
+def test_an_upper_bound_predicate_can_veto():
+    """agriculture allows at most 20% built-up."""
+    reasons = consistency_reasons(TABLE.spec("agriculture"),
+                                  _cover({"cropland": 0.5, "built_up": 0.5}),
+                                  TABLE)
+    assert any("> max 0.2" in r for r in reasons)
+
+
+def test_scene_label_records_the_model_and_table_version():
+    label = scene_label("c7", _posterior(forest=0.8),
+                        _cover({"tree_cover": 0.9}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert isinstance(label, SceneLabel)
+    assert label.model_id == "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
+    assert label.table_version == "scene_families_v1"
+
+
+def test_the_checkpoint_names_are_the_ones_the_repository_publishes():
+    """Verified against the HuggingFace API 2026-07-30: the repo is ungated
+    and holds exactly these three files."""
+    assert REMOTECLIP_REPO == "chendelong/RemoteCLIP"
+    assert REMOTECLIP_FILES == {
+        "RN50": "RemoteCLIP-RN50.pt",
+        "ViT-B-32": "RemoteCLIP-ViT-B-32.pt",
+        "ViT-L-14": "RemoteCLIP-ViT-L-14.pt",
+    }
