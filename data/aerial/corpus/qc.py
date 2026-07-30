@@ -5,13 +5,20 @@ STRING, so the reason list is `tuple(c.name for c in checks if c.status ==
 "fail")` and a rejection can never be counted without being explained (design
 §5 invariant 5).
 
-Thresholds are deliberately conservative, in the same spirit as
+Thresholds are set from measurement, in the same spirit as
 `probe.checks.MAX_SATURATED_FRACTION`: legitimate high-contrast aerial imagery
-- snow, deep alpine shadow, a bright quarry - must not be thrown away, so a
-check fires only on the signature of a genuine defect. Every constant below
-carries the two measured populations it separates and the margin between
-them; `data/aerial/tests/test_corpus_qc.py` constructs both populations, so
-moving a constant breaks a test rather than silently changing the corpus.
+- textured snow, a dim alpine valley, red soil, flat overcast light - must not
+be thrown away, so a check fires only on the signature of a genuine defect.
+Every constant below carries the two measured populations it separates and the
+margin between them; `data/aerial/tests/test_corpus_qc.py` constructs both
+populations, so moving a constant breaks a test rather than silently changing
+the corpus.
+
+Where the two populations do NOT separate - and for four of these checks they
+measurably do not - the constant is placed at the geometric midpoint of the
+closest measured pair and the overlap is written into `QC_GAPS` with its
+numbers. A threshold with no stated margin is the defect this module is most
+at risk of, and it has bitten this project three times.
 
 WHAT THESE CHECKS DO NOT COVER (declared, not hidden - see `QC_GAPS`):
 
@@ -35,7 +42,10 @@ between the two is asserted by test, not left to comment.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
+from scipy.ndimage import median_filter, sobel, uniform_filter
 
 from data.aerial.probe.checks import CheckResult
 from data.aerial.types import Provenance
@@ -72,6 +82,41 @@ QC_GAPS = (
     "snow) quantises to constant 8-bit lines and reads as a burned-in border. "
     "Four consecutive full-width constant lines are required, which makes this "
     "rare, but it is a false-positive direction, not a false-negative one.",
+    "featureless near-white ground counts as cloud. check_cloud fires on bright + "
+    "neutral + textureless, and an unbroken snowfield, a large white roof or fresh "
+    "concrete satisfies all three. Measured boundary: less than ~6 DN of local "
+    "variation. Snow with real terrain texture (10 DN) is not affected, and parent "
+    "§8's labelled snow imagery therefore survives, but a single crop cannot "
+    "distinguish a featureless snowfield from cloud and this over-rejects it.",
+    "haze is not separable from flat overcast light. Both lift the black point and "
+    "crush contrast - that is the same optical effect - so the check only fires on "
+    "the heavy end (measured contrast 42 DN) and admits the light end (64 DN). "
+    "Correspondingly, snow below ~190 DN median luma with crushed contrast is "
+    "rejected as haze. Both are deliberate, and both are contrast-continuum "
+    "judgements rather than class separations.",
+    "mosaic seams are detected only when axis-aligned, spanning the whole crop, "
+    "and stepping by roughly 20 DN or more. Measured at 1024 px: a 25 DN seam "
+    "registers a 20 DN half-frame shift and is caught; a 10 DN seam registers 6 DN "
+    "and is missed. The floor is set by the tonal asymmetry between two halves of "
+    "real content, ~5 DN. A diagonal seam is not detected at all. In the other "
+    "direction, a genuine land-cover boundary that splits the crop into two large "
+    "regions of different tone is INDISTINGUISHABLE from a seam by tone alone and "
+    "will be rejected - relevant to the NAIP block, where section-line field "
+    "boundaries are axis-aligned. Over-rejection is the safer error here (the pool "
+    "is over-built 1.7x) but it is an error.",
+    "severe compression is detected only where the JPEG 8-pixel grid survives into "
+    "the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), "
+    "downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). "
+    "Since almost every Wave A route downsamples from finer native GSD to 1.0 m, "
+    "this check will usually not fire in production even on a badly compressed "
+    "source. Compression is properly a ROUTE property, established by "
+    "probe.checks.check_overview_fidelity's PSNR classification; this check is a "
+    "per-crop backstop for the aligned case, not the primary guard.",
+    "sharpening halos cannot be separated from genuine pixel-scale detail in "
+    "principle - both are high-frequency energy the local median rejects. The "
+    "threshold admits a mild unsharp mask (measured 0.226) and a frame of "
+    "pixel-scale noise (0.310) so that detailed urban content is not thrown away, "
+    "and catches only obvious ringing (0.83+).",
 )
 
 # Parent §9 rejects missing pixels outright; 2% absorbs mask speckle at a
@@ -155,6 +200,15 @@ def luma(rgb: np.ndarray) -> np.ndarray:
     return 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
 
 
+def _unevaluable(name: str) -> CheckResult:
+    """A crop with no valid pixels is already rejected by `missing_pixels`, so
+    the checks that read only valid pixels report honestly that they could not
+    be evaluated rather than inventing a verdict or raising. "skip" is not a
+    reason, so it cannot silently become a rejection cause - and it cannot
+    silently become a pass either."""
+    return CheckResult(name, "skip", "no valid pixels to measure")
+
+
 def check_missing_pixels(valid: np.ndarray) -> CheckResult:
     frac = float(1.0 - valid.mean())
     metrics = {"invalid_fraction": frac}
@@ -218,6 +272,8 @@ def check_false_colour(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
     """Colour-infrared delivered as if it were RGB: near-infrared lands in the
     red channel, so red dominates AND decorrelates from green (in natural
     colour the two track each other closely)."""
+    if not valid.any():
+        return _unevaluable("false_colour")
     px = rgb[valid]
     means = [float(px[:, i].mean()) for i in range(3)]
     excess = means[0] - max(means[1], means[2])
@@ -231,6 +287,8 @@ def check_false_colour(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
 
 
 def check_colour_failure(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    if not valid.any():
+        return _unevaluable("colour_failure")
     px = rgb[valid].astype(np.float64)
     stds = [float(px[:, i].std()) for i in range(3)]
     sats = [float(np.mean(px[:, i] >= 254)) for i in range(3)]
@@ -284,3 +342,329 @@ def check_orthorectification(provenance: Provenance,
                            f"corner displacement {delta:.3f} m exceeds {tol_m} m",
                            metrics)
     return CheckResult("orthorectification_error", "pass", metrics=metrics)
+
+
+# ── pixel-artefact checks ─────────────────────────────────────────────────────
+MAX_CLOUD_FRACTION = 0.05
+CLOUD_MIN_CHANNEL_DN = 200.0
+CLOUD_MAX_SATURATION = 0.15
+# Cloud is bright, neutral AND textureless. The texture term is what keeps
+# snow - which parent §8 permits, labelled - out of the cloud count. Measured:
+# median local std tracks the surface's own variation 1:1 (1 DN -> 1.03,
+# 4 DN -> 3.96, 10 DN -> 9.89), so 6.0 says "less than 6 DN of variation
+# anywhere in a 9x9 window". Cloud measures 0.00; textured snow at 10 DN
+# measures 9.89, a 1.65x margin. Anything genuinely featureless and near-white
+# - an unbroken snowfield, a large white roof, fresh concrete - is counted as
+# cloud. That is a deliberate over-rejection with a measured boundary, and it
+# is declared in QC_GAPS rather than hidden behind a permissive threshold.
+MAX_CLOUD_LOCAL_STD = 6.0
+CLOUD_TEXTURE_WINDOW_PX = 9
+
+# "Shadow" here means "too dark to carry detail", and deliberately does not
+# distinguish cast shadow from low illumination: for a training crop they mean
+# the same thing. Measured fraction below 35 DN: clear frame 0.000, dim alpine
+# valley 0.092, a uniformly very dark frame 0.296 | a frame with a hard shadow
+# over 47% of it 0.469. The two populations are adjacent (1.18x below, 1.34x
+# above) because darkness is a continuum, not two classes.
+SHADOW_LUMA_DN = 35.0
+MAX_SHADOW_FRACTION = 0.35
+
+# Haze lifts the black point and crushes contrast while leaving luma in the
+# mid range. All three must hold, so a bright snowfield (high black point,
+# low contrast, but very high median luma) is not mislabelled. Measured
+# (black point / contrast / median luma):
+#   clear                 40 / 106 / 105   pass
+#   thin haze             69 /  90 / 123   pass (black point below threshold)
+#   flat overcast light   94 /  64 / 132   pass (contrast above threshold)
+#   heavy haze           146 /  42 / 172   FAIL
+#   snow                 198 /  33 / 215   pass (snow guard)
+# MIN_CONTRAST_DN is 50, not the plan's 60: at 60 the flat-overcast frame sat
+# 6% away from being called haze, and flat light is legitimate imagery - much
+# of the target leaf-off style is shot in it. 50 is the geometric midpoint of
+# 42 and 64, leaving 1.19x / 1.28x.
+MAX_BLACK_POINT_DN = 70.0
+MIN_CONTRAST_DN = 50.0
+SNOW_MEDIAN_LUMA_DN = 190.0
+
+SEAM_MEDIAN_STEP_DN = 8.0
+SEAM_CONSISTENCY = 0.90
+SEAM_EDGE_MARGIN_PX = 2
+# The per-pixel step and its sign consistency are not enough on their own: a
+# bright linear feature (a road, a canal) running parallel to the frame
+# produces exactly that signature at each of its two edges, and measured, the
+# plan's pixel-only test flags every one of them. What a narrow feature cannot
+# do is move the MEDIAN TONE OF A WHOLE HALF-FRAME, because it is a small
+# fraction of the samples; a real seam moves it by the full step. Measured at
+# the 1024 px production size, half-frame median shift:
+#   seam +25 DN                        20.0  -> detected
+#   seam +25 DN at 1/8 frame width     23.0  -> detected
+#   seam +10 DN                         6.0  -> MISSED (sensitivity floor)
+#   bright road 4 / 12 / 30 / 60 px      <8  -> all four correctly ignored
+#   dark canal 4 / 30 px                 <8  -> both correctly ignored
+# The ~5 DN gap between a 25 DN seam and its measured 20 DN is the residual
+# tonal asymmetry between two halves of real content; it is the noise floor of
+# this statistic and it sets the ~20 DN detection floor declared in QC_GAPS.
+SEAM_MIN_SIDE_PX = 32
+
+# Blockiness is a continuum in JPEG quality, not two populations, so this is a
+# policy point rather than a class boundary. Measured on the same frame:
+#   q95 1.16  q90 1.47  q75 1.79  q60 2.27 | q50 2.47  q45 2.65  q40 2.98
+#   q30 3.56  q20 4.67  q8 13.73
+# 2.5 is the geometric midpoint of "clearly fine" (q75) and "clearly severe"
+# (q30): it admits q>=60 and rejects q<=45. The plan's 1.6 would have rejected
+# every source delivering better than about q85, which is most orthophoto
+# delivery, and would have emptied the pilot pool.
+MAX_BLOCKINESS = 2.5
+JPEG_BLOCK_PX = 8
+
+# Unsharp ringing. Measured fraction of edge pixels overshooting local
+# structure by more than 20 DN:
+#   clean frame 0.000, clean step edge 0.000, dense hard-edged buildings 0.000,
+#   mild unsharp mask (x0.5) 0.226, pixel-scale white noise 0.310
+#   | unsharp x1.0 0.832, unsharp x2.5 1.000
+# 0.45 sits 1.45x above the worst legitimate frame and 1.85x below the weakest
+# genuine halo. The plan's 0.25 was 10% away from a mild sharpen and BELOW a
+# merely noisy frame, so it would have rejected high-frequency content as
+# ringing.
+HALO_OVERSHOOT_DN = 20.0
+MAX_HALO_RATIO = 0.45
+HALO_EDGE_QUANTILE = 0.99
+HALO_MEDIAN_SIZE = 9
+
+# quality_score references, not thresholds: the value of each metric at which
+# its term is fully earned (detail) or fully spent (black point).
+DETAIL_REFERENCE_GRADIENT = 24.0
+BLACK_POINT_REFERENCE_DN = 140.0
+
+
+def _local_std(lum: np.ndarray, size: int = CLOUD_TEXTURE_WINDOW_PX) -> np.ndarray:
+    mean = uniform_filter(lum, size=size)
+    mean_sq = uniform_filter(lum * lum, size=size)
+    return np.sqrt(np.clip(mean_sq - mean * mean, 0.0, None))
+
+
+def check_cloud(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    if not valid.any():
+        return _unevaluable("cloud")
+    a = rgb.astype(np.float64)
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    saturation = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1.0), 0.0)
+    texture = _local_std(luma(rgb))
+    cloudy = ((mn > CLOUD_MIN_CHANNEL_DN) & (saturation < CLOUD_MAX_SATURATION)
+              & (texture < MAX_CLOUD_LOCAL_STD))
+    frac = float(cloudy[valid].mean())
+    metrics = {"cloud_fraction": frac}
+    if frac > MAX_CLOUD_FRACTION:
+        return CheckResult("cloud", "fail",
+                           f"cloud fraction {frac:.4f} exceeds {MAX_CLOUD_FRACTION}",
+                           metrics)
+    return CheckResult("cloud", "pass", metrics=metrics)
+
+
+def check_shadow(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    if not valid.any():
+        return _unevaluable("shadow")
+    lum = luma(rgb)
+    frac = float((lum[valid] < SHADOW_LUMA_DN).mean())
+    metrics = {"shadow_fraction": frac}
+    if frac > MAX_SHADOW_FRACTION:
+        return CheckResult("shadow", "fail",
+                           f"deep-shadow fraction {frac:.4f} exceeds "
+                           f"{MAX_SHADOW_FRACTION}", metrics)
+    return CheckResult("shadow", "pass", metrics=metrics)
+
+
+def check_haze(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    if not valid.any():
+        return _unevaluable("haze")
+    lum = luma(rgb)
+    mn = rgb.astype(np.float64).min(axis=2)
+    black_point = float(np.percentile(mn[valid], 2.0))
+    contrast = float(np.percentile(lum[valid], 98.0) - np.percentile(lum[valid], 2.0))
+    median_luma = float(np.median(lum[valid]))
+    metrics = {"black_point_dn": black_point, "contrast_dn": contrast,
+               "median_luma_dn": median_luma}
+    if (black_point > MAX_BLACK_POINT_DN and contrast < MIN_CONTRAST_DN
+            and median_luma < SNOW_MEDIAN_LUMA_DN):
+        return CheckResult("haze", "fail",
+                           f"black point {black_point:.1f} DN with contrast "
+                           f"{contrast:.1f} DN at median luma {median_luma:.1f} DN",
+                           metrics)
+    return CheckResult("haze", "pass", metrics=metrics)
+
+
+def _half_step(lum: np.ndarray, axis: int, index: int) -> float:
+    """Shift in median tone between everything on one side of a boundary and
+    everything on the other. Robust to any feature that is a small fraction of
+    a half-frame, which is what separates a seam from a linear ground feature
+    running parallel to the frame. Returns 0 for a boundary too close to the
+    edge to have two sides worth comparing - edge artefacts are
+    `check_source_border`'s business."""
+    lo = np.take(lum, range(0, index + 1), axis=axis)
+    hi = np.take(lum, range(index + 1, lum.shape[axis]), axis=axis)
+    if lo.shape[axis] < SEAM_MIN_SIDE_PX or hi.shape[axis] < SEAM_MIN_SIDE_PX:
+        return 0.0
+    return float(np.median(hi) - np.median(lo))
+
+
+def _seam_count(lum: np.ndarray, axis: int) -> int:
+    """Boundaries where the tonal step is large, consistent along the whole
+    frame, AND survives as a shift in the median tone of the two half-frames
+    either side. A natural feature rarely runs the full 1024 px with one sign,
+    and a narrow one cannot move a half-frame median."""
+    d = np.diff(lum, axis=axis)
+    other = 1 - axis
+    med = np.median(d, axis=other)
+    consistency = np.mean(np.sign(d) == np.expand_dims(np.sign(med), axis=other),
+                          axis=other)
+    hit = (np.abs(med) >= SEAM_MEDIAN_STEP_DN) & (consistency >= SEAM_CONSISTENCY)
+    hit[:SEAM_EDGE_MARGIN_PX] = False
+    hit[-SEAM_EDGE_MARGIN_PX:] = False
+    return int(sum(1 for i in np.flatnonzero(hit)
+                   if abs(_half_step(lum, axis, int(i))) >= SEAM_MEDIAN_STEP_DN))
+
+
+def check_mosaic_seam(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    lum = luma(rgb)
+    count = _seam_count(lum, axis=1) + _seam_count(lum, axis=0)
+    metrics = {"seam_count": count}
+    if count > 0:
+        return CheckResult("mosaic_seam", "fail",
+                           f"{count} full-frame tonal discontinuit(ies)", metrics)
+    return CheckResult("mosaic_seam", "pass", metrics=metrics)
+
+
+def check_severe_compression(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    """JPEG blocking: absolute differences concentrated on the 8-pixel grid."""
+    lum = luma(rgb)
+    ratios = []
+    for axis in (0, 1):
+        d = np.abs(np.diff(lum, axis=axis))
+        idx = np.arange(1, lum.shape[axis])
+        on_grid = (idx % JPEG_BLOCK_PX) == 0
+        if not on_grid.any() or on_grid.all():
+            continue
+        take = (lambda m: d[m, :]) if axis == 0 else (lambda m: d[:, m])
+        grid_mean = float(take(on_grid).mean())
+        other_mean = float(take(~on_grid).mean())
+        ratios.append(grid_mean / max(other_mean, 1e-6))
+    blockiness = max(ratios) if ratios else 1.0
+    metrics = {"blockiness": blockiness}
+    if blockiness > MAX_BLOCKINESS:
+        return CheckResult("severe_compression", "fail",
+                           f"8-pixel-grid blockiness {blockiness:.3f} exceeds "
+                           f"{MAX_BLOCKINESS}", metrics)
+    return CheckResult("severe_compression", "pass", metrics=metrics)
+
+
+def check_sharpening_halo(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
+    """Unsharp ringing: values that a median filter removes because they lie
+    outside the local structure. A clean step edge survives a median filter
+    unchanged; an overshoot ring does not."""
+    lum = luma(rgb)
+    gx, gy = sobel(lum, axis=1), sobel(lum, axis=0)
+    magnitude = np.hypot(gx, gy)
+    threshold = float(np.quantile(magnitude, HALO_EDGE_QUANTILE))
+    edge = magnitude >= threshold
+    base = median_filter(lum, size=HALO_MEDIAN_SIZE)
+    excess = np.abs(lum - base)
+    ratio = float((excess[edge] > HALO_OVERSHOOT_DN).mean()) if edge.any() else 0.0
+    metrics = {"halo_ratio": ratio, "mean_gradient": float(magnitude.mean())}
+    if ratio > MAX_HALO_RATIO:
+        return CheckResult("sharpening_halo", "fail",
+                           f"{ratio:.3f} of edge pixels overshoot the local "
+                           f"structure by more than {HALO_OVERSHOOT_DN} DN", metrics)
+    return CheckResult("sharpening_halo", "pass", metrics=metrics)
+
+
+# ── the suite ─────────────────────────────────────────────────────────────────
+def _clamp01(v: float) -> float:
+    return float(min(1.0, max(0.0, v)))
+
+
+def quality_score(metrics: dict, valid_fraction: float) -> float:
+    """Higher is better. The allocator orders its greedy fill by this, so it
+    decides which of two admissible crops ships - never whether a crop is
+    admissible, which is `run_qc`'s job alone.
+
+    Every term is a bounded quantity already measured by a check, so a score
+    is reproducible from the stored metrics without re-reading pixels, and a
+    ranking can be recomputed and audited after the fact.
+
+    The weights sum to 1.0 and split 0.55 "how much usable content is here"
+    against 0.45 "how clean is it":
+
+      0.30 valid coverage      A crop that is 60% real ground teaches less than
+                               one that is 100% real ground, and the missing
+                               part is not recoverable by any later stage. It
+                               is the largest single term because it bounds
+                               every other one - artefact metrics measured over
+                               a mostly-invalid crop are measured over less.
+      0.25 detail              Mean gradient magnitude against
+                               DETAIL_REFERENCE_GRADIENT. This is the term that
+                               separates a flat field from a town at equal
+                               cleanliness, and the corpus exists to teach
+                               structure, so it is weighted just under
+                               coverage. Saturating rather than unbounded, so a
+                               noisy crop cannot buy rank with noise.
+      0.15 cloud              Residual cloud below the rejection threshold is
+                               the artefact that most changes what the model
+                               sees, so it leads the artefact terms.
+      0.10 haze/black point    Recoverable in principle by conditioning
+                               (parent §5), hence half the cloud weight.
+      0.10 compression         Ditto: degrades detail but does not invent it.
+      0.10 sharpening halo     Ditto, and the least common of the three.
+
+    Each artefact term is normalised by its own rejection threshold, so 0
+    means "at the limit of what QC admits" and 1 means "none of it". The
+    ordering, not the absolute value, is what the allocator consumes.
+    """
+    detail = _clamp01(metrics.get("mean_gradient", 0.0) / DETAIL_REFERENCE_GRADIENT)
+    cloud = _clamp01(metrics.get("cloud_fraction", 0.0) / MAX_CLOUD_FRACTION)
+    haze = _clamp01(metrics.get("black_point_dn", 0.0) / BLACK_POINT_REFERENCE_DN)
+    block = _clamp01((metrics.get("blockiness", 1.0) - 1.0) / (MAX_BLOCKINESS - 1.0))
+    halo = _clamp01(metrics.get("halo_ratio", 0.0) / MAX_HALO_RATIO)
+    return _clamp01(0.30 * _clamp01(valid_fraction)
+                    + 0.25 * detail
+                    + 0.15 * (1.0 - cloud)
+                    + 0.10 * (1.0 - haze)
+                    + 0.10 * (1.0 - block)
+                    + 0.10 * (1.0 - halo))
+
+
+@dataclass(frozen=True)
+class QcResult:
+    status: str                       # "pass" | "reject"
+    reasons: tuple[str, ...]
+    score: float
+    checks: tuple[CheckResult, ...]
+    metrics: dict
+
+
+def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
+           provenance: Provenance, bbox: tuple[float, float, float, float]
+           ) -> QcResult:
+    """Every parent §9 check, every time. No short-circuit: a report that
+    stops at the first failure cannot say why a crop was bad."""
+    checks = (
+        check_missing_pixels(valid),
+        check_source_border(rgb, valid),
+        check_cloud(rgb, valid),
+        check_shadow(rgb, valid),
+        check_haze(rgb, valid),
+        check_mosaic_seam(rgb, valid),
+        check_severe_compression(rgb, valid),
+        check_sharpening_halo(rgb, valid),
+        check_false_colour(rgb, valid),
+        check_colour_failure(rgb, valid),
+        check_oblique(geometry),
+        check_orthorectification(provenance, bbox),
+    )
+    metrics: dict = {}
+    for c in checks:
+        metrics.update(c.metrics)
+    reasons = tuple(c.name for c in checks if c.status == "fail")
+    status = "reject" if reasons else "pass"
+    score = 0.0 if reasons else quality_score(metrics, float(valid.mean()))
+    return QcResult(status=status, reasons=reasons, score=score,
+                    checks=checks, metrics=metrics)
