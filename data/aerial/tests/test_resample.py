@@ -169,6 +169,57 @@ def test_to_target_grid_carries_every_contributing_provenance():
     assert len(out.provenances) == 2
 
 
+def test_to_target_grid_mosaics_adjacent_reads_into_one_full_crop():
+    """Four adjacent reads, each covering a quarter of the target, must
+    assemble into ONE fully valid grid whose quadrants keep their own values.
+
+    Regression: coverage used to be divided by the number of reads, so a crop
+    assembled from N disjoint tiles reported 1/N coverage per pixel and the
+    whole crop went invalid for N > 2 - which is exactly the swisstopo case
+    (1 km items against a 1024 m cell). Coverage is a property of the ground,
+    not of how many files it arrived in.
+    """
+    target = grid_for_bbox("EPSG:3794", (500000.0, 100000.0, 501024.0, 101024.0), 1.0)
+    values = {(0, 0): 10, (0, 1): 60, (1, 0): 110, (1, 1): 160}   # (row, col)
+    reads = []
+    for (row, col), value in values.items():
+        px = np.full((1024, 1024, 3), value, np.uint8)
+        x0 = 500000.0 + col * 512.0
+        ymax = 101024.0 - row * 512.0
+        reads.append(_read(px, gsd=0.5, transform=(0.5, 0, x0, 0, -0.5, ymax)))
+
+    out = to_target_grid(reads, target)
+    assert out.valid.all(), f"only {out.valid.mean():.3f} of the mosaic is valid"
+    assert len(out.provenances) == 4
+    # Quadrant interiors keep their own value ...
+    assert (out.pixels[:500, :500] == 10).all()
+    assert (out.pixels[:500, 524:] == 60).all()
+    assert (out.pixels[524:, :500] == 110).all()
+    assert (out.pixels[524:, 524:] == 160).all()
+    # ... and so do the pixels either side of both seams: no blend, no black line.
+    assert int(out.pixels[511, 511, 0]) == 10
+    assert int(out.pixels[511, 512, 0]) == 60
+    assert int(out.pixels[512, 511, 0]) == 110
+    assert int(out.pixels[512, 512, 0]) == 160
+
+
+def test_to_target_grid_still_rejects_a_mosaic_that_leaves_a_hole():
+    """Three of the four quadrants is 75% - above the minimum - but the fourth
+    quadrant is still a hole and must stay invalid, not be filled from its
+    neighbours."""
+    target = grid_for_bbox("EPSG:3794", (500000.0, 100000.0, 501024.0, 101024.0), 1.0)
+    reads = []
+    for row, col in ((0, 0), (0, 1), (1, 0)):
+        px = np.full((1024, 1024, 3), 90, np.uint8)
+        reads.append(_read(px, gsd=0.5,
+                           transform=(0.5, 0, 500000.0 + col * 512.0, 0, -0.5,
+                                      101024.0 - row * 512.0)))
+    out = to_target_grid(reads, target)
+    assert out.valid[:500, :].all()
+    assert not out.valid[524:, 524:].any()
+    assert abs(float(out.valid.mean()) - 0.75) < 0.01
+
+
 def test_to_target_grid_marks_uncovered_area_invalid():
     """A read covering only the left half must leave the right half invalid."""
     px = np.full((2048, 1024, 3), 90, np.uint8)

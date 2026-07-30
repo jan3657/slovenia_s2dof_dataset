@@ -6,8 +6,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+import pytest
+
 from data.aerial.acquisition import (
-    SEASONS, is_sentinel_datetime, season_for, trust_date,
+    SEASONS, is_sentinel_datetime, merge_acquisition, season_for, trust_date,
 )
 
 
@@ -116,3 +118,53 @@ def test_sentinel_pair_in_a_range_is_downgraded_to_year():
                                   was_midnight_jan1=True)
     assert prec == "year"
     assert (start, end) == (date(2019, 1, 1), date(2019, 12, 31))
+
+
+# --- one crop, several tiles, several flights ---------------------------------
+def test_merged_acquisition_of_agreeing_tiles_keeps_their_precision():
+    """A crop assembled from tiles flown on the same day is a day-precision
+    crop. Widening agreeing tiles would throw away real precision."""
+    one = (date(2023, 5, 4), date(2023, 5, 4), "day")
+    assert merge_acquisition([one, one, one]) == one
+
+
+def test_merged_acquisition_of_disagreeing_tiles_widens_to_a_range():
+    """Adjacent tiles can come from different flights. The crop's date is then
+    the SPAN the contributing tiles cover, at `range` precision - never the
+    first tile's date, which would be a fabricated precision (parent §9)."""
+    got = merge_acquisition([(date(2023, 5, 4), date(2023, 5, 4), "day"),
+                             (date(2021, 8, 30), date(2021, 8, 30), "day")])
+    assert got == (date(2021, 8, 30), date(2023, 5, 4), "range")
+
+
+def test_a_widened_range_across_seasons_reports_no_season():
+    """The widening is not cosmetic: `season_for` must see the real span and
+    refuse to name a season, so parent §8's season quotas cannot be filled
+    with a date no tile actually reported."""
+    start, end, precision = merge_acquisition(
+        [(date(2023, 5, 4), date(2023, 5, 4), "day"),
+         (date(2021, 8, 30), date(2021, 8, 30), "day")])
+    assert season_for(start, end, precision, latitude=46.0) == "unknown"
+
+
+def test_one_undated_tile_makes_the_whole_crop_undated():
+    """A tile with no date bounds nothing. Keeping the other tiles' dates
+    would claim the crop was flown then, when up to half its pixels were not."""
+    assert merge_acquisition([(date(2023, 5, 4), date(2023, 5, 4), "day"),
+                              (None, None, "range")]) == (None, None, "range")
+
+
+def test_merged_acquisition_of_one_tile_is_that_tile():
+    one = (date(2019, 1, 1), date(2019, 12, 31), "year")
+    assert merge_acquisition([one]) == one
+
+
+def test_merged_acquisition_ignores_the_order_it_is_given():
+    a = (date(2023, 5, 4), date(2023, 5, 6), "range")
+    b = (date(2021, 8, 30), date(2021, 8, 30), "day")
+    assert merge_acquisition([a, b]) == merge_acquisition([b, a])
+
+
+def test_merged_acquisition_refuses_an_empty_list():
+    with pytest.raises(ValueError, match="no acquisitions"):
+        merge_acquisition([])

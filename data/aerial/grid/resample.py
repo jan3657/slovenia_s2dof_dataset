@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
+from rasterio.crs import CRS as RioCRS
 from rasterio.transform import Affine
 from rasterio.warp import Resampling, reproject
 
@@ -98,6 +99,53 @@ def area_downsample(
     return out.astype(pixels.dtype), out_valid
 
 
+def _same_crs(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    try:
+        return RioCRS.from_user_input(a) == RioCRS.from_user_input(b)
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
+def _extent_fraction(read: NativeRead, target: GridSpec) -> np.ndarray | None:
+    """Fraction of each target pixel covered by this read's OWN ground extent.
+
+    `reproject` with `Resampling.average` spills one destination pixel past
+    the edge of its source: a dst pixel just outside the read still receives
+    the read's edge value at full weight. Harmless for a single read (the
+    spill lands outside the crop, or on ground nothing else claims); fatal for
+    a MOSAIC, where the spill from the tile on the other side of a seam blends
+    into a pixel that lies wholly inside its neighbour - a 1 px smear along
+    every seam and, worse, coverage counted twice there.
+
+    Multiplying both the coverage and the value contribution by this fraction
+    confines each read to its own rectangle exactly, and for a pixel genuinely
+    straddling the seam it is the correct area weight, so the two tiles' means
+    combine in proportion to the ground each really supplies.
+
+    Returns None - meaning "no clipping, keep the warper's own answer" - when
+    the read is not axis-aligned in the target's CRS, since then its footprint
+    is not a rectangle on this grid and any axis-aligned box would OVERSTATE
+    it. That is the cross-CRS single-read case; design D1 mosaics are always
+    in the product's one native CRS.
+    """
+    if not _same_crs(read.provenance.crs, target.crs):
+        return None
+    sa, sb, sc, sd, se, sf = read.provenance.transform
+    ga, gb, gc, gd, ge, gf = target.transform
+    if sb or sd or gb or gd or sa <= 0 or se >= 0 or ga <= 0 or ge >= 0:
+        return None
+    h, w = read.pixels.shape[:2]
+    x0, x1 = sc, sc + sa * w
+    y1, y0 = sf, sf + se * h                       # sf is the read's ymax
+    xs = gc + ga * np.arange(target.width + 1, dtype=np.float64)
+    ys = gf + ge * np.arange(target.height + 1, dtype=np.float64)
+    fx = np.clip(np.minimum(xs[1:], x1) - np.maximum(xs[:-1], x0), 0.0, None) / ga
+    fy = np.clip(np.minimum(ys[:-1], y1) - np.maximum(ys[1:], y0), 0.0, None) / -ge
+    return fy[:, None] * fx[None, :]
+
+
 def to_target_grid(reads: Sequence[NativeRead], target: GridSpec) -> TargetRead:
     """Reproject and area-resample every read onto `target`, merging coverage.
 
@@ -109,6 +157,13 @@ def to_target_grid(reads: Sequence[NativeRead], target: GridSpec) -> TargetRead:
     case. The composited value is then normalized by the reprojected
     coverage itself (not by the read count), so it reflects a genuine
     valid-area-weighted mean across however many reads contribute.
+
+    This is what lets a crop cell be MOSAICKED from several adjacent source
+    tiles - the case where a product's tiles are smaller than the 1024 m crop
+    cell (swisstopo publishes 1 km items). All reads must already be in the
+    target CRS's own resolution regime: nothing here upsamples, and for a
+    same-CRS mosaic the `reproject` call is a pure area downsample, never a
+    warp.
     """
     if not reads:
         raise ResampleError("no reads supplied")
@@ -128,6 +183,10 @@ def to_target_grid(reads: Sequence[NativeRead], target: GridSpec) -> TargetRead:
         src_transform = Affine(*r.provenance.transform)
         valid_f = r.valid.astype(np.float64)
         weighted_px = r.pixels.astype(np.float64) * valid_f[:, :, None]
+        # The share of each target pixel this read is ENTITLED to. None means
+        # "the warper's own answer", for a read whose footprint is not a
+        # rectangle on this grid.
+        share = _extent_fraction(r, target)
 
         cov_out = np.zeros((target.height, target.width), np.float64)
         reproject(
@@ -136,6 +195,8 @@ def to_target_grid(reads: Sequence[NativeRead], target: GridSpec) -> TargetRead:
             dst_transform=dst_transform, dst_crs=target.crs,
             resampling=Resampling.average, src_nodata=None, dst_nodata=0.0,
         )
+        if share is not None:
+            cov_out *= share
         dst_cov += cov_out
 
         for b in range(bands):
@@ -147,10 +208,24 @@ def to_target_grid(reads: Sequence[NativeRead], target: GridSpec) -> TargetRead:
                 dst_transform=dst_transform, dst_crs=target.crs,
                 resampling=Resampling.average, src_nodata=None, dst_nodata=0.0,
             )
+            if share is not None:
+                band_out *= share
             dst_weighted[:, :, b] += band_out
 
-    n = max(1, len(reads))
-    valid = (dst_cov / n) >= MIN_VALID_FRACTION
+    # Coverage is a property of the GROUND, not of how many files it arrived
+    # in: `dst_cov` already accumulates the valid source AREA landing in each
+    # output pixel, so a pixel covered by one read of four is fully covered.
+    # Dividing by the read count (as this once did) reported 1/N coverage for
+    # a crop mosaicked from N disjoint tiles and failed every crop assembled
+    # from three or more - the swisstopo case.
+    #
+    # The one thing this sum cannot see is the SAME ground delivered twice:
+    # two reads that overlap on the ground and are each partly invalid there
+    # sum their coverage and can clear the minimum on a pixel that is really
+    # below it. Callers must therefore pass reads that partition the crop -
+    # `corpus.fetch` clips each read to its own tile's declared extent - and
+    # the pool only admits a crop whose tile extents cover it.
+    valid = dst_cov >= MIN_VALID_FRACTION
     safe_cov = np.where(dst_cov > 0, dst_cov, 1.0)[:, :, None]
     pixels = np.where(dst_cov[:, :, None] > 0, dst_weighted / safe_cov, 0.0)
 
