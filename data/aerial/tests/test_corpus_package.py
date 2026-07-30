@@ -339,3 +339,258 @@ def test_a_product_missing_from_the_registry_refuses_packaging(corpus,
 def test_build_rows_is_ordered_by_crop_id(corpus):
     rows = _rows(corpus)
     assert [r["crop_id"] for r in rows] == sorted(r["crop_id"] for r in rows)
+
+
+# --- manifests ---------------------------------------------------------
+from data.aerial.corpus.ccr import ccr_gaps
+from data.aerial.corpus.package import (
+    attribution_obligations, dataset_card, distribution_stats, licence_manifest,
+    package, qc_report, shortfall_report, source_route_manifest, split_manifest,
+)
+
+
+def test_the_licence_manifest_archives_the_instrument_and_its_digest(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"])
+    entry = man["corpus_licences"][0]
+    assert entry["instrument"] == "Test Licence"
+    assert len(entry["sha256"]) == 64
+    assert entry["attribution_string"] == "© Test Provider"
+    assert entry["rights"]["train_research"] == "allow"
+
+
+def test_the_licence_manifest_lists_the_worldcover_stratification_source(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"])
+    assert man["stratification_sources"][0]["id"] == "esa_worldcover"
+    assert "no pixels redistributed" in man["stratification_sources"][0]["role"]
+
+
+def test_the_licence_manifest_records_the_labelling_model_as_unverified(
+        corpus, licence_store):
+    man = licence_manifest(_registry(), licence_store, ["lic@2026-07-29"],
+                           scene_model_id=MODEL_ID)
+    assert man["labelling_models"][0]["model_id"] == MODEL_ID
+    assert man["labelling_models"][0]["licence_status"] == "unverified"
+
+
+def test_a_stale_licence_snapshot_refuses_packaging(corpus, licence_store):
+    with pytest.raises(PackagingRefused, match="current snapshot"):
+        licence_manifest(_registry(), licence_store, ["lic@2020-01-01"])
+
+
+def test_the_source_manifest_counts_crops_per_route(corpus):
+    man = source_route_manifest(_registry(), _rows(corpus))
+    entry = man["sources"][0]
+    assert entry["route_id"] == "pc_blob"
+    assert entry["crops"] == len(_rows(corpus))
+    assert entry["route_rendered"] is False
+    assert entry["verification"] == "verified_2026-07-29"
+
+
+def test_the_qc_report_accounts_for_every_candidate_exactly_once(corpus):
+    rows = _rows(corpus)
+    report = qc_report(corpus["candidates"], corpus["alloc"],
+                       corpus["split_result"], rows)
+    assert report["candidates"] == len(corpus["candidates"])
+    assert sum(report["buckets"].values()) == len(corpus["candidates"])
+    assert report["buckets"]["shipped"] == len(rows)
+
+
+def test_the_qc_report_names_every_cap_even_when_it_never_bound(corpus):
+    report = qc_report(corpus["candidates"], corpus["alloc"],
+                       corpus["split_result"], _rows(corpus))
+    assert set(report["cap_rejections"]) == {
+        "provider", "survey", "admin_region", "source_tile", "spatial_cell",
+        "min_separation"}
+
+
+def test_distribution_statistics_cover_block_family_season_provider_region(corpus):
+    stats = distribution_stats(_rows(corpus))
+    assert set(stats) >= {"block", "family", "season", "provider",
+                          "admin_region", "block_family_season",
+                          "transition_fraction"}
+    assert sum(stats["block"].values()) == len(_rows(corpus))
+
+
+def test_the_split_manifest_accounts_for_the_buffer(corpus):
+    man = split_manifest(corpus["split_result"])
+    assert man["buffer_m"] == 10_000.0
+    assert "discarded" in man
+    d = man["measured_min_inter_split_distance_m"]
+    assert d is None or d >= 10_000.0
+
+
+def test_the_shortfall_report_names_the_winter_gap_and_the_unmeasurable_slots(
+        corpus):
+    report = shortfall_report(corpus["alloc"], corpus["season_shortfalls"],
+                              corpus["split_result"],
+                              ccr_gaps(list(corpus["ccr"].values())))
+    ids = {item["id"] for item in report["items"]}
+    assert any(i.startswith("season:winter_not_claimed") for i in ids)
+    assert "ccr:material_adjectives" in ids
+    assert "ccr:snow" in ids
+    assert report["count"] == len(report["items"])
+
+
+# --- end to end --------------------------------------------------------
+def test_package_writes_every_required_artefact(corpus, tmp_path, probe_store,
+                                                licence_store):
+    result = package(
+        corpus["shipped"], cover=corpus["cover"], scene=corpus["scene"],
+        seasons=corpus["seasons"], splits=corpus["split_result"].assignment,
+        ccr=corpus["ccr"], alloc=corpus["alloc"],
+        split_result=corpus["split_result"],
+        season_shortfalls=corpus["season_shortfalls"], registry=_registry(),
+        probe_store=probe_store, licence_store=licence_store,
+        out_dir=tmp_path / "release", crops_root=corpus["crops_root"],
+        scene_model_id=MODEL_ID, shard_size=4)
+    for name in ("metadata.parquet", "DATASET_CARD.md", "licences.json",
+                 "sources.json", "qc_report.json", "distribution.json",
+                 "splits.json", "shortfalls.json", "shards.json", "gate.json"):
+        assert (tmp_path / "release" / name).exists(), name
+    assert result.rows == len(corpus["shipped"])
+    assert result.shards
+
+
+def test_the_dataset_card_states_what_the_pilot_does_not_claim(
+        corpus, licence_store):
+    rows = _rows(corpus)
+    licences = licence_manifest(_registry(), licence_store,
+                                [r["licence_ref"] for r in rows],
+                                scene_model_id=MODEL_ID)
+    shortfalls = shortfall_report(corpus["alloc"], corpus["season_shortfalls"],
+                                  corpus["split_result"],
+                                  ccr_gaps(list(corpus["ccr"].values())))
+    card = dataset_card(rows=rows, alloc=corpus["alloc"],
+                        split_result=corpus["split_result"],
+                        shortfalls=shortfalls, licences=licences,
+                        shards=(), scene_model_id=MODEL_ID)
+    assert "The pilot does not claim winter coverage" in card
+    assert "provider cap is not applied to the `naip` or `southern` blocks" in card
+    assert "RemoteCLIP is not ground truth" in card
+    assert "<= 30 crops per 10 km cell, not 12" in card
+    assert "© Test Provider" in card
+    assert "© ESA WorldCover project 2021" in card
+    assert "1.2%" in card
+
+
+# --- the honest-limitations requirements -------------------------------
+def _card(corpus, licence_store):
+    rows = _rows(corpus)
+    licences = licence_manifest(_registry(), licence_store,
+                                [r["licence_ref"] for r in rows],
+                                scene_model_id=MODEL_ID)
+    shortfalls = shortfall_report(corpus["alloc"], corpus["season_shortfalls"],
+                                  corpus["split_result"],
+                                  ccr_gaps(list(corpus["ccr"].values())))
+    return dataset_card(rows=rows, alloc=corpus["alloc"],
+                        split_result=corpus["split_result"],
+                        shortfalls=shortfalls, licences=licences,
+                        shards=(), scene_model_id=MODEL_ID,
+                        registry=_registry())
+
+
+def test_the_card_names_parent_section_8_as_unmet_not_merely_incomplete(
+        corpus, licence_store):
+    card = _card(corpus, licence_store)
+    assert "Parent §8's \"all seasons represented\" is UNMET" in card
+
+
+def test_the_card_carries_the_measured_season_evidence_per_source(
+        corpus, licence_store):
+    """Every claim about why a season is missing is a measurement someone
+    made, and the card cites it rather than asserting a mood."""
+    card = _card(corpus, licence_store)
+    assert "YYYY-01-01" in card and "600 of 600" in card       # swisstopo
+    assert "61%" in card and "525" in card                     # NAIP
+    assert "season-crossing" in card                           # NZ LINZ
+    assert "it_fvg" in card and "2017-2020" in card            # IT FVG
+
+
+def test_the_card_states_why_swisstopo_is_read_at_native_resolution(
+        corpus, licence_store):
+    card = _card(corpus, licence_store)
+    assert "29.07 dB" in card
+    assert "0.1 m" in card
+
+
+def test_the_card_states_that_it_fvg_binds_its_licence_at_catalogue_level(
+        corpus, licence_store):
+    card = _card(corpus, licence_store)
+    assert "catalogue-level" in card
+
+
+def test_the_card_counts_the_declared_qc_gaps_rather_than_hiding_them(
+        corpus, licence_store):
+    from data.aerial.corpus.qc import QC_GAPS
+
+    card = _card(corpus, licence_store)
+    assert f"{len(QC_GAPS)} declared QC gaps" in card
+
+
+# --- attribution obligations, per source -------------------------------
+def test_attribution_obligations_are_rendered_per_source(corpus):
+    obligations = attribution_obligations(_registry(), _rows(corpus))
+    entry = next(o for o in obligations if o["source_id"] == "us_naip")
+    assert entry["attribution_required"] is True
+    assert entry["attribution_string"] == "© Test Provider"
+    assert entry["crops"] == len(_rows(corpus))
+
+
+def test_a_licence_condition_reaches_the_card_verbatim(corpus, licence_store):
+    """A condition the instrument attaches to the attribution itself cannot be
+    expressed by the bare string, so it must be rendered, not dropped."""
+    registry = _registry()
+    base = registry.licences["lic"]
+    registry.licences["lic"] = base.model_copy(update={
+        "attribution": base.attribution.model_copy(update={
+            "condition": ("the licensor MUST be taken from that survey's own "
+                          "collection.json")})})
+    rows = _rows(corpus)
+    obligations = attribution_obligations(registry, rows)
+    assert "collection.json" in obligations[0]["condition"]
+    licences = licence_manifest(registry, licence_store,
+                                [r["licence_ref"] for r in rows],
+                                scene_model_id=MODEL_ID)
+    card = dataset_card(rows=rows, alloc=corpus["alloc"],
+                        split_result=corpus["split_result"],
+                        shortfalls=shortfall_report(
+                            corpus["alloc"], corpus["season_shortfalls"],
+                            corpus["split_result"],
+                            ccr_gaps(list(corpus["ccr"].values()))),
+                        licences=licences, shards=(), scene_model_id=MODEL_ID,
+                        registry=registry)
+    assert "collection.json" in card
+
+
+def test_the_real_registry_renders_the_nz_per_survey_licensor_obligation():
+    """37 distinct licensors over 436 collections; LINZ is licensor for only
+    279, so a blanket "LINZ" string is wrong for the other 157. The obligation
+    lives in the licence's attribution.condition and must survive to the
+    manifest."""
+    from data.aerial.sources.loader import DEFAULT_REGISTRY_PATH, load_registry
+
+    registry = load_registry(DEFAULT_REGISTRY_PATH)
+    rows = [{"source_id": "nz_linz", "product_id": p.id, "route_id": "r",
+             "licence_ref": p.licence}
+            for s in registry.sources if s.id == "nz_linz" for p in s.products]
+    assert rows, "nz_linz is not in the registry"
+    obligations = attribution_obligations(registry, rows)
+    condition = " ".join(o["condition"] or "" for o in obligations)
+    assert "licensor" in condition
+    assert "37 distinct licensors" in condition
+    assert "279" in condition and "436" in condition
+
+
+def test_the_real_registry_renders_the_german_boundary_change_note(tmp_path):
+    """dl-de/by-2.0 clause 3 requires marking modified data, and region labels
+    ARE derived from the VG250 polygons."""
+    from data.aerial.sources.loader import DEFAULT_REGISTRY_PATH, load_registry
+
+    registry = load_registry(DEFAULT_REGISTRY_PATH)
+    strat = {s.id: s for s in registry.stratification_sources}
+    assert "de_bkg_vg250_kreise" in strat
+    text = strat["de_bkg_vg250_kreise"].attribution_string
+    assert "dl-de/by-2-0" in text
+    assert "verändert" in text
