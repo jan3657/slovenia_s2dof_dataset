@@ -744,7 +744,7 @@ sources:
     countries: [ES]
     notes: >
       Keyless WMS serving natively in ETRS89/UTM (EPSG:25828-25831), 4096 px
-      per request, ~505,000 km2 of national coverage. Three measured traps.
+      per request, ~505,000 km2 of national coverage. Four measured traps.
       (1) WMS 1.3.0 axis order: sending the BBOX northing-first to a projected
       CRS returns HTTP 200 with a pure white image of identical byte count,
       not an error - measured 2026-07-30, per-band std 0.0, mean 255.0. Every
@@ -757,6 +757,22 @@ sources:
       at 0.5 m/px keeps every request far inside the aerial regime, and the
       per-element check below records the resolution the service itself
       reports for each window.
+      (4) The 4096 px per request is a HARD per-axis cap, published as
+      <MaxWidth>/<MaxHeight> and confirmed by request (4096 serves, 4097 is
+      refused in-band). It is declared as raster.max_request_px so the driver
+      splits rather than being refused. A 1024 m crop at 0.5 m is 2048 px and
+      needs no split - but a tiled read of this route is NOT byte-identical to
+      an untiled one, because the service re-renders the 0.15/0.25 m mosaic
+      down to the requested pixel size per request. Measured 2026-07-30 over
+      the same 1024 m of Madrid: the service is deterministic (two identical
+      untiled requests are byte-identical), the tiled 16-request assembly
+      differs by mean 1.63 / max 89 DN, and that difference is spread
+      uniformly - mean |diff| is 1.71 within 4 px of a seam against 1.63
+      elsewhere, and the mean column-to-column step at each seam (17.7, 17.4,
+      16.8) sits below the 99th percentile of all columns (21.1) and matches
+      what the same columns measure in the untiled image. So it is a
+      re-render, not a seam. it_fvg, which serves a fixed-resolution store,
+      is byte-identical tiled vs untiled (max abs diff 0 over 2560x2560).
       Spain is one country but many autonomous communities; design §7.2's
       administrative-region cap (<=20% of the block target) has to be
       evaluated per community, so AOIs are drawn across at least four.
