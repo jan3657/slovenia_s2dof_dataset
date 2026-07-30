@@ -256,7 +256,12 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     now verified_2026-07-30 against a live probe, so it joins the list. The
     RULE this test exists for is unchanged and is now asserted directly as
     well as through the enumeration: a `pending` route stays unusable however
-    good its probe record."""
+    good its probe record.
+
+    Re-pointed again by Wave A Task 6: nz_linz/nz_imagery/s3_static_cog is
+    verified_2026-07-30 against a live probe and joins the list for the same
+    reason. The enumeration is a roster of what is verified TODAY; the rule
+    asserted below it is what this test actually protects."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -269,7 +274,8 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
                     route_probed=True))
 
     got = usable_products(reg, store, DEFAULT_USES)
-    assert sorted((s.id, p.id) for s, p in got) == [("si_dof", "dof050"),
+    assert sorted((s.id, p.id) for s, p in got) == [("nz_linz", "nz_imagery"),
+                                                    ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 
     # The rule itself, not merely today's enumeration of it.

@@ -1,0 +1,123 @@
+nz-imagery requires attribution to the PER-SURVEY LICENSOR, not to LINZ
+======================================================================
+Observed 2026-07-30.
+
+1. The dataset's own registry entry says LINZ does not own the copyright
+---------------------------------------------------------------------
+Upstream source of the AWS Open Data Registry entry, fetched verbatim from
+https://raw.githubusercontent.com/awslabs/open-data-registry/main/datasets/nz-imagery.yaml
+(HTTP 200, 4418 bytes). The two relevant fields, copied unaltered:
+
+License: Toitū Te Whenua Land Information New Zealand does not own the copyright for all of the imagery that is available in this bucket. Licensors are contained in the STAC Collection file accompanying each imagery survey. Licensed for re-use under "[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)".
+Citation: Licensed by (insert the licensor) for re-use under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The Citation field is authored in the dataset's own upstream YAML - it is
+not the registry site's auto-generated "was accessed on DATE from ..."
+template. It names "(insert the licensor)" as the party to credit.
+
+The same two strings appear in the rendered registry page already archived
+in this repository as ev_linz_webp_01.txt.
+
+2. The licensor is machine-readable, per survey, in the STAC collection
+----------------------------------------------------------------------
+Every collection.json carries providers[]; the party to credit is the entry
+whose roles contain "licensor". Read live 2026-07-30 through
+data.aerial.drivers.discovery.stac_static.licensor_names:
+
+  southland/southland_2023_0.25m/rgb/2193/collection.json
+    producer  Landpro
+    licensor  Environment Southland
+    host, processor  Toitū Te Whenua Land Information New Zealand
+
+  canterbury/canterbury_2025_0.25m/rgb/2193/collection.json
+    producer  Aerial Surveys
+    licensor  Environment Canterbury
+    host, processor  Toitū Te Whenua Land Information New Zealand
+
+In both, LINZ holds the roles "host" and "processor" - NOT "licensor".
+
+3. Census, measured rather than assumed
+---------------------------------------
+All 823 child collections of the root catalog were fetched on 2026-07-30
+(0 errors). Of those, 436 declare a gsd in [0.25, 1.0] m - the band this
+product draws from. Across those 436:
+
+  distinct licensors                                37
+  collections declaring no licensor at all           0
+
+Counts, most frequent first:
+
+   279  Toitū Te Whenua Land Information New Zealand
+   238  Ministry for Primary Industries
+    33  Auckland Council
+    17  Tasman District Council
+    13  Environment Canterbury
+    11  Ministry of Primary Industries
+    10  National Institute of Water and Atmospheric Research
+    10  Bay of Plenty Regional Council
+    10  Canterbury Aerial Imagery Consortium (CAI)
+    10  Waikato Regional Council
+     9  Marlborough District Council
+     8  BOPLASS
+     7  Manawatū-Whanganui LASS
+     5  Nelson City Council
+     5  Waikato Regional Aerial Photography Service (WRAPS)
+     5  Greater Wellington Regional Council
+     5  West Coast Regional Council
+     4  Gisborne District Council
+     4  Hawke's Bay Local Authority Shared Services (HB LASS)
+     4  Northland Regional Council
+     4  Otago Regional Council
+     4  Environment Southland
+     3  Aerial Surveys
+     3  Toitu Te Whenua Land Information New Zealand
+     2  Waimakariri District Council
+     2  Hawke's Bay Regional Council
+     2  Northland Aerial Imagery Consortium (NAIC)
+     2  AAM NZ
+     2  Taranaki Regional Council
+     1  Terralink International
+     1  Palmerston North City Council
+     1  Chang Guang Satellite Technology
+     1  Dunedin City Council
+     1  Otago Regional Council, Terralink International
+     1  The Southland Consortium
+     1  Taranaki Regional Consortium
+     1  Tasman District Council, AAM NZ
+
+(A collection may name more than one licensor, so the counts sum to more
+than 436. Across all 823 collections there are 82 distinct licensors.)
+
+LINZ is itself the declared licensor for 279 of the 436, which is exactly
+why a blanket "LINZ" attribution is not safe: it is right for some surveys
+and wrong for the other 157, and nothing but the survey's own
+collection.json says which.
+
+4. What the licence itself requires
+-----------------------------------
+From the archived CC-BY-4.0 legal code at
+data/aerial/sources/licences/nz_linz_ccby40@2026-07-30.txt, section 3(a)(1),
+verbatim, including its own line wrapping and indentation:
+
+            a. retain the following if it is supplied by the Licensor
+               with the Licensed Material:
+
+                 i. identification of the creator(s) of the Licensed
+                    Material and any others designated to receive
+                    attribution, in any reasonable manner requested by
+                    the Licensor (including by pseudonym if
+                    designated);
+
+The licensor named in providers[] IS that supplied designation.
+
+5. Conclusion
+-------------
+Attributing a crop from this source to "LINZ" or "Toitū Te Whenua", without
+reading the survey's own providers[roles=licensor], does not satisfy this
+instrument. A collection that declared no licensor would be a compliance
+finding, not something to fill in with the host's name; none was observed.
+
+NOT CLAIMED HERE: linz.govt.nz's own attribution-guidance page could not be
+archived - https://www.linz.govt.nz/products-services/data/licensing-and-
+using-data/attributing-elevation-or-aerial-imagery-data returned HTTP 403
+from this network on 2026-07-30. Nothing above is sourced from it.

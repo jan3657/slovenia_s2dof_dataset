@@ -35,7 +35,8 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap"}
+    assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap",
+                                                "nz_linz"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -226,3 +227,131 @@ def test_the_naip_pc_overview_fidelity_is_the_measured_value_not_unknown(registr
     pc = next(p for p in naip.products if p.id == "naip_pc")
     route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
     assert route.raster.overview_fidelity == "lossy"
+
+
+# --- Wave A, Task 6: NZ LINZ nz-imagery --------------------------------------
+
+def test_nz_linz_anchors_the_southern_block(registry):
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    assert nz.block == "southern"
+    assert nz.countries == ["NZ"]
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert prod.native_gsd_m.min == 0.25 and prod.native_gsd_m.max == 0.25
+
+
+def test_nz_licence_is_cc_by_40_international_not_a_new_zealand_port(registry):
+    lic = registry.licences["nz_linz_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert "International" in lic.instrument
+    assert "New Zealand" not in lic.instrument
+
+
+def test_nz_attribution_names_the_per_survey_licensor_not_linz(registry):
+    """LINZ does not own the copyright in all of this imagery and the dataset's
+    own registry entry credits "(insert the licensor)" (ev_nz_licensor_01)."""
+    lic = registry.licences["nz_linz_ccby40"]
+    assert "[licensor]" in (lic.attribution.string or "")
+    assert (lic.attribution.condition or "").strip()
+    assert "licensor" in (lic.attribution.condition or "")
+
+
+def test_nz_rights_cite_the_archived_cc_by_legal_code(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["nz_linz_ccby40"]
+    for name, right in lic.rights.items():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_nz_linz_ccby_01"], name
+    assert ev.load("ev_nz_linz_ccby_01").quote in lic_store.load(lic.snapshot_id).text
+
+
+def test_nz_route_is_anonymous_static_stac_and_not_requester_pays(registry):
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    route = next(r for p in nz.products for r in p.access_routes if r.id == "s3_static_cog")
+    assert route.discovery.driver == "stac_static"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.raster.driver == "cog"
+    assert route.rendered is False
+
+
+def test_nz_overviews_are_declared_lossy_and_evidenced(registry, stores):
+    """LINZ COGs use lossless WEBP for the main image and LOSSY WEBP for
+    overviews (ev_linz_webp_01), so the bandwidth optimisation does not apply
+    to this route."""
+    _, ev = stores
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    route = next(r for p in nz.products for r in p.access_routes if r.id == "s3_static_cog")
+    assert route.raster.overview_fidelity == "lossy"
+    assert "ev_linz_webp_01" in route.transport.evidence
+    assert ev.exists("ev_linz_webp_01")
+
+
+def test_nz_acquisition_precision_is_range_and_the_limit_is_recorded(registry):
+    """Item datetime is null and start/end repeat the collection's whole
+    flying season, so per-tile dates are a range. Parent §8 season quotas may
+    not be computed from `precision: range` alone (design §9)."""
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert prod.acquisition.precision == "range"
+    assert any("season" in r for r in prod.training_suitability.reasons)
+
+
+def test_nz_evidence_quotes_appear_verbatim_in_their_own_archives(stores):
+    """An evidence id is worth citing only if the archived snapshot it names
+    actually contains the quoted words and still hashes to the recorded
+    digest."""
+    _, ev = stores
+    for ev_id in ("ev_nz_linz_ccby_01", "ev_nz_licensor_01"):
+        rec = ev.load(ev_id)
+        assert rec.archived_path, ev_id
+        raw = Path(rec.archived_path).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == rec.sha256, ev_id
+        assert rec.quote in raw.decode("utf-8"), ev_id
+
+
+def test_nz_linz_is_release_ready_and_gives_southern_a_product(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert next(r for r in prod.access_routes
+                if r.id == "s3_static_cog").verification == "verified_2026-07-30"
+    res = release_ready(registry, nz, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    assert nz.block == "southern"
+
+
+def test_nz_probe_record_resolved_a_licensor_for_every_selected_collection():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    check = next(c for c in rec.checks if c.name == "licensor_resolved")
+    assert check.status == "pass", check.detail
+    assert check.metrics["distinct_licensors"]
+
+
+def test_nz_probe_record_reports_season_unknown_rather_than_inventing_one():
+    """A flying-season range is not a season. The probe records "unknown" for
+    every AOI, and the product's own reasons say so."""
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    check = next(c for c in rec.checks if c.name == "season_unknown_note")
+    seasons = check.metrics["season_by_aoi"]
+    assert seasons and set(seasons.values()) == {"unknown"}
+
+
+def test_nz_probe_record_says_what_the_bounded_walk_left_unexamined():
+    """A bounded static-catalog walk that does not report its bound reads as
+    complete national coverage when it is nothing of the kind."""
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    disc = next(c for c in rec.checks if c.name == "discovery")
+    walk = disc.metrics["walk_stats_by_aoi"]
+    assert walk
+    for aoi, stats in walk.items():
+        assert set(stats) == {"children_total", "examined", "matched",
+                              "cap_reached", "unexamined"}, aoi
+        assert stats["matched"] >= 1, aoi

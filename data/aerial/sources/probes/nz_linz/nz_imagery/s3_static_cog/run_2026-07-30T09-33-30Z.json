@@ -1,0 +1,295 @@
+{
+  "checks": [
+    {
+      "detail": "static catalog walk from https://nz-imagery.s3-ap-southeast-2.amazonaws.com/catalog.json bounded to prefixes ('/southland/southland_2023_0.25m/rgb/', '/canterbury/canterbury_2025_0.25m/rgb/') and gsd <= 0.25 m returned an item for every AOI; sample CB08_5000_0107 href https://nz-imagery.s3-ap-southeast-2.amazonaws.com/southland/southland_2023_0.25m/rgb/2193/CB08_5000_0107.tiff. Discovery cost on a STATIC catalog is a real constraint, not an implementation detail: the bucket holds 1,409,008 objects, the root catalog has 823 child links, each collection document costs ~2 s and each carries ~2,100 item links which are themselves separate documents. Two bounds keep this probe to a handful of requests. (1) href_prefixes names the two surveys rather than their regions - the region-wide pair matches 156 children and `search` re-walks, so it would cost ~620 collection fetches. (2) limit=1 stops the item walk at the first intersecting item; a limit of 3 over a 1.2 km AOI that only ever intersects one 2,400 x 3,600 m sheet would fetch all ~2,100 item documents looking for two more that do not exist. The walk's own stats (children_total / examined / matched / cap_reached / unexamined) are recorded on the discovery check so a truncated walk is never mistaken for complete coverage.",
+      "metrics": {
+        "collection_gsd_max_m": 0.25,
+        "endpoint": "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/catalog.json",
+        "href_prefixes": [
+          "/southland/southland_2023_0.25m/rgb/",
+          "/canterbury/canterbury_2025_0.25m/rgb/"
+        ],
+        "licensors_by_collection": {
+          "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/collection.json": [
+            "Environment Canterbury"
+          ],
+          "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/southland/southland_2023_0.25m/rgb/2193/collection.json": [
+            "Environment Southland"
+          ]
+        },
+        "max_collections": 40,
+        "per_aoi_counts": {
+          "canterbury_bs24": 1,
+          "fiordland_cb08": 1
+        },
+        "sample_href": "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/southland/southland_2023_0.25m/rgb/2193/CB08_5000_0107.tiff",
+        "sample_tile_id": "CB08_5000_0107",
+        "walk_stats_by_aoi": {
+          "canterbury_bs24": {
+            "cap_reached": false,
+            "children_total": 2,
+            "examined": 2,
+            "matched": 1,
+            "unexamined": 0
+          },
+          "fiordland_cb08": {
+            "cap_reached": false,
+            "children_total": 2,
+            "examined": 2,
+            "matched": 1,
+            "unexamined": 0
+          }
+        }
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "every selected collection names a licensor; distinct licensors seen: ['Environment Canterbury', 'Environment Southland']. Attribution on this source must name the PER-SURVEY LICENSOR from that survey's own collection.json providers[] entry with the \"licensor\" role - not LINZ alone. Toitu Te Whenua does not own the copyright in all of this imagery; on the two surveys probed here it holds only the \"host\" and \"processor\" roles. Measured 2026-07-30 over all 823 collections: of the 436 declaring a gsd in [0.25, 1.0] m there are 37 distinct licensors and none declares zero. LINZ is itself the licensor for 279 of those 436, which is exactly why a blanket \"LINZ\" string is unsafe - it is correct for some surveys and wrong for the other 157, and only the survey's own collection.json says which (ev_nz_licensor_01). This probe reads the licensor for every collection it selects and records it below; a collection declaring none is a compliance finding, not something to fill in with the host's name.",
+      "metrics": {
+        "by_collection": {
+          "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/collection.json": [
+            "Environment Canterbury"
+          ],
+          "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/southland/southland_2023_0.25m/rgb/2193/collection.json": [
+            "Environment Southland"
+          ]
+        },
+        "distinct_licensors": [
+          "Environment Canterbury",
+          "Environment Southland"
+        ]
+      },
+      "name": "licensor_resolved",
+      "status": "pass"
+    },
+    {
+      "detail": "Season on this route is \"unknown\", and that is the measurement, not a gap to fill. data.aerial.acquisition.season_for returns unknown for both probed collections and for opposite reasons: southland_2023_0.25m spans 463 days, far longer than a season; canterbury_2025_0.25m spans only 63 days but crosses an austral season boundary (early February is summer, early April is autumn at these latitudes). Neither may be rounded to a season. Latitude is taken from each AOI so the southern hemisphere is inverted rather than labelled with northern months.",
+      "metrics": {
+        "season_by_aoi": {
+          "canterbury_bs24": "unknown",
+          "fiordland_cb08": "unknown"
+        },
+        "span_by_aoi": {
+          "canterbury_bs24": {
+            "end": "2025-04-08",
+            "latitude": -42.043499999999995,
+            "precision": "range",
+            "start": "2025-02-04"
+          },
+          "fiordland_cb08": {
+            "end": "2024-04-13",
+            "latitude": -44.6425,
+            "precision": "range",
+            "start": "2023-01-06"
+          }
+        }
+      },
+      "name": "season_unknown_note",
+      "status": "skip"
+    },
+    {
+      "detail": "UNSIGNED ranged GET to https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/BS24_5000_0703.tiff returned 1024 bytes beginning 49492a00. A requester-pays bucket refuses an unsigned request with 403, so this also demonstrates the bucket is not requester-pays.",
+      "metrics": {
+        "bytes": 1024,
+        "href": "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/BS24_5000_0703.tiff",
+        "magic": "49492a00"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "canterbury_bs24: ",
+      "metrics": {
+        "aoi": "canterbury_bs24",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          2048,
+          2048,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "canterbury_bs24: [27.29269267052817, 23.371053995956334, 17.900260629225407]. These COGs are 4-band and the fourth band is ALPHA - colorinterp reads (red, green, blue, alpha). It marks survey-edge nodata; it is not a colour band and it is not NIR (the sibling \"/rgbnir/\" collection, which this route deliberately does not select, is where real NIR lives). The raster driver is built through raster_for_route, so it carries the product's declared bands (R, G, B) and drivers/raster/footprint.split_footprint reads exactly one band beyond them as the footprint channel: alpha drives NativeRead.valid and is dropped from `pixels`, leaving a 3-band R,G,B read exactly as the registry declares. The mask then travels with the pixels through grid/resample.py, where a crop below MIN_VALID_FRACTION is REJECTED rather than padded with black. This is not theoretical on this source: measured 2026-07-30, BS24_5000_0703 is a survey-edge tile only 22.4% covered, and a 512 m window at its geometric centre came back with valid.mean() == 0.0 - a window that, read without the alpha band, would have been ingested as 4 hectares of black ground.",
+      "metrics": {
+        "aoi": "canterbury_bs24",
+        "band_std": [
+          27.29269267052817,
+          23.371053995956334,
+          17.900260629225407
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "canterbury_bs24: 52.677285035451256",
+      "metrics": {
+        "aoi": "canterbury_bs24",
+        "dark_fraction": 0.0,
+        "mean": 52.677285035451256,
+        "saturated_fraction": 0.0,
+        "std": 26.663551194192785
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "canterbury_bs24: ",
+      "metrics": {
+        "aoi": "canterbury_bs24",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:2193"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "fiordland_cb08: ",
+      "metrics": {
+        "aoi": "fiordland_cb08",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          2048,
+          2048,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "fiordland_cb08: [4.976479686782315, 4.472781979980684, 4.113875228612325]. These COGs are 4-band and the fourth band is ALPHA - colorinterp reads (red, green, blue, alpha). It marks survey-edge nodata; it is not a colour band and it is not NIR (the sibling \"/rgbnir/\" collection, which this route deliberately does not select, is where real NIR lives). The raster driver is built through raster_for_route, so it carries the product's declared bands (R, G, B) and drivers/raster/footprint.split_footprint reads exactly one band beyond them as the footprint channel: alpha drives NativeRead.valid and is dropped from `pixels`, leaving a 3-band R,G,B read exactly as the registry declares. The mask then travels with the pixels through grid/resample.py, where a crop below MIN_VALID_FRACTION is REJECTED rather than padded with black. This is not theoretical on this source: measured 2026-07-30, BS24_5000_0703 is a survey-edge tile only 22.4% covered, and a 512 m window at its geometric centre came back with valid.mean() == 0.0 - a window that, read without the alpha band, would have been ingested as 4 hectares of black ground.",
+      "metrics": {
+        "aoi": "fiordland_cb08",
+        "band_std": [
+          4.976479686782315,
+          4.472781979980684,
+          4.113875228612325
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "fiordland_cb08: 45.17299954096476",
+      "metrics": {
+        "aoi": "fiordland_cb08",
+        "dark_fraction": 0.0,
+        "mean": 45.17299954096476,
+        "saturated_fraction": 0.0,
+        "std": 17.042694138605768
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "fiordland_cb08: ",
+      "metrics": {
+        "aoi": "fiordland_cb08",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:2193"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "Not measured, and deliberately so. LINZ COGs use lossless WEBP for the full-resolution image and LOSSY WEBP for the overviews (ev_linz_webp_01), so the bandwidth optimisation of design \u00a78.2 does not apply to this route; the registry records overview_fidelity: lossy and every read on this route is full-resolution.",
+      "metrics": {
+        "declared_overview_fidelity": "lossy",
+        "evidence": "ev_linz_webp_01"
+      },
+      "name": "overview_fidelity",
+      "status": "skip"
+    },
+    {
+      "detail": "single 1 MiB unsigned ranged GET of https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/BS24_5000_0703.tiff: 1048576 bytes in 2.633 s. km2_per_hour uses ONE probe window's ground area (0.262144 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 1048576,
+        "href": "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/BS24_5000_0703.tiff",
+        "km2_per_hour": 358.4350843238042,
+        "mb_per_s": 0.3982612048042269,
+        "seconds": 2.632885119994171
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "79f4f7afa220474548560409f9ebbb1d652c9dddb6afd4ef51b0485720dc5303"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "no asset/tile-level acquisition date and no external date table (parent \u00a76, design \u00a79) Per-tile acquisition date on this route is precision: range, not day. Measured on two independent collections 2026-07-30, item properties.datetime is null and start_datetime/end_datetime repeat the COLLECTION's whole flying-season interval, identical for every item (southland_2023_0.25m: 2023-01-06 to 2024-04-13; canterbury_2025_0.25m: 2025-02-04 to 2025-04-08). Design \u00a79: season quotas may not be computed from precision: range alone, so this product cannot fill parent \u00a78 season quota cells by itself. Recorded as a measured limitation.",
+      "metrics": {
+        "precision": "range"
+      },
+      "name": "metadata_completeness",
+      "status": "fail"
+    },
+    {
+      "detail": "Attribution on this source must name the PER-SURVEY LICENSOR from that survey's own collection.json providers[] entry with the \"licensor\" role - not LINZ alone. Toitu Te Whenua does not own the copyright in all of this imagery; on the two surveys probed here it holds only the \"host\" and \"processor\" roles. Measured 2026-07-30 over all 823 collections: of the 436 declaring a gsd in [0.25, 1.0] m there are 37 distinct licensors and none declares zero. LINZ is itself the licensor for 279 of those 436, which is exactly why a blanket \"LINZ\" string is unsafe - it is correct for some surveys and wrong for the other 157, and only the survey's own collection.json says which (ev_nz_licensor_01). This probe reads the licensor for every collection it selects and records it below; a collection declaring none is a compliance finding, not something to fill in with the host's name.",
+      "metrics": {
+        "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/canterbury/canterbury_2025_0.25m/rgb/2193/collection.json": [
+          "Environment Canterbury"
+        ],
+        "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/southland/southland_2023_0.25m/rgb/2193/collection.json": [
+          "Environment Southland"
+        ]
+      },
+      "name": "licensor_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Per-tile acquisition date on this route is precision: range, not day. Measured on two independent collections 2026-07-30, item properties.datetime is null and start_datetime/end_datetime repeat the COLLECTION's whole flying-season interval, identical for every item (southland_2023_0.25m: 2023-01-06 to 2024-04-13; canterbury_2025_0.25m: 2025-02-04 to 2025-04-08). Design \u00a79: season quotas may not be computed from precision: range alone, so this product cannot fill parent \u00a78 season quota cells by itself. Recorded as a measured limitation.",
+      "metrics": {},
+      "name": "acquisition_precision_note",
+      "status": "skip"
+    },
+    {
+      "detail": "These COGs are 4-band and the fourth band is ALPHA - colorinterp reads (red, green, blue, alpha). It marks survey-edge nodata; it is not a colour band and it is not NIR (the sibling \"/rgbnir/\" collection, which this route deliberately does not select, is where real NIR lives). The raster driver is built through raster_for_route, so it carries the product's declared bands (R, G, B) and drivers/raster/footprint.split_footprint reads exactly one band beyond them as the footprint channel: alpha drives NativeRead.valid and is dropped from `pixels`, leaving a 3-band R,G,B read exactly as the registry declares. The mask then travels with the pixels through grid/resample.py, where a crop below MIN_VALID_FRACTION is REJECTED rather than padded with black. This is not theoretical on this source: measured 2026-07-30, BS24_5000_0703 is a survey-edge tile only 22.4% covered, and a 512 m window at its geometric centre came back with valid.mean() == 0.0 - a window that, read without the alpha band, would have been ingested as 4 hectares of black ground.",
+      "metrics": {
+        "canterbury_bs24": 1.0,
+        "fiordland_cb08": 1.0
+      },
+      "name": "alpha_band_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Discovery cost on a STATIC catalog is a real constraint, not an implementation detail: the bucket holds 1,409,008 objects, the root catalog has 823 child links, each collection document costs ~2 s and each carries ~2,100 item links which are themselves separate documents. Two bounds keep this probe to a handful of requests. (1) href_prefixes names the two surveys rather than their regions - the region-wide pair matches 156 children and `search` re-walks, so it would cost ~620 collection fetches. (2) limit=1 stops the item walk at the first intersecting item; a limit of 3 over a 1.2 km AOI that only ever intersects one 2,400 x 3,600 m sheet would fetch all ~2,100 item documents looking for two more that do not exist. The walk's own stats (children_total / examined / matched / cap_reached / unexamined) are recorded on the discovery check so a truncated walk is never mistaken for complete coverage.",
+      "metrics": {
+        "canterbury_bs24": {
+          "cap_reached": false,
+          "children_total": 2,
+          "examined": 2,
+          "matched": 1,
+          "unexamined": 0
+        },
+        "fiordland_cb08": {
+          "cap_reached": false,
+          "children_total": 2,
+          "examined": 2,
+          "matched": 1,
+          "unexamined": 0
+        }
+      },
+      "name": "discovery_cost_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "nz_imagery",
+  "route_id": "s3_static_cog",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-33-30Z",
+  "source_id": "nz_linz",
+  "started_utc": "2026-07-30T09:34:22Z"
+}
