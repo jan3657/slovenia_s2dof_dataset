@@ -1,0 +1,288 @@
+"""Single-crop ingest: read -> 1 m -> PNG -> re-fetch record.
+
+Rasters are real GeoTIFFs written into tmp_path and read through CogRaster
+with a stub transport, so nothing touches the network.
+
+    python -m pytest data/aerial/tests/test_corpus_fetch.py -v
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import rasterio
+from PIL import Image
+from rasterio.transform import from_origin
+
+from data.aerial.corpus.fetch import (
+    CROP_PX, TARGET_GSD_M, IngestRecord, crop_png_path, fetch_crop, load_records,
+    load_rgb, load_valid_mask, read_ingest_record, rgb_from, valid_mask_path,
+)
+from data.aerial.corpus.plan_pool import PoolEntry
+from data.aerial.drivers.raster.cog import CogRaster
+from data.aerial.types import SourceTile
+
+CRS = "EPSG:3794"
+BBOX = (460_800.0, 100_352.0, 461_824.0, 101_376.0)   # crop cell ix=450, iy=98
+CROP_ID = "dof050__epsg3794__450_98"
+
+
+class _LocalTransport:
+    """open_path returns a local file; CogRaster does the rest."""
+    name = "local"
+
+    def __init__(self):
+        self.calls = 0
+
+    def open_path(self, href):
+        self.calls += 1
+        return href
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        raise AssertionError("fetch must not use byte-range GET for a COG route")
+
+
+def _write_tif(path, array, *, gsd=0.5, nodata=None, dtype="uint8", origin=None):
+    """A real GeoTIFF. `origin` is the (x, ymax) top-left ground corner; it
+    defaults to BBOX's, and the pool tests pass their own so each sheet is
+    georeferenced over the cell its entry actually asks for."""
+    h, w, c = array.shape
+    ox, oy = (BBOX[0], BBOX[3]) if origin is None else origin
+    with rasterio.open(path, "w", driver="GTiff", height=h, width=w, count=c,
+                       dtype=dtype, crs=CRS, nodata=nodata,
+                       transform=from_origin(ox, oy, gsd, gsd)) as dst:
+        for b in range(c):
+            dst.write(array[:, :, b], b + 1)
+    return str(path)
+
+
+def _checkerboard(n=2048, bands=3):
+    a = np.zeros((n, n, bands), np.uint8)
+    a[0::2, 0::2, :] = 100
+    a[1::2, 1::2, :] = 100
+    return a
+
+
+def _entry(href, *, tile_id="t000", declared_bands=("R", "G", "B"), native_gsd_m=0.5,
+           delivered_gsd_m=0.5, block="si_neighbours"):
+    tile = SourceTile(source_id="si_dof", product_id="dof050", tile_id=tile_id,
+                      bbox=BBOX, tile_crs=CRS, native_gsd_m=native_gsd_m,
+                      acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+                      acquired_precision="day", href=href)
+    return PoolEntry(
+        crop_id=CROP_ID, source_id="si_dof", product_id="dof050", route_id="gurs_cog",
+        tile_id=tile_id, block=block, provider="GURS",
+        survey_id="dof050:SI-osrednjeslovenska:2023",
+        admin_region="SI-osrednjeslovenska", crs=CRS, bbox=BBOX,
+        centroid_lonlat=(14.5, 46.05),
+        spatial_cell_id="epsg3794_10000_46_10", split_block_id="epsg3794_20000_23_5",
+        native_gsd_m=native_gsd_m, delivered_gsd_m=delivered_gsd_m,
+        acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+        acquired_precision="day", licence_ref="si_gurs_ccby40@2026-07-29",
+        route_rendered=False, geometry="ortho", declared_bands=declared_bands,
+        href=href, tile=tile)
+
+
+def test_png_path_is_scoped_by_block_and_split_block():
+    e = _entry("x")
+    assert crop_png_path(e) == (
+        "crops/si_neighbours/epsg3794_20000_23_5/dof050__epsg3794__450_98.png")
+
+
+def test_rgb_from_selects_the_declared_channels():
+    px = np.zeros((2, 2, 4), np.uint8)
+    px[..., 0], px[..., 1], px[..., 2], px[..., 3] = 1, 2, 3, 4
+    out = rgb_from(px, ("R", "G", "B", "N"))
+    assert out.shape == (2, 2, 3)
+    assert (out[..., 0] == 1).all() and (out[..., 2] == 3).all()
+
+
+def test_fetch_writes_a_1024_square_png_at_one_metre(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "written", out.reason
+    png = tmp_path / "corpus" / out.record.png_path
+    with Image.open(png) as im:
+        assert im.size == (CROP_PX, CROP_PX)
+        assert im.mode == "RGB"
+        assert im.format == "PNG"
+    assert out.record.valid_fraction == 1.0
+
+
+def test_fetch_area_averages_rather_than_subsampling(tmp_path):
+    """0.5 m checkerboard of 0 and 100 must become a flat 50 at 1.0 m. A
+    nearest-neighbour resample would give 0 or 100 (parent §4)."""
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    arr = np.asarray(Image.open(tmp_path / "corpus" / out.record.png_path))
+    assert abs(int(arr[512, 512, 0]) - 50) <= 1
+    assert arr.std() < 2.0
+
+
+def test_fetch_records_the_full_refetch_record(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    p = out.record.provenance
+    assert p.source_id == "si_dof" and p.product_id == "dof050"
+    assert p.route_id == "gurs_cog" and p.tile_id == "t000"
+    assert p.licence_ref == "si_gurs_ccby40@2026-07-29"
+    assert p.route_rendered is False
+    assert p.crs == CRS
+    assert len(p.native_window) == 4 and len(p.transform) == 6
+    assert p.delivered_gsd_m == 0.5
+
+
+def test_fetch_records_both_identity_hashes(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert len(out.record.canonical_crop_hash) == 64
+    assert len(out.record.geo_identity) == 64
+
+
+def test_a_crop_below_the_valid_fraction_minimum_is_rejected_with_a_reason(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0                    # 73% of the frame is nodata
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "rejected"
+    assert out.reason == "valid_fraction_below_minimum"
+    assert out.record is None
+
+
+def test_a_rejected_crop_is_never_padded_onto_disk(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    root = tmp_path / "corpus"
+    fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+               out_root=root)
+    assert not (root / crop_png_path(_entry(href))).exists()
+    reject = (root / crop_png_path(_entry(href))).with_name(
+        f"{CROP_ID}.reject.json")
+    assert reject.exists()
+
+
+def test_a_footprint_band_drives_valid_and_is_not_read_as_nir(tmp_path):
+    a = np.zeros((2048, 2048, 4), np.uint8)
+    a[..., :3] = 100
+    a[..., 3] = 255
+    a[:256, :, 3] = 0                     # 12.5% off-footprint
+    href = _write_tif(tmp_path / "src.tif", a)
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "written", out.reason
+    assert 0.85 < out.record.valid_fraction < 0.90
+
+
+def test_a_non_eight_bit_product_is_rejected_not_rescaled(tmp_path):
+    """Parent §5 forbids dataset-level radiometric harmonisation; silently
+    rescaling 16-bit into 8-bit would be exactly that."""
+    a = (np.ones((2048, 2048, 3), np.uint16) * 1000)
+    href = _write_tif(tmp_path / "src16.tif", a, dtype="uint16")
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "rejected" and out.reason == "unsupported_bit_depth"
+
+
+def test_fetch_is_resumable_and_does_not_re_read(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    t = _LocalTransport()
+    root = tmp_path / "corpus"
+    first = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    calls_after_first = t.calls
+    second = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    assert first.status == "written" and second.status == "skipped"
+    assert t.calls == calls_after_first
+    assert second.record == first.record
+
+
+def test_a_rejection_is_also_resumable(tmp_path):
+    a = _checkerboard()
+    a[:1500, :, :] = 0
+    href = _write_tif(tmp_path / "src.tif", a, nodata=0)
+    t = _LocalTransport()
+    root = tmp_path / "corpus"
+    fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    calls = t.calls
+    again = fetch_crop(_entry(href), raster=CogRaster(), transport=t, out_root=root)
+    assert again.status == "skipped" and again.reason == "valid_fraction_below_minimum"
+    assert t.calls == calls
+
+
+def test_the_sidecar_round_trips(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    sidecar = (root / out.record.png_path).with_suffix(".json")
+    assert read_ingest_record(sidecar) == out.record
+    assert load_records(root) == (out.record,)
+
+
+def test_ingest_record_becomes_a_candidate_once_qc_and_dedup_have_run(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    c = out.record.to_candidate(qc_status="pass", qc_reasons=(), quality_score=0.7,
+                                dedup_group="g", dedup_survivor=True)
+    assert c.crop_id == CROP_ID and c.qc_status == "pass"
+    assert c.provenance == out.record.provenance
+    assert c.bbox == BBOX and c.crs == CRS
+
+
+def test_a_driver_failure_is_recorded_not_raised(tmp_path):
+    class _Boom:
+        name = "boom"
+
+        def read_native(self, req, *, transport):
+            raise OSError("connection reset")
+
+    out = fetch_crop(_entry("nowhere.tif"), raster=_Boom(),
+                     transport=_LocalTransport(), out_root=tmp_path / "corpus")
+    assert out.status == "rejected" and out.reason == "read_failed"
+    assert "connection reset" in out.detail
+
+
+def test_a_fully_valid_crop_writes_no_mask_sidecar(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    assert not (root / valid_mask_path(out.record)).exists()
+    assert load_valid_mask(root, out.record).all()
+
+
+def test_a_partly_covered_crop_round_trips_its_valid_mask(tmp_path):
+    """QC's missing-pixel and source-border checks need the mask, and an RGB
+    PNG cannot carry it."""
+    a = np.zeros((2048, 2048, 4), np.uint8)
+    a[..., :3] = 100
+    a[..., 3] = 255
+    a[:256, :, 3] = 0
+    href = _write_tif(tmp_path / "src.tif", a)
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    mask = load_valid_mask(root, out.record)
+    assert mask.shape == (CROP_PX, CROP_PX)
+    assert not mask[:120, :].any()
+    assert mask[200:, :].all()
+    assert abs(float(mask.mean()) - out.record.valid_fraction) < 1e-6
+
+
+def test_load_rgb_returns_the_written_pixels(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    arr = load_rgb(root, out.record)
+    assert arr.shape == (CROP_PX, CROP_PX, 3) and arr.dtype == np.uint8
+
+
+def test_target_grid_constants_are_the_operating_point():
+    assert TARGET_GSD_M == 1.0 and CROP_PX == 1024
