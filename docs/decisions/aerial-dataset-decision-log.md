@@ -443,3 +443,65 @@ Deferred, recorded, not lost: `season_for` has no production caller until `corpu
 `CogRaster.dataset_mask` needed `boundless=True` because the driver reads boundlessly (the
 plan's snippet was wrong and the implementer corrected it); one existing COG test was
 re-pointed from positional bands to a declared `("R",)` with its assertions unchanged.
+
+## 2026-07-30 — Watermark detection works (attempt 4), and the real hazard is sampling.
+
+Three previous attempts were demolished because they asked "does this image look
+watermarked?" from a single image, and ordinary periodic ground - housing estates,
+orchards, field lattices - answers that the same way a watermark does. Attempt 4 asks a
+different question: **does anything persist at a fixed position relative to the tile grid,
+across many different pieces of ground?** A housing estate at tile-relative pixel (30, 200)
+in one tile is a wheat field there in the next, so ground cannot survive stacking; a
+burned-in mark does. The tile grid is asserted a priori from the WMTS tile size, never
+fitted from the data (attempt 3's circularity).
+
+Synthetic separation, N=48: clean-periodic random phase 1.121, pitch-divides-tile 1.173,
+JPEG+seam 1.204, smooth 1.435 versus watermarked alpha=0.80 **25.221** and faint alpha=0.18
+**3.521**. Threshold **2.0**, from ~150 clean stacks whose worst was 1.702 against the
+weakest faint positive at 2.627. Commit `cdb790e`.
+
+**Independently reproduced.** Running the agent's validation verbatim: z18 urban **9.131**,
+z18 rural **12.494** (WATERMARK, localised), z17 1.183/1.194, z19 1.153/1.148, z20 1.256
+(clean). The evidence image `mean_z18_urban.png` shows a legible burned-in **"2024"** over
+averaged-out ground. Archived under `docs/decisions/watermark-evidence-2026-07-30/`.
+
+**But my first independent run disagreed, and chasing that produced the more important
+finding.** At the same AOI and level I measured 1.265 (clean). Sweeping the sampling stride
+at z18 over urban Vienna:
+
+| sampling | span | score | verdict |
+|---|---:|---:|---|
+| contiguous 7x7, stride 1 | 1.1 km | 1.218 | clean |
+| stride 5 | 5.4 km | **9.131** | WATERMARK |
+| stride 9 | 9.6 km | 1.176 | clean |
+| stride 20 | 21.4 km | **13.120** | WATERMARK |
+| stride 40 | 42.8 km | **18.207** | WATERMARK |
+
+Not dilution and not aliasing on a small modulus (all three residues mod 3 read clean).
+Counting tiles that actually carry the label: **3 of 48** in the detecting stack, **1 of 48**
+in the stride-9 stack, **0 of 48** in the contiguous block. The mark is **spatially sparse,
+on roughly 6% of tiles**, so the same level over the same city reads WATERMARK or clean
+depending purely on where the stack was taken.
+
+**The detector is not the weak link - it fired on 6% contamination. The SAMPLING is.**
+`check_watermark_by_level` previously certified a level clean from two stacks (urban+rural),
+which this measurement shows is a live false-negative path that would silently admit
+watermarked pixels. Fixed asymmetrically, because the evidence is asymmetric: **one
+detection condemns a level and needs no coverage minimum, but absence of detection may only
+certify a level clean when at least `MIN_CLEAN_AOIS = 6` independent, well-separated stacks
+agree.** Otherwise the level is `unmeasured`, which is a failure, not a pass. 509 passing.
+
+Two existing tests re-pointed, neither loosened: `_samples` now supplies the extra stacks a
+clean certification requires (assertions unchanged, only the evidence demanded went up), and
+`test_..._records_the_score_for_every_measured_sample` now asserts a score for *every*
+supplied stack rather than exactly two - which is what its name always claimed.
+
+**Parent spec §9 deliberately NOT amended.** It states basemap.at is watermarked at z17-18.
+We reproduced z18 but measured z17 clean at both AOIs. Given demonstrated ~6% sparsity,
+*absence of detection at z17 is weak evidence*, exactly the reasoning above - so the spec's
+claim is unreproduced, not disproven, and its operative conclusion (Austria admissible via
+z19 only) is unaffected. No version bump. Revisit only with a multi-stack z17 survey.
+
+Follow-up recorded: `measure_austria.py` still passes one tile per level/AOI, so it now
+correctly records those levels as unmeasured rather than clean. It must be switched to
+stacks before any rendered route is certified.

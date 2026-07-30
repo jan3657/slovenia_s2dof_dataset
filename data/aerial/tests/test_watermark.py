@@ -31,6 +31,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from data.aerial.probe.watermark import (
+    MIN_CLEAN_AOIS,
     MIN_STACK_TILES,
     WATERMARK_SCORE_THRESHOLD,
     check_watermark_by_level,
@@ -349,15 +350,29 @@ def test_repeating_the_same_ground_is_rejected():
 # --------------------------------------------------------------------------
 # check_watermark_by_level contract
 # --------------------------------------------------------------------------
-def _samples(level: int, alpha: float, seed: int) -> dict[str, list[NativeRead]]:
-    return {"urban": _stack("periodic", seed, level=level, alpha=alpha),
-            "rural": _stack("smooth", seed + 500, level=level, alpha=alpha)}
+def _samples(level: int, alpha: float, seed: int, n_aois: int = MIN_CLEAN_AOIS
+             ) -> dict[str, list[NativeRead]]:
+    """`urban` and `rural` are mandatory; the rest are the extra independent
+    stacks a CLEAN certification now requires. Two stacks are enough to
+    condemn a level but not to clear one - the basemap.at z18 mark sits on
+    only ~6% of tiles, so a two-stack sample that misses every marked tile
+    would otherwise certify a watermarked level clean (measured 2026-07-30)."""
+    out = {"urban": _stack("periodic", seed, level=level, alpha=alpha),
+           "rural": _stack("smooth", seed + 500, level=level, alpha=alpha)}
+    for i in range(max(0, n_aois - 2)):
+        out[f"aoi{i}"] = _stack("periodic" if i % 2 else "smooth",
+                                seed + 900 + 17 * i, level=level, alpha=alpha)
+    return out
 
 
 def test_check_by_level_reports_the_clean_levels():
     """Reproduces the verified basemap.at pattern: z17-18 marked, z19-20
     clean. `pass` must be reachable and `clean_levels` must be non-empty -
-    a check that can only ever fail certifies nothing."""
+    a check that can only ever fail certifies nothing.
+
+    Re-pointed 2026-07-30: clearing a level now needs MIN_CLEAN_AOIS
+    independent stacks, so `_samples` supplies them. The assertions are
+    unchanged; only the amount of evidence demanded went up."""
     samples = {17: _samples(17, 0.80, 301), 18: _samples(18, 0.80, 302),
                19: _samples(19, 0.0, 303), 20: _samples(20, 0.0, 304)}
     r = check_watermark_by_level(samples)
@@ -401,5 +416,51 @@ def test_check_by_level_will_not_certify_a_level_from_one_tile():
 def test_check_by_level_records_the_score_for_every_measured_sample():
     samples = {19: _samples(19, 0.0, 309)}
     r = check_watermark_by_level(samples)
-    assert set(r.metrics["scores"]) == {"19:urban", "19:rural"}
+    # Every supplied stack must be scored, not just the two mandatory AOIs -
+    # an unscored stack is evidence that was fetched and then thrown away.
+    assert set(r.metrics["scores"]) == {f"19:{aoi}" for aoi in samples[19]}
+    assert {"19:urban", "19:rural"} <= set(r.metrics["scores"])
     assert all(isinstance(v, float) for v in r.metrics["scores"].values())
+
+
+# ── certifying CLEAN needs spatial coverage; detecting DIRTY does not ─────────
+def _clean_stack(n=40, seed=0, level=19):
+    """A stack of distinct ground with no persistent tile-relative structure."""
+    return _stack("smooth", seed=seed, n=n, level=level)
+
+
+def test_two_aois_cannot_certify_a_level_clean():
+    """Measured on basemap.at 2026-07-30: the z18 flight-year label is carried
+    by only ~6% of tiles (3/48 in the stack that detected it; 0/48 in a
+    contiguous 1 km block). Two stacks that happen to miss every labelled tile
+    would otherwise certify a watermarked route clean - a false negative that
+    silently admits watermarked pixels."""
+    samples = {19: {"urban": _clean_stack(seed=1), "rural": _clean_stack(seed=2)}}
+    res = check_watermark_by_level(samples)
+    assert res.status == "fail"
+    assert 19 not in res.metrics["clean_levels"]
+    assert 19 in res.metrics["unmeasured_levels"]
+
+
+def test_enough_well_separated_stacks_can_certify_clean():
+    samples = {19: {f"aoi{i}": _clean_stack(seed=100 + i) for i in range(MIN_CLEAN_AOIS)}}
+    samples[19]["urban"] = _clean_stack(seed=90)
+    samples[19]["rural"] = _clean_stack(seed=91)
+    res = check_watermark_by_level(samples)
+    assert res.status == "pass"
+    assert 19 in res.metrics["clean_levels"]
+
+
+def test_one_detection_is_enough_to_call_a_level_dirty():
+    """Detection is positive evidence and needs no coverage minimum; only
+    absence does. A single watermarked stack condemns the level even though
+    that same number of stacks could not certify it clean."""
+    stamped = []
+    for i, r in enumerate(_clean_stack(seed=5, level=17)):
+        px = r.pixels.copy()
+        px[200:230, 180:240] = 250          # same tile-relative position every tile
+        stamped.append(_read(px, 17, f"stamped/{i}"))
+    samples = {17: {"urban": stamped, "rural": _clean_stack(seed=6, level=17)}}
+    res = check_watermark_by_level(samples)
+    assert res.metrics["by_level"].get(17) is True
+    assert 17 not in res.metrics["clean_levels"]

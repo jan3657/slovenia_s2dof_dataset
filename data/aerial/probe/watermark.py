@@ -115,6 +115,18 @@ BORDER_CROP_PX = 4
 # blank/solid tiles is a broken fetch, not a clean level.
 MIN_HIGHPASS_ENERGY = 1e-3
 MIN_STACK_TILES = 32
+
+# Certifying a level CLEAN needs spatial coverage; calling it DIRTY does not.
+# Measured on basemap.at bmaporthofoto30cm, 2026-07-30: the z18 flight-year
+# label is carried by only ~6% of tiles - 3 of 48 in the stack that detected
+# it, 1 of 48 in a stack that scored 1.176 (clean), and 0 of 48 in a
+# contiguous 1 km block, which scored 1.218 (clean). The same level over the
+# same city therefore reads WATERMARK or clean depending purely on where the
+# stack was taken. The detector is not the weak link - it fired on 6%
+# contamination - the SAMPLING is. So one detection condemns a level, but
+# absence of detection may only certify a level clean when enough
+# independent, well-separated stacks agree.
+MIN_CLEAN_AOIS = 6
 # Corroborating statistic only: pixels whose across-stack variance is below
 # this multiple of the tile's median across-stack variance.
 LOW_VARIANCE_RATIO = 0.25
@@ -288,6 +300,16 @@ def check_watermark_by_level(
                 locations[f"{level}:{label}"] = out["location"]
             dirty = dirty or out["has_watermark"]
 
+        # Asymmetric on purpose: a detection is positive evidence and needs no
+        # coverage minimum, but "we did not see one" is only meaningful in
+        # proportion to how much ground was looked at.
+        if level_ok and not dirty and len(aois) < MIN_CLEAN_AOIS:
+            problems.append(
+                f"level {level}: {len(aois)} stack(s) cannot certify clean; "
+                f"at least {MIN_CLEAN_AOIS} independent, well-separated stacks are "
+                f"required because the mark is sparse (~6% of tiles measured)")
+            level_ok = False
+
         if level_ok:
             by_level[level] = dirty
         else:
@@ -297,6 +319,8 @@ def check_watermark_by_level(
     metrics = {"by_level": by_level, "clean_levels": clean, "scores": scores,
                "locations": locations, "unmeasured_levels": unmeasured,
                "threshold": WATERMARK_SCORE_THRESHOLD,
+               "stacks_per_level": {lvl: len(samples[lvl]) for lvl in sorted(samples)},
+               "min_clean_aois": MIN_CLEAN_AOIS,
                "method": "tile_relative_stack_persistence"}
 
     if problems:
