@@ -52,9 +52,15 @@ class WmtsTileRaster:
 
     def __init__(self, template: str = "", level: int = 19, tile_size: int = 256,
                  style: str = "normal", tms: str = "google3857",
-                 licence_ref: str = "") -> None:
+                 licence_ref: str = "",
+                 band_order: tuple[str, ...] = ("R", "G", "B")) -> None:
+        # band_order is the PRODUCT's declared band list, threaded in by
+        # drivers.registry.raster_for_route. A rendered tile cache is RGB in
+        # practice, but hard-coding that here is the same positional-inference
+        # mistake that made a 4-band WMS response report near-infrared.
         # licence_ref default "" means "not recorded" for this route — callers
         # must not read an empty value as evidence of a valid licence ref.
+        self.band_order = tuple(band_order)
         self.template = template
         self.level = level
         self.tile_size = tile_size
@@ -103,6 +109,6 @@ class WmtsTileRaster:
             crs="EPSG:3857", source_file_sha256=None, licence_ref=self.licence_ref,
             route_rendered=True, delivered_gsd_m=req.delivered_gsd_m)
         rad = Radiometry(dtype="uint8", bit_depth=8, nodata=None,
-                         band_order=("R", "G", "B"), colour_space="sRGB",
+                         band_order=self.band_order, colour_space="sRGB",
                          scale=(1.0, 1.0, 1.0), offset=(0.0, 0.0, 0.0), codec="jpeg")
         return NativeRead(pixels=canvas, valid=valid, radiometry=rad, provenance=prov)

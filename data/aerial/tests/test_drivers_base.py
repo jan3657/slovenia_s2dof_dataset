@@ -52,3 +52,50 @@ def test_registry_returns_a_real_driver_for_implemented_raster_names():
 def test_registry_returns_a_real_driver_for_implemented_discovery_names():
     d = get_driver("discovery", "stac")
     assert d.name == "stac"
+
+
+# ── building drivers FROM the registry, so declared bands cannot be lost ──────
+def test_raster_for_route_passes_the_products_declared_bands():
+    """The mirror of the NIR-mislabel bug. split_footprint eats exactly one
+    band beyond the declared list, so a genuine RGBN product read through the
+    default ("R","G","B") would have its N band silently consumed as a
+    footprint mask. Declared bands must reach the driver."""
+    from data.aerial.drivers.registry import raster_for_route
+    from data.aerial.sources.schema import AccessRoute, Product
+
+    product = Product(
+        id="naip_analytic", geometry="ortho",
+        native_gsd_m={"min": 0.6, "max": 0.6}, bands=["R", "G", "B", "N"],
+        bit_depth=8, compression={"codec": "deflate", "lossy": False},
+        licence="us_naip_pd_attrib@2026-07-29",
+        acquisition={"level": "asset", "precision": "day", "provenance": "stac_datetime"},
+        training_suitability={"rating": "good", "reasons": ["x"]},
+        access_routes=[AccessRoute(
+            id="s3_cog", rendered=False, verification="pending", delivered_gsd_m=0.6,
+            discovery={"driver": "stac", "endpoint": "https://example.invalid"},
+            transport={"driver": "https", "auth": "none"},
+            raster={"driver": "cog"})],
+    )
+    driver = raster_for_route(product, product.access_routes[0])
+    assert driver.band_order == ("R", "G", "B", "N")
+
+
+def test_raster_for_route_carries_rgb_for_an_rgb_product():
+    from data.aerial.drivers.registry import raster_for_route
+    from data.aerial.sources.schema import AccessRoute, Product
+
+    product = Product(
+        id="dof050", geometry="ortho",
+        native_gsd_m={"min": 0.5, "max": 0.5}, bands=["R", "G", "B"],
+        bit_depth=8, compression={"codec": "jpeg", "quality": 90, "lossy": True},
+        licence="si_gurs_ccby40@2026-07-29",
+        acquisition={"level": "tile", "precision": "day", "provenance": "ttn5_formula"},
+        training_suitability={"rating": "preferred", "reasons": ["x"]},
+        access_routes=[AccessRoute(
+            id="gurs_wms", rendered=True, verification="pending", delivered_gsd_m=0.5,
+            discovery={"driver": "ogc_wms_caps", "endpoint": "https://example.invalid"},
+            transport={"driver": "https", "auth": "none"},
+            raster={"driver": "wms_getmap"})],
+    )
+    driver = raster_for_route(product, product.access_routes[0])
+    assert driver.band_order == ("R", "G", "B")

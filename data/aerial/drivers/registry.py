@@ -44,3 +44,26 @@ def get_driver(axis: str, name: str, **kw):
         return S3PrefixDiscovery(**kw)
     from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery
     return OgcCapsDiscovery(kind=name, **kw)
+
+
+def raster_for_route(product, route, **kw):
+    """Build a route's raster driver with the PRODUCT's declared bands.
+
+    This is the only sanctioned way to construct a raster driver for ingest.
+    `split_footprint` consumes exactly one band beyond the declared list, so a
+    driver built without the declaration silently mislabels: an RGB product
+    whose response carries a footprint channel would gain a fabricated "N"
+    band (the original bug), and a genuine RGBN product read through the
+    default ("R","G","B") would have its real N band eaten as a footprint
+    mask (its mirror). Threading `product.bands` through removes both by
+    construction rather than by remembering to pass a keyword.
+
+    Route-level raster options declared in the registry (e.g. a WMTS `level`)
+    are forwarded; explicit **kw wins over both.
+    """
+    opts = dict(route.raster.model_dump(exclude_none=True))
+    opts.pop("driver", None)
+    opts.pop("overview_fidelity", None)
+    opts["band_order"] = tuple(product.bands)
+    opts.update(kw)
+    return get_driver("raster", route.raster.driver, **opts)
