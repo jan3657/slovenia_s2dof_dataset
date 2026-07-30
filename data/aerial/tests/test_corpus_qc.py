@@ -558,6 +558,47 @@ def test_a_seam_away_from_the_frame_centre_is_caught():
     assert r.status == "fail"
 
 
+# ── the negatives measured on real orthophoto crops ───────────────────────────
+# The 162 crops of the first live pipeline run (data/aerial/corpus_smoke, 1024
+# px at 1.0 m, six sources) are the first REAL imagery these checks ever saw.
+# The fixtures below reproduce the measured statistics; the crops themselves
+# are not in the repo, so the numbers are embedded and cited.
+def test_a_nodata_band_where_the_lattice_overruns_the_tile_is_not_a_seam():
+    """The negative measured on real crops. On the live run `mosaic_seam`
+    rejected 11 crops - 6 us_naip, 3 de_niedersachsen, 2 nz_linz - and EVERY
+    ONE of them carried a nodata band along one frame edge, where the crop
+    lattice overran the source tile (invalid fraction 4.7% to 9.4%). Zero of
+    the 145 fully-valid real crops registered a seam, which refutes the
+    standing suspicion that section-line field boundaries in the NAIP block
+    read as seams: they do not.
+
+    The step being measured was the imagery/nodata boundary. That is
+    `check_missing_pixels` and `check_source_border`'s business - both of them
+    already rejected all 11 - so the seam check was contributing a reason that
+    was not true, which design §5 invariant 5 exists to prevent. It must read
+    the valid mask it is handed.
+    """
+    img = _photo(1024)
+    valid = _all_valid(1024)
+    img[:, 976:, :] = 0                # nodata fill, as the sources deliver it
+    valid[:, 976:] = False             # 4.7% invalid: the measured NAIP case
+    r = check_mosaic_seam(img, valid)
+    assert r.status == "pass"
+    assert r.metrics["seam_count"] == 0
+
+
+def test_a_real_seam_is_still_caught_when_part_of_the_frame_is_nodata():
+    """Masking must not become a way to hide a seam: a genuine 25 DN step
+    inside the valid area is still a seam when a nodata band sits elsewhere."""
+    img = _photo(1024).astype(np.int32)
+    img[:, 512:976, :] += 25
+    img[:, 976:, :] = 0
+    valid = _all_valid(1024)
+    valid[:, 976:] = False
+    r = check_mosaic_seam(np.clip(img, 0, 255).astype(np.uint8), valid)
+    assert r.status == "fail" and r.metrics["seam_count"] >= 1
+
+
 def test_ordinary_jpeg_delivery_is_not_severe_compression():
     """The negative that fixes MAX_BLOCKINESS. Orthophoto services routinely
     deliver q75-q90; the plan's 1.6 rejected everything below about q85, which

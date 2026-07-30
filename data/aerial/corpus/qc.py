@@ -42,6 +42,7 @@ between the two is asserted by test, not left to comment.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -101,9 +102,11 @@ QC_GAPS = (
     "real content, ~5 DN. A diagonal seam is not detected at all. In the other "
     "direction, a genuine land-cover boundary that splits the crop into two large "
     "regions of different tone is INDISTINGUISHABLE from a seam by tone alone and "
-    "will be rejected - relevant to the NAIP block, where section-line field "
-    "boundaries are axis-aligned. Over-rejection is the safer error here (the pool "
-    "is over-built 1.7x) but it is an error.",
+    "would be rejected. That was expected to bite the NAIP block, whose section-line "
+    "field boundaries are axis-aligned; measured on 162 real crops it does not - the "
+    "seam count is 0 on every one of them, all 74 NAIP crops included. The check "
+    "therefore has NO measured positive on real imagery, so its sensitivity is still "
+    "known only from synthetic seams.",
     "severe compression is detected only where the JPEG 8-pixel grid survives into "
     "the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), "
     "downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). "
@@ -404,6 +407,17 @@ SEAM_EDGE_MARGIN_PX = 2
 # The ~5 DN gap between a 25 DN seam and its measured 20 DN is the residual
 # tonal asymmetry between two halves of real content; it is the noise floor of
 # this statistic and it sets the ~20 DN detection floor declared in QC_GAPS.
+#
+# MEASURED ON REAL IMAGERY (162 crops, first live run, 2026-07-30): with
+# invalid pixels excluded, the seam count is 0 on all 162 - including all 74
+# us_naip crops, whose section-line field boundaries were suspected of reading
+# as seams. They do not; that suspicion is refuted. Before the mask was
+# honoured the check fired on 11 crops, every one of them at an imagery/nodata
+# boundary, and every one of them already rejected by missing_pixels or
+# source_border. Real orthophoto mosaics are tone-balanced, so this check has
+# no measured positives on real data either; its calibration therefore still
+# rests on the synthetic seams above, and the pool cannot yet say what a real
+# seam scores.
 SEAM_MIN_SIDE_PX = 32
 
 # Blockiness is a continuum in JPEG quality, not two populations, so this is a
@@ -499,34 +513,52 @@ def _half_step(lum: np.ndarray, axis: int, index: int) -> float:
     a half-frame, which is what separates a seam from a linear ground feature
     running parallel to the frame. Returns 0 for a boundary too close to the
     edge to have two sides worth comparing - edge artefacts are
-    `check_source_border`'s business."""
+    `check_source_border`'s business - and for a side with no valid pixels
+    left to take a median over."""
     lo = np.take(lum, range(0, index + 1), axis=axis)
     hi = np.take(lum, range(index + 1, lum.shape[axis]), axis=axis)
     if lo.shape[axis] < SEAM_MIN_SIDE_PX or hi.shape[axis] < SEAM_MIN_SIDE_PX:
         return 0.0
-    return float(np.median(hi) - np.median(lo))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # all-NaN side
+        a, b = float(np.nanmedian(hi)), float(np.nanmedian(lo))
+    if not (np.isfinite(a) and np.isfinite(b)):
+        return 0.0
+    return a - b
 
 
-def _seam_count(lum: np.ndarray, axis: int) -> int:
+def _seam_count(lum: np.ndarray, valid: np.ndarray, axis: int) -> int:
     """Boundaries where the tonal step is large, consistent along the whole
     frame, AND survives as a shift in the median tone of the two half-frames
     either side. A natural feature rarely runs the full 1024 px with one sign,
-    and a narrow one cannot move a half-frame median."""
-    d = np.diff(lum, axis=axis)
+    and a narrow one cannot move a half-frame median.
+
+    Invalid pixels are excluded, not read as tone. A nodata fill is a
+    perfectly axis-aligned, perfectly sign-consistent, ~100 DN step against
+    real content, so a crop whose lattice cell overran the source tile
+    otherwise reads as a textbook seam - which is what happened to all 11
+    real crops this check rejected on the first live run."""
+    lm = np.where(valid, lum, np.nan)
+    d = np.diff(lm, axis=axis)
     other = 1 - axis
-    med = np.median(d, axis=other)
-    consistency = np.mean(np.sign(d) == np.expand_dims(np.sign(med), axis=other),
-                          axis=other)
-    hit = (np.abs(med) >= SEAM_MEDIAN_STEP_DN) & (consistency >= SEAM_CONSISTENCY)
+    finite = np.isfinite(d)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # all-NaN line
+        med = np.nanmedian(d, axis=other)
+    n = finite.sum(axis=other)
+    agree = (np.sign(d) == np.expand_dims(np.sign(med), axis=other)) & finite
+    consistency = np.where(n > 0, agree.sum(axis=other) / np.maximum(n, 1), 0.0)
+    hit = (np.isfinite(med) & (np.abs(np.nan_to_num(med)) >= SEAM_MEDIAN_STEP_DN)
+           & (consistency >= SEAM_CONSISTENCY))
     hit[:SEAM_EDGE_MARGIN_PX] = False
     hit[-SEAM_EDGE_MARGIN_PX:] = False
     return int(sum(1 for i in np.flatnonzero(hit)
-                   if abs(_half_step(lum, axis, int(i))) >= SEAM_MEDIAN_STEP_DN))
+                   if abs(_half_step(lm, axis, int(i))) >= SEAM_MEDIAN_STEP_DN))
 
 
 def check_mosaic_seam(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
     lum = luma(rgb)
-    count = _seam_count(lum, axis=1) + _seam_count(lum, axis=0)
+    count = _seam_count(lum, valid, axis=1) + _seam_count(lum, valid, axis=0)
     metrics = {"seam_count": count}
     if count > 0:
         return CheckResult("mosaic_seam", "fail",
