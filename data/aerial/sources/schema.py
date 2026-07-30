@@ -21,7 +21,7 @@ AUTH_MODES = ("none", "requester_pays", "sigv4", "token")
 # Phase 0 scope (design §11 + plan ambiguity resolution 1).
 IMPLEMENTED_DRIVERS = {
     "discovery": {"stac", "s3_prefix_listing", "ogc_wms_caps", "ogc_wmts_caps",
-                  "stac_items"},
+                  "stac_items", "stac_static"},
     "transport": {"https", "s3"},
     "raster": {"cog", "wms_getmap", "wmts_tile"},
 }
