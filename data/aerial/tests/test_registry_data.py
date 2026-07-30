@@ -35,13 +35,19 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    """Re-pointed by Wave A Tasks 3 (`de_niedersachsen`), 4 (`ch_swisstopo`),
-    10 (`es_pnoa`), 11 (`nl_pdok`) and 12 (`it_fvg`). The rule the test
-    encodes - the shipped source list is exactly what was planned, never a
-    superset that grew by accident - is unchanged."""
+    """Re-pointed by every Wave A source task. The rule the test encodes -
+    the shipped source list is exactly what was planned, never a superset
+    that grew by accident - is unchanged."""
     assert {s.id for s in registry.sources} == {
-        "us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo",
-        "es_pnoa", "nl_pdok", "it_fvg"}
+        "at_basemap",
+        "ch_swisstopo",
+        "de_niedersachsen",
+        "es_pnoa",
+        "it_fvg",
+        "nl_pdok",
+        "nz_linz",
+        "si_dof",
+        "us_naip"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -65,13 +71,22 @@ def test_naip_buckets_are_all_requester_pays(registry):
                 assert route.transport.auth == "requester_pays", prod.id
 
 
-def test_si_dof_has_only_the_verified_wms_route_usable(registry):
-    """Global constraint: only the verified SI DOF WMS route may be used."""
+def test_si_dof_pending_routes_are_never_usable(registry):
+    """Replaces test_si_dof_has_only_the_verified_wms_route_usable, whose
+    assertion ("gurs_wms is the only non-pending SI route") was a Phase 0
+    statement of which SI routes had been probed by then - Wave A Task 9
+    probes a second one. The invariant that actually matters is kept, and
+    strengthened from a string comparison into the gate's own verdict: a
+    route with no real probe behind it may not be selected."""
+    from data.aerial.gate import route_usable
+    from data.aerial.probe.runner import ProbeStore
     si = next(s for s in registry.sources if s.id == "si_dof")
     prod = next(p for p in si.products if p.id == "dof050")
-    verified = [r for r in prod.access_routes if r.verification != "pending"]
-    assert [r.id for r in verified] == ["gurs_wms"]
-    assert verified[0].raster.driver == "wms_getmap"
+    store = ProbeStore(ROOT / "probes")
+    pending = [r for r in prod.access_routes if r.verification == "pending"]
+    assert pending, "the test only means something while a pending SI route exists"
+    for route in pending:
+        assert route_usable(route, store, "si_dof", "dof050").ok is False, route.id
 
 
 def test_si_dof_jgp_bulk_route_is_pending(registry):
@@ -721,3 +736,220 @@ def test_fvg_is_release_ready_and_gives_si_neighbours_a_third_provider(registry)
     # ch_swisstopo is Wave A Task 4, landing on a sibling branch; Task 13's
     # close-out re-asserts the full set once the branches are merged.
     assert {"si_dof", "it_fvg"} <= sn
+
+# --- Wave A, Task 6: NZ LINZ nz-imagery --------------------------------------
+
+def test_nz_linz_anchors_the_southern_block(registry):
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    assert nz.block == "southern"
+    assert nz.countries == ["NZ"]
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert prod.native_gsd_m.min == 0.25 and prod.native_gsd_m.max == 0.25
+
+
+def test_nz_licence_is_cc_by_40_international_not_a_new_zealand_port(registry):
+    lic = registry.licences["nz_linz_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert "International" in lic.instrument
+    assert "New Zealand" not in lic.instrument
+
+
+def test_nz_attribution_names_the_per_survey_licensor_not_linz(registry):
+    """LINZ does not own the copyright in all of this imagery and the dataset's
+    own registry entry credits "(insert the licensor)" (ev_nz_licensor_01)."""
+    lic = registry.licences["nz_linz_ccby40"]
+    assert "[licensor]" in (lic.attribution.string or "")
+    assert (lic.attribution.condition or "").strip()
+    assert "licensor" in (lic.attribution.condition or "")
+
+
+def test_nz_rights_cite_the_archived_cc_by_legal_code(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["nz_linz_ccby40"]
+    for name, right in lic.rights.items():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_nz_linz_ccby_01"], name
+    assert ev.load("ev_nz_linz_ccby_01").quote in lic_store.load(lic.snapshot_id).text
+
+
+def test_nz_route_is_anonymous_static_stac_and_not_requester_pays(registry):
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    route = next(r for p in nz.products for r in p.access_routes if r.id == "s3_static_cog")
+    assert route.discovery.driver == "stac_static"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.raster.driver == "cog"
+    assert route.rendered is False
+
+
+def test_nz_overviews_are_declared_lossy_and_evidenced(registry, stores):
+    """LINZ COGs use lossless WEBP for the main image and LOSSY WEBP for
+    overviews (ev_linz_webp_01), so the bandwidth optimisation does not apply
+    to this route."""
+    _, ev = stores
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    route = next(r for p in nz.products for r in p.access_routes if r.id == "s3_static_cog")
+    assert route.raster.overview_fidelity == "lossy"
+    assert "ev_linz_webp_01" in route.transport.evidence
+    assert ev.exists("ev_linz_webp_01")
+
+
+def test_nz_acquisition_precision_is_range_and_the_limit_is_recorded(registry):
+    """Item datetime is null and start/end repeat the collection's whole
+    flying season, so per-tile dates are a range. Parent §8 season quotas may
+    not be computed from `precision: range` alone (design §9)."""
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert prod.acquisition.precision == "range"
+    assert any("season" in r for r in prod.training_suitability.reasons)
+
+
+def test_nz_evidence_quotes_appear_verbatim_in_their_own_archives(stores):
+    """An evidence id is worth citing only if the archived snapshot it names
+    actually contains the quoted words and still hashes to the recorded
+    digest."""
+    _, ev = stores
+    for ev_id in ("ev_nz_linz_ccby_01", "ev_nz_licensor_01"):
+        rec = ev.load(ev_id)
+        assert rec.archived_path, ev_id
+        raw = Path(rec.archived_path).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == rec.sha256, ev_id
+        assert rec.quote in raw.decode("utf-8"), ev_id
+
+
+def test_nz_linz_is_release_ready_and_gives_southern_a_product(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    nz = next(s for s in registry.sources if s.id == "nz_linz")
+    prod = next(p for p in nz.products if p.id == "nz_imagery")
+    assert next(r for r in prod.access_routes
+                if r.id == "s3_static_cog").verification == "verified_2026-07-30"
+    res = release_ready(registry, nz, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    assert nz.block == "southern"
+
+
+def test_nz_probe_record_resolved_a_licensor_for_every_selected_collection():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    check = next(c for c in rec.checks if c.name == "licensor_resolved")
+    assert check.status == "pass", check.detail
+    assert check.metrics["distinct_licensors"]
+
+
+def test_nz_probe_record_reports_season_unknown_rather_than_inventing_one():
+    """A flying-season range is not a season. The probe records "unknown" for
+    every AOI, and the product's own reasons say so."""
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    check = next(c for c in rec.checks if c.name == "season_unknown_note")
+    seasons = check.metrics["season_by_aoi"]
+    assert seasons and set(seasons.values()) == {"unknown"}
+
+
+def test_nz_probe_record_says_what_the_bounded_walk_left_unexamined():
+    """A bounded static-catalog walk that does not report its bound reads as
+    complete national coverage when it is nothing of the kind."""
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("nz_linz", "nz_imagery", "s3_static_cog")
+    assert rec is not None
+    disc = next(c for c in rec.checks if c.name == "discovery")
+    walk = disc.metrics["walk_stats_by_aoi"]
+    assert walk
+    for aoi, stats in walk.items():
+        assert set(stats) == {"children_total", "examined", "matched",
+                              "cap_reached", "unexamined"}, aoi
+        assert stats["matched"] >= 1, aoi
+
+
+# --- Wave A, Task 9: SI DOF native download route ---------------------------
+
+def test_si_dof_native_route_is_preference_1_and_the_wms_is_retained(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    by_id = {r.id: r for r in prod.access_routes}
+    assert set(by_id) == {"jv_download_dof", "gurs_wms", "jgp_bulk"}
+    assert by_id["jv_download_dof"].preference == 1
+    assert by_id["jv_download_dof"].rendered is False
+    assert by_id["gurs_wms"].preference == 2
+    assert by_id["gurs_wms"].verification == "verified_2026-07-29"
+    assert by_id["jgp_bulk"].verification == "pending"
+
+
+def test_si_dof_native_route_uses_the_wfs_index_and_the_whole_file_geotiff(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    route = next(r for p in si.products for r in p.access_routes
+                 if r.id == "jv_download_dof")
+    assert route.discovery.driver == "wfs_feature"
+    assert route.discovery.endpoint == "https://ipi.eprostor.gov.si/wfs-si-gurs/wfs"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.raster.driver == "geotiff"
+    assert route.raster.overview_fidelity == "unknown"
+    assert "ev_si_jv_native_01" in route.transport.evidence
+
+
+def test_si_dof_source_compression_is_uncompressed_as_measured(registry):
+    """The old value (jpeg q90) described the WMS's transit encoding. The
+    product-level field is the codec AT SOURCE, and the native sheet reports
+    compress=None."""
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    assert prod.compression.codec == "none"
+    assert prod.compression.lossy is False
+
+
+def test_si_dof_acquisition_provenance_now_names_the_wfs_survey_year(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    assert prod.acquisition.provenance in ("ttn5_formula", "wfs_leto_snemanja")
+    assert "LETO_SNEMANJA" in (si.notes or "")
+
+
+def test_si_jv_native_evidence_quote_appears_verbatim_in_its_own_archive(stores):
+    _, ev = stores
+    rec = ev.load("ev_si_jv_native_01")
+    assert rec.archived_path
+    raw = Path(rec.archived_path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == rec.sha256
+    assert rec.quote in raw.decode("utf-8")
+
+
+def test_si_dof_native_route_is_verified_and_the_product_stays_release_ready(registry):
+    from data.aerial.gate import release_ready, route_usable
+    from data.aerial.probe.runner import ProbeStore
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    store = ProbeStore(ROOT / "probes")
+    native = next(r for r in prod.access_routes if r.id == "jv_download_dof")
+    assert native.verification == "verified_2026-07-30"
+    assert route_usable(native, store, "si_dof", "dof050").ok
+    res = release_ready(registry, si, prod, store,
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+
+
+def test_si_dof_native_probe_recorded_the_footprint_band_finding():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("si_dof", "dof050", "jv_download_dof")
+    assert rec is not None
+    note = next(c for c in rec.checks if c.name == "footprint_band_note")
+    assert "not NIR" in note.detail
+    # Both probed windows contain real footprint holes, so the mask is doing
+    # work on this route rather than being a constant opaque alpha.
+    assert note.metrics and all(0.0 < v < 1.0 for v in note.metrics.values())
+
+
+def test_si_dof_native_probe_read_three_bands_in_the_sheets_own_crs():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("si_dof", "dof050", "jv_download_dof")
+    assert rec is not None
+    georef = [c for c in rec.checks if c.name == "georeferencing"]
+    assert georef and all(c.status == "pass" and c.metrics["crs_honoured"]
+                          for c in georef)
+    reads = [c for c in rec.checks if c.name == "native_read"]
+    assert reads and all(c.status == "pass" and c.metrics["shape"][2] == 3
+                         for c in reads)

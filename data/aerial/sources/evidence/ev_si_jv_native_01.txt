@@ -1,0 +1,68 @@
+Slovenia GURS - anonymous native DOF050 GeoTIFF download
+========================================================
+Observed 2026-07-30, no cookie, no token, no Referer, no SI-PASS.
+
+Sheet index (WFS 2.0):
+  GET https://ipi.eprostor.gov.si/wfs-si-gurs/wfs
+      ?service=WFS&version=2.0.0&request=GetFeature
+      &typeNames=SI.GURS.DTS:PS_LIST5
+      &outputFormat=application/json&srsName=EPSG:3794&REFERER_APP_CODE=JV
+  -> HTTP 200, application/json;charset=UTF-8, numberMatched 3264,
+     crs urn:ogc:def:crs:EPSG::3794, collection bbox [374000, 31000, 623750, 196000]
+  Feature properties: FEATUREID, NOMENKLA (e.g. "D0642"), SEKCIJA,
+  ST_LISTA, LETO_SNEMANJA (e.g. "2024"); geometry a 2250 x 3000 m polygon.
+  One feature verbatim:
+    {"type": "Feature", "id": "PS_LIST5.1050", "geometry": {"type": "Polygon",
+     "coordinates": [[[434750, 100000], [437000, 100000], [437000, 103000],
+     [434750, 103000], [434750, 100000]]]}, "geometry_name": "GEOM",
+     "properties": {"FEATUREID": 1050, "NOMENKLA": "D0642", "SEKCIJA": "N D 06",
+     "ST_LISTA": null, "LETO_SNEMANJA": "2024"},
+     "bbox": [434750, 100000, 437000, 103000]}
+
+  NOTE: the sibling host storitve.eprostor.gov.si returns HTTP 404 for this
+  path. Use ipi.eprostor.gov.si.
+
+Sheet download:
+  POST https://ipi.eprostor.gov.si/jv-api/v1/download-dof
+  Content-Type: application/json
+  {"bbox":[434750,100000,437000,103000],"nomenkla":"D0642"}
+  -> HTTP 200
+     Content-Type: image/tiff
+     Content-Disposition: attachment; filename=DOF-20260730-D0642
+     Transfer-Encoding: chunked        (no Content-Length)
+     113,247,476 bytes in 11.03 s
+     sha256 cae5fa629be6d58f8fcdad496991bff34f9a729d2f4f975e4d67aa8d025aeb9c
+  A Range: bytes=0-2047 request header was sent and IGNORED: the full body
+  was returned.
+
+rasterio on the result:
+  crs         EPSG:3794
+  count       4      dtypes ('uint8','uint8','uint8','uint8')
+  shape       (6000, 4500)      res (0.5, 0.5)
+  transform   0.50, 0, 434750 / 0, -0.50, 103000
+  bounds      (434750, 100000, 437000, 103000)
+  compress    None          (UNCOMPRESSED)
+  tiled       True          blockxsize 512
+  overviews   []            (none)
+  nodata      0.0
+  colorinterp ('red', 'green', 'blue', 'alpha')
+  numpy.unique(band 4) == [0, 255]; zero fraction 7.703703703703704e-06
+
+nomenkla is FORMAT-validated only, not matched against the bbox:
+  {"bbox":[434750,100000,437000,103000],"nomenkla":"not a sheet!"}
+  -> HTTP 400 application/json, 123 bytes:
+     {"timestamp":"2026-07-30T09:25:16.667+00:00","status":400,
+      "error":"Bad Request","message":"nepravilen parameter: nomenkla"}
+  An empty "nomenkla", and a body with no "nomenkla" key at all, are
+  refused the same way.
+  BUT a well-formed value naming a DIFFERENT sheet is accepted:
+  {"bbox":[434750,100000,437000,103000],"nomenkla":"ZZZZZ"} returned HTTP
+  200, image/tiff, 113,247,476 bytes, sha256 cae5fa629be6d58f... - byte
+  identical to the D0642 response. The pixels this endpoint returns are
+  therefore addressed by BBOX; nomenkla is a required, format-checked
+  parameter, not the address. Both values are taken off the same
+  SourceTile by drivers/raster/geotiff_file.build_post_body, so they
+  cannot drift apart on this route.
+
+Reproducibility: the same POST issued twice, four minutes apart, returned
+the same 113,247,476 bytes with the same sha256.

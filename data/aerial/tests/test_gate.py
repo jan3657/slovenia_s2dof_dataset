@@ -262,8 +262,11 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     live probe: Task 3 (de_niedersachsen/dop20/stac_cog), Task 4
     (ch_swisstopo/swissimage_dop10/stac_cog), Task 10 (es_pnoa/pnoa_ma/
     ign_wms), Task 11 (nl_pdok/ortho25/pdok_wmts_rd) and Task 12
-    (it_fvg/trueorto_1720/irdat_wms). The enumeration grows with every
-    verified route by design - it is the inventory, not the rule."""
+    (it_fvg/trueorto_1720/irdat_wms), Task 6 (nz_linz/nz_imagery/
+    s3_static_cog) and Task 9 (si_dof's native download route). The
+    enumeration is a roster of what is verified TODAY and grows with every
+    verified route by design; the rule asserted below it is what this test
+    actually protects."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -277,10 +280,11 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
 
     got = usable_products(reg, store, DEFAULT_USES)
     assert sorted((s.id, p.id) for s, p in got) == [("ch_swisstopo", "swissimage_dop10"),
-                                                    ("de_niedersachsen", "dop20"),
-                                                    ("es_pnoa", "pnoa_ma"),
-                                                    ("it_fvg", "trueorto_1720"),
-                                                    ("nl_pdok", "ortho25"),
+                                                   ("de_niedersachsen", "dop20"),
+                                                   ("es_pnoa", "pnoa_ma"),
+                                                   ("it_fvg", "trueorto_1720"),
+                                                   ("nl_pdok", "ortho25"),
+                                                   ("nz_linz", "nz_imagery"),
                                                     ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 

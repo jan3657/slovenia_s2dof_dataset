@@ -91,7 +91,10 @@ LAYER = "DOF5"          # measured from the live capabilities document
 WMS_VERSION = "1.3.0"
 NATIVE_GSD_M = 0.5      # registry: products.dof050.native_gsd_m
 DELIVERED_GSD_M = 0.5   # registry: access_routes.gurs_wms.delivered_gsd_m
-JPEG_FORMAT = "image/jpeg"      # registry: products.dof050.compression.codec
+# The WMS route's own transit encoding. NOT the product's source codec:
+# the native sheet is uncompressed (registry dof050.compression is
+# {codec: none, lossy: false}, measured 2026-07-30, ev_si_jv_native_01).
+JPEG_FORMAT = "image/jpeg"
 GEOTIFF_FORMAT = "image/geotiff"  # only format observed to carry real georeferencing
 
 # One 128 m x 128 m window per AOI/format (256x256 px at 0.5 m) - enough to

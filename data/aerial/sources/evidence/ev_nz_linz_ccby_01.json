@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_nz_linz_ccby_01",
+  "url": "https://nz-imagery.s3-ap-southeast-2.amazonaws.com/LICENSE",
+  "quote": "Attribution 4.0 International",
+  "retrieved_on": "2026-07-30",
+  "sha256": "97d24386ff776d7160b87031b259a942bd03c9939796cab6724ad5d17d2cf785",
+  "archived_path": "data/aerial/sources/licences/nz_linz_ccby40@2026-07-30.txt"
+}

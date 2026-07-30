@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_nz_licensor_01",
+  "url": "https://raw.githubusercontent.com/awslabs/open-data-registry/main/datasets/nz-imagery.yaml",
+  "quote": "Citation: Licensed by (insert the licensor) for re-use under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).",
+  "retrieved_on": "2026-07-30",
+  "sha256": "0726346144de0ceefd9e10df75abb42989cbf930eeec05e1c36ba5146469fd37",
+  "archived_path": "data/aerial/sources/evidence/ev_nz_licensor_01.txt"
+}
