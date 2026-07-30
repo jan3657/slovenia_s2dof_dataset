@@ -118,9 +118,13 @@ def stac_item_to_tile(item: dict, source_id: str, product_id: str,
         end = end_field[1] if end_field else None
         precision = "range"
 
-    start, end, precision = trust_date(
-        start, end, precision,
-        was_midnight_jan1=_was_sentinel(props.get("datetime")))
+    # A sentinel can arrive either as `datetime` or as a start/end pair; both
+    # must be caught, or the pair form fabricates a 1-January winter.
+    sentinel = _was_sentinel(props.get("datetime")) or (
+        _was_sentinel(props.get("start_datetime"))
+        and _was_sentinel(props.get("end_datetime")))
+    start, end, precision = trust_date(start, end, precision,
+                                       was_midnight_jan1=sentinel)
 
     epsg = props.get("proj:epsg")
     bbox_wgs84 = tuple(item["bbox"][:4])

@@ -30,6 +30,9 @@ _NORTHERN_BY_MONTH = {
 _OPPOSITE = {"winter": "summer", "summer": "winter",
              "spring": "autumn", "autumn": "spring"}
 
+# A meteorological season is 90-92 days; anything longer spans more than one.
+_MAX_SEASON_SPAN_DAYS = 92
+
 
 def is_sentinel_datetime(dt: datetime) -> bool:
     """True when a timestamp is the 1-January-midnight placeholder that some
@@ -46,8 +49,14 @@ def trust_date(start: date | None, end: date | None, precision: str, *,
     Only ever downgrades. `was_midnight_jan1` is the caller's report that the
     source timestamp was the sentinel; the caller knows the time-of-day, which
     a `date` has already discarded.
+
+    Both "day" and "range" precisions are downgraded. A sentinel reaching us
+    through start_datetime/end_datetime rather than datetime arrives as a
+    "range" whose endpoints are both 1 January - and two endpoints in the same
+    season otherwise report that season, which for 1 January is winter. That is
+    precisely the fabricated winter coverage this module exists to prevent.
     """
-    if was_midnight_jan1 and precision == "day" and start is not None:
+    if was_midnight_jan1 and precision in ("day", "range") and start is not None:
         year = start.year
         return date(year, 1, 1), date(year, 12, 31), "year"
     return start, end, precision
@@ -72,6 +81,11 @@ def season_for(start: date | None, end: date | None, precision: str, *,
     if start is None or end is None:
         return "unknown"
     if precision in ("year",):
+        return "unknown"
+    # A span longer than a season cannot BE a season, however its endpoints
+    # happen to fall. Without this, a range spanning whole years whose two
+    # endpoints share a season would report that season.
+    if (end - start).days > _MAX_SEASON_SPAN_DAYS:
         return "unknown"
     first = _season_of(start, latitude)
     last = _season_of(end, latitude)

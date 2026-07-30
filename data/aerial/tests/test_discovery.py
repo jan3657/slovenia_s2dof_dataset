@@ -299,3 +299,23 @@ def test_stac_real_flight_datetime_keeps_day_precision():
     tile = stac_item_to_tile(item, "us_naip", "naip_pc", "image")
     assert tile.acquired_precision == "day"
     assert tile.acquired_start.isoformat() == "2023-08-30"
+
+
+def test_stac_sentinel_in_start_end_cannot_fabricate_winter():
+    """Measured hole: a sentinel arriving via start_datetime/end_datetime rather
+    than datetime produced precision 'range' with both endpoints on 1 January,
+    and season_for then reported 'winter' for what is year-precision data."""
+    from data.aerial.acquisition import season_for
+    from data.aerial.drivers.discovery.stac import stac_item_to_tile
+    item = {
+        "id": "sentinel-range",
+        "bbox": [7.0, 46.0, 7.01, 46.01],
+        "properties": {"datetime": None,
+                       "start_datetime": "2019-01-01T00:00:00Z",
+                       "end_datetime": "2019-01-01T00:00:00Z", "gsd": 0.1},
+        "assets": {"image": {"href": "https://example.invalid/x.tif"}},
+    }
+    tile = stac_item_to_tile(item, "ch_swisstopo", "swissimage_dop10", "image")
+    assert tile.acquired_precision == "year"
+    assert season_for(tile.acquired_start, tile.acquired_end,
+                      tile.acquired_precision, latitude=46.5) == "unknown"

@@ -97,3 +97,22 @@ def test_every_result_is_a_declared_season():
     for lat in (46.0, -41.0):
         for d in (date(2023, m, 15) for m in range(1, 13)):
             assert season_for(d, d, "day", latitude=lat) in SEASONS
+
+
+# --- fabricated-winter guards -------------------------------------------------
+def test_range_longer_than_a_season_is_unknown_even_if_endpoints_agree():
+    """A span of more than one season cannot BE one season, however its
+    endpoints happen to fall. Without this, a start/end pair a whole year
+    apart whose endpoints share a season reports that season."""
+    assert season_for(date(2019, 1, 1), date(2021, 1, 1), "range", latitude=46.5) == "unknown"
+
+
+def test_range_of_exactly_one_day_still_resolves():
+    assert season_for(date(2023, 7, 5), date(2023, 7, 5), "range", latitude=46.5) == "summer"
+
+
+def test_sentinel_pair_in_a_range_is_downgraded_to_year():
+    start, end, prec = trust_date(date(2019, 1, 1), date(2019, 1, 1), "range",
+                                  was_midnight_jan1=True)
+    assert prec == "year"
+    assert (start, end) == (date(2019, 1, 1), date(2019, 12, 31))
