@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_si_jv_native_01",
+  "url": "https://ipi.eprostor.gov.si/jv-api/v1/download-dof",
+  "quote": "numpy.unique(band 4) == [0, 255]; zero fraction 7.703703703703704e-06",
+  "retrieved_on": "2026-07-30",
+  "sha256": "9ad3d7629474201157b60e20baed23c55501feb0ddcef615b75248eb1c3d92c5",
+  "archived_path": "data/aerial/sources/evidence/ev_si_jv_native_01.txt"
+}

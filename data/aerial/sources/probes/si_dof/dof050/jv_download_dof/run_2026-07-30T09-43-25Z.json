@@ -1,0 +1,243 @@
+{
+  "checks": [
+    {
+      "detail": "WFS GetFeature to https://ipi.eprostor.gov.si/wfs-si-gurs/wfs returned a FeatureCollection, numberMatched 9, crs {'type': 'name', 'properties': {'name': 'urn:ogc:def:crs:EPSG::3794'}}",
+      "metrics": {
+        "crs": {
+          "properties": {
+            "name": "urn:ogc:def:crs:EPSG::3794"
+          },
+          "type": "name"
+        },
+        "endpoint": "https://ipi.eprostor.gov.si/wfs-si-gurs/wfs",
+        "number_matched": 9
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "SI.GURS.DTS:PS_LIST5 on https://ipi.eprostor.gov.si/wfs-si-gurs/wfs returned a sheet for every AOI; sample E0644 bbox (461750.0, 100000.0, 464000.0, 103000.0) in EPSG:3794, survey year 2024-01-01 (year) from LETO_SNEMANJA",
+      "metrics": {
+        "endpoint": "https://ipi.eprostor.gov.si/wfs-si-gurs/wfs",
+        "per_aoi_counts": {
+          "karst_postojna": 1,
+          "urban_ljubljana": 2
+        },
+        "sheets": {
+          "karst_postojna": [
+            "D0443"
+          ],
+          "urban_ljubljana": [
+            "E0644",
+            "E0643"
+          ]
+        },
+        "type_names": "SI.GURS.DTS:PS_LIST5",
+        "years": {
+          "karst_postojna": 2023,
+          "urban_ljubljana": 2024
+        }
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "karst_postojna: ",
+      "metrics": {
+        "aoi": "karst_postojna",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "karst_postojna: [64.30368063384938, 51.79838993495166, 47.57146571146514]",
+      "metrics": {
+        "aoi": "karst_postojna",
+        "band_std": [
+          64.30368063384938,
+          51.79838993495166,
+          47.57146571146514
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "karst_postojna: 124.58097076416016",
+      "metrics": {
+        "aoi": "karst_postojna",
+        "dark_fraction": 3.814697265625e-06,
+        "mean": 124.58097076416016,
+        "saturated_fraction": 0.00070953369140625,
+        "std": 55.182278884830204
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "karst_postojna: corners matched the requested window; response CRS EPSG:3794 (matches EPSG:3794)",
+      "metrics": {
+        "aoi": "karst_postojna",
+        "crs_honoured": true,
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:3794"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: ",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "dtype": "uint8",
+        "nodata": 0.0,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: [55.37634934338212, 49.124874407326, 44.83460653898846]",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "band_std": [
+          55.37634934338212,
+          49.124874407326,
+          44.83460653898846
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: 139.56304804484049",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "dark_fraction": 0.00081634521484375,
+        "mean": 139.56304804484049,
+        "saturated_fraction": 0.001190185546875,
+        "std": 49.98759924510047
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_ljubljana: corners matched the requested window; response CRS EPSG:3794 (matches EPSG:3794)",
+      "metrics": {
+        "aoi": "urban_ljubljana",
+        "crs_honoured": true,
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:3794"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "overview_fidelity is not measured on this route because there is nothing to measure: the delivered file declares no overviews at all (measured, src.overviews(1) == []). The registry records overview_fidelity: unknown, and every read on this route is full-resolution. This is a statement that the bandwidth optimisation of design \u00a78.2 does not exist here, not a claim about its quality.",
+      "metrics": {
+        "declared_overview_fidelity": "unknown"
+      },
+      "name": "overview_fidelity",
+      "status": "skip"
+    },
+    {
+      "detail": "one whole sheet (D0443) fetched by POST to https://ipi.eprostor.gov.si/jv-api/v1/download-dof: 113247476 bytes in 9.911 s. km2_per_hour uses the sheet's full ground area (6.7500 km^2), which for THIS route is a real ingest rate, because a crop cannot be fetched without its sheet. This route cannot do windowed reads. A Range: bytes=0-2047 request header was sent on 2026-07-30 and IGNORED - the server returned the full 113,247,476-byte body with Transfer-Encoding: chunked and no Content-Length. Cost is therefore ~16.8 MB per km^2 of sheet regardless of how small the wanted crop is, which the corpus fetch stage must plan around by cutting every crop it wants out of a sheet it has already downloaded.",
+      "metrics": {
+        "bytes": 113247476,
+        "km2_per_hour": 2451.842952753454,
+        "mb_per_s": 11.426544277683783,
+        "seconds": 9.910912104998715,
+        "sheet": "D0443"
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "00d4f919c034ed45d90e9245233a819d3dd4e04c742679da617a1b3c69a01a46"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "This route's own discovery driver supplies a per-sheet survey year from the WFS property LETO_SNEMANJA (year precision). The exact per-sheet DAY still comes from the verified TTN5 sheet-name -> EPSG:3794 decode in data/slovenia/metadata_dof.py, which is the external table this check's external_date_table=True refers to; the two agree on sheet identity and the finer one wins.",
+      "metrics": {
+        "precision": "year",
+        "wfs_year_property": "LETO_SNEMANJA"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "Band 4 of this GeoTIFF is a DATA-FOOTPRINT MASK, not NIR and not a constant opaque alpha. Measured on sheet D0642 (2026-07-30): colorinterp is (red, green, blue, alpha), numpy.unique(band 4) is exactly [0, 255], and 7.703703703703704e-06 of the sheet's pixels are zero - a real hole outside the flown area, in this very sheet. GeoTiffFileRaster reads it as the trailing footprint channel: it drives NativeRead.valid and is dropped from `pixels`, so the read is 3-band R,G,B exactly as the registry declares. The mask then travels through grid/resample.py with the pixels, and a crop below MIN_VALID_FRACTION is REJECTED rather than padded with black. Treating band 4 as a colour band, or ignoring it, would silently ship black ground as imagery.",
+      "metrics": {
+        "karst_postojna": 0.9999961853027344,
+        "urban_ljubljana": 0.9991836547851562
+      },
+      "name": "footprint_band_note",
+      "status": "skip"
+    },
+    {
+      "detail": "overview_fidelity is not measured on this route because there is nothing to measure: the delivered file declares no overviews at all (measured, src.overviews(1) == []). The registry records overview_fidelity: unknown, and every read on this route is full-resolution. This is a statement that the bandwidth optimisation of design \u00a78.2 does not exist here, not a claim about its quality.",
+      "metrics": {},
+      "name": "no_overviews_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The delivered sheet is UNCOMPRESSED: rasterio reports compress=None, tiled with 512 px blocks, 4500 x 6000 at 0.5 m, nodata 0.0, 113,247,476 bytes. The registry's product-level compression is therefore {codec: none, lossy: false}. The previous value, {codec: jpeg, quality: 90, lossy: true}, described what the WMS route re-encodes in transit; design \u00a75.1 defines this field as the codec AT SOURCE.",
+      "metrics": {
+        "karst_postojna": "none",
+        "urban_ljubljana": "none"
+      },
+      "name": "source_codec_note",
+      "status": "skip"
+    },
+    {
+      "detail": "This route cannot do windowed reads. A Range: bytes=0-2047 request header was sent on 2026-07-30 and IGNORED - the server returned the full 113,247,476-byte body with Transfer-Encoding: chunked and no Content-Length. Cost is therefore ~16.8 MB per km^2 of sheet regardless of how small the wanted crop is, which the corpus fetch stage must plan around by cutting every crop it wants out of a sheet it has already downloaded.",
+      "metrics": {
+        "karst_postojna": {
+          "bytes": 113247476,
+          "href": "https://ipi.eprostor.gov.si/jv-api/v1/download-dof",
+          "seconds": 9.910912104998715,
+          "sha256": "00d4f919c034ed45d90e9245233a819d3dd4e04c742679da617a1b3c69a01a46"
+        },
+        "urban_ljubljana": {
+          "bytes": 113247476,
+          "href": "https://ipi.eprostor.gov.si/jv-api/v1/download-dof",
+          "seconds": 9.532282651984133,
+          "sha256": "02a50b13633f39e206321937fdfee6d7d0d062d6326f1345c661547e32c48eb7"
+        }
+      },
+      "name": "whole_file_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The sheet name in the POST body is FORMAT-checked, not matched against the bbox. Measured 2026-07-30: a malformed value is refused with HTTP 400 {\"message\":\"nepravilen parameter: nomenkla\"} - as are an empty value and an absent key - but {\"bbox\": <D0642's extent>, \"nomenkla\": \"ZZZZZ\"} returned HTTP 200 and the byte-identical 113,247,476-byte D0642 response (same sha256). The pixels are therefore addressed by BBOX; nomenkla is a required parameter, not the address. This route is safe against that only because build_post_body takes BOTH values off the same SourceTile the discovery driver produced, so the sheet name and the extent cannot drift apart (ev_si_jv_native_01).",
+      "metrics": {
+        "karst_postojna": "D0443",
+        "urban_ljubljana": "E0644"
+      },
+      "name": "sheet_addressing_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "dof050",
+  "route_id": "jv_download_dof",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-43-25Z",
+  "source_id": "si_dof",
+  "started_utc": "2026-07-30T09:43:45Z"
+}

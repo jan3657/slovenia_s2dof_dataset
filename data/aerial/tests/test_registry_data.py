@@ -60,13 +60,22 @@ def test_naip_buckets_are_all_requester_pays(registry):
                 assert route.transport.auth == "requester_pays", prod.id
 
 
-def test_si_dof_has_only_the_verified_wms_route_usable(registry):
-    """Global constraint: only the verified SI DOF WMS route may be used."""
+def test_si_dof_pending_routes_are_never_usable(registry):
+    """Replaces test_si_dof_has_only_the_verified_wms_route_usable, whose
+    assertion ("gurs_wms is the only non-pending SI route") was a Phase 0
+    statement of which SI routes had been probed by then - Wave A Task 9
+    probes a second one. The invariant that actually matters is kept, and
+    strengthened from a string comparison into the gate's own verdict: a
+    route with no real probe behind it may not be selected."""
+    from data.aerial.gate import route_usable
+    from data.aerial.probe.runner import ProbeStore
     si = next(s for s in registry.sources if s.id == "si_dof")
     prod = next(p for p in si.products if p.id == "dof050")
-    verified = [r for r in prod.access_routes if r.verification != "pending"]
-    assert [r.id for r in verified] == ["gurs_wms"]
-    assert verified[0].raster.driver == "wms_getmap"
+    store = ProbeStore(ROOT / "probes")
+    pending = [r for r in prod.access_routes if r.verification == "pending"]
+    assert pending, "the test only means something while a pending SI route exists"
+    for route in pending:
+        assert route_usable(route, store, "si_dof", "dof050").ok is False, route.id
 
 
 def test_si_dof_jgp_bulk_route_is_pending(registry):
@@ -355,3 +364,93 @@ def test_nz_probe_record_says_what_the_bounded_walk_left_unexamined():
         assert set(stats) == {"children_total", "examined", "matched",
                               "cap_reached", "unexamined"}, aoi
         assert stats["matched"] >= 1, aoi
+
+
+# --- Wave A, Task 9: SI DOF native download route ---------------------------
+
+def test_si_dof_native_route_is_preference_1_and_the_wms_is_retained(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    by_id = {r.id: r for r in prod.access_routes}
+    assert set(by_id) == {"jv_download_dof", "gurs_wms", "jgp_bulk"}
+    assert by_id["jv_download_dof"].preference == 1
+    assert by_id["jv_download_dof"].rendered is False
+    assert by_id["gurs_wms"].preference == 2
+    assert by_id["gurs_wms"].verification == "verified_2026-07-29"
+    assert by_id["jgp_bulk"].verification == "pending"
+
+
+def test_si_dof_native_route_uses_the_wfs_index_and_the_whole_file_geotiff(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    route = next(r for p in si.products for r in p.access_routes
+                 if r.id == "jv_download_dof")
+    assert route.discovery.driver == "wfs_feature"
+    assert route.discovery.endpoint == "https://ipi.eprostor.gov.si/wfs-si-gurs/wfs"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.raster.driver == "geotiff"
+    assert route.raster.overview_fidelity == "unknown"
+    assert "ev_si_jv_native_01" in route.transport.evidence
+
+
+def test_si_dof_source_compression_is_uncompressed_as_measured(registry):
+    """The old value (jpeg q90) described the WMS's transit encoding. The
+    product-level field is the codec AT SOURCE, and the native sheet reports
+    compress=None."""
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    assert prod.compression.codec == "none"
+    assert prod.compression.lossy is False
+
+
+def test_si_dof_acquisition_provenance_now_names_the_wfs_survey_year(registry):
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    assert prod.acquisition.provenance in ("ttn5_formula", "wfs_leto_snemanja")
+    assert "LETO_SNEMANJA" in (si.notes or "")
+
+
+def test_si_jv_native_evidence_quote_appears_verbatim_in_its_own_archive(stores):
+    _, ev = stores
+    rec = ev.load("ev_si_jv_native_01")
+    assert rec.archived_path
+    raw = Path(rec.archived_path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == rec.sha256
+    assert rec.quote in raw.decode("utf-8")
+
+
+def test_si_dof_native_route_is_verified_and_the_product_stays_release_ready(registry):
+    from data.aerial.gate import release_ready, route_usable
+    from data.aerial.probe.runner import ProbeStore
+    si = next(s for s in registry.sources if s.id == "si_dof")
+    prod = next(p for p in si.products if p.id == "dof050")
+    store = ProbeStore(ROOT / "probes")
+    native = next(r for r in prod.access_routes if r.id == "jv_download_dof")
+    assert native.verification == "verified_2026-07-30"
+    assert route_usable(native, store, "si_dof", "dof050").ok
+    res = release_ready(registry, si, prod, store,
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+
+
+def test_si_dof_native_probe_recorded_the_footprint_band_finding():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("si_dof", "dof050", "jv_download_dof")
+    assert rec is not None
+    note = next(c for c in rec.checks if c.name == "footprint_band_note")
+    assert "not NIR" in note.detail
+    # Both probed windows contain real footprint holes, so the mask is doing
+    # work on this route rather than being a constant opaque alpha.
+    assert note.metrics and all(0.0 < v < 1.0 for v in note.metrics.values())
+
+
+def test_si_dof_native_probe_read_three_bands_in_the_sheets_own_crs():
+    from data.aerial.probe.runner import ProbeStore
+    rec = ProbeStore(ROOT / "probes").latest("si_dof", "dof050", "jv_download_dof")
+    assert rec is not None
+    georef = [c for c in rec.checks if c.name == "georeferencing"]
+    assert georef and all(c.status == "pass" and c.metrics["crs_honoured"]
+                          for c in georef)
+    reads = [c for c in rec.checks if c.name == "native_read"]
+    assert reads and all(c.status == "pass" and c.metrics["shape"][2] == 3
+                         for c in reads)

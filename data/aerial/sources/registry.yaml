@@ -261,30 +261,73 @@ sources:
     block: si_neighbours
     countries: [SI]
     notes: >
-      DOF025 and DOF050IR exist as documented products but their availability,
-      area limits and formats are unverified (design §5.4). They are deliberately
-      NOT encoded here. NIR is additionally out of V1 scope per parent §13.
+      The Javni vpogled JSON API serves DOF050 as a native, uncompressed
+      0.5 m GeoTIFF in EPSG:3794, anonymously, one 2250 x 3000 m sheet per
+      POST (ev_si_jv_native_01). The sheet index is a WFS 2.0 feature type
+      on the same host carrying NOMENKLA and LETO_SNEMANJA, so per-sheet
+      survey years come from the service itself rather than from an external
+      table. The rendered WMS route is retained at preference 2. DOF025 and
+      DOF050IR exist as documented products but their availability, area
+      limits and formats are unverified (design §5.4); they are deliberately
+      NOT encoded here, and NIR is out of V1 scope per parent §13.
     products:
       - id: dof050
         geometry: ortho
         native_gsd_m: {min: 0.5, max: 0.5}
         bands: [R, G, B]
         bit_depth: 8
-        compression: {codec: jpeg, quality: 90, lossy: true}
+        # CORRECTED 2026-07-30. The previous value {codec: jpeg, quality: 90,
+        # lossy: true} described what the WMS route re-encodes in transit,
+        # not the source. This field is the codec AT SOURCE (design §5.1),
+        # and rasterio on the native sheet reports compress=None
+        # (ev_si_jv_native_01). The WMS route still delivers JPEG; that is a
+        # route property, recorded per crop, not a product property.
+        compression: {codec: none, lossy: false}
         licence: si_gurs_ccby40@2026-07-29
         acquisition:
           level: tile
           precision: day
-          provenance: ttn5_formula        # verified sheet-name -> EPSG:3794 decode
+          # The TTN5 sheet-name -> EPSG:3794 decode remains the exact per-day
+          # source and is verified end-to-end in this repository. The WFS's
+          # LETO_SNEMANJA is a coarser, per-sheet YEAR that the native route's
+          # own discovery driver supplies directly; the two agree on which
+          # sheet is which, and the finer one wins.
+          provenance: ttn5_formula
         training_suitability:
           rating: preferred
-          reasons: ["target-domain anchor", "exact per-sheet dates via TTN5"]
+          reasons:
+            - "target-domain anchor"
+            - "exact per-sheet dates via TTN5; per-sheet survey year also available from the WFS index"
+            - "native uncompressed GeoTIFF available anonymously, no rendering step"
         access_routes:
+          - id: jv_download_dof
+            rendered: false
+            # run_2026-07-30T09-43-25Z: every gating check passed on both AOIs,
+            # georeferencing exact in EPSG:3794, 113,247,476 B in 9.911 s.
+            verification: verified_2026-07-30
+            delivered_gsd_m: 0.5
+            preference: 1
+            discovery: {driver: wfs_feature, endpoint: "https://ipi.eprostor.gov.si/wfs-si-gurs/wfs"}
+            transport:
+              driver: https
+              auth: none
+              host_pin: "ipi.eprostor.gov.si"
+              evidence: [ev_si_jv_native_01]
+            # The file declares no overviews at all (measured:
+            # src.overviews(1) == []), so there is nothing to measure and
+            # nothing to optimise; overview_fidelity stays unknown.
+            #
+            # http_method/post_body_keys are NOT carried here: schema.Raster
+            # is extra="forbid" and driver constructor kwargs live in the
+            # probe harness (plan constraint), which passes them to
+            # raster_for_route as explicit **kw.
+            raster: {driver: geotiff, overview_fidelity: unknown}
           - id: gurs_wms
             rendered: true
             verification: verified_2026-07-29
             delivered_gsd_m: 0.5
-            preference: 1
+            preference: 2   # demoted 2026-07-30: retained, but the native
+                            # jv_download_dof route delivers unrendered pixels
             discovery: {driver: ogc_wms_caps, endpoint: "https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows"}
             transport: {driver: https, auth: none}
             raster: {driver: wms_getmap}
@@ -292,7 +335,7 @@ sources:
             rendered: false
             verification: pending          # hypothetical - design §5.4
             delivered_gsd_m: 0.5
-            preference: 2
+            preference: 3
             discovery: {driver: static_manifest, endpoint: "https://egp.gu.gov.si/egp/"}
             transport: {driver: https, auth: token}
             raster: {driver: geotiff}
