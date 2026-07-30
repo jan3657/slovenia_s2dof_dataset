@@ -389,3 +389,74 @@ def test_every_selected_crop_is_recorded_against_its_cell():
         list(res.selected)
     assert len(res.by_cell[("naip", "agriculture")]) == 3
     assert len(res.by_cell[("naip", "forest")]) == 3
+
+
+# --- transition-entropy repair ------------------------------------------
+from data.aerial.corpus.allocate import MIN_TRANSITION_FRACTION
+
+
+def test_the_transition_quota_is_thirty_percent():
+    assert MIN_TRANSITION_FRACTION == Fraction(30, 100)
+
+
+def test_entropy_repair_swaps_within_the_cell_until_the_quota_is_met():
+    cands, cover, scene = pool(20)
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i >= 10))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_fraction >= 0.30
+    assert res.transition_swaps == 3
+    assert len(res.selected) == 10
+    assert len(res.by_cell[("naip", "agriculture")]) == 10
+
+
+def test_repair_does_not_run_when_the_quota_is_already_met():
+    cands, cover, scene = pool(20, transition=True)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_swaps == 0
+    assert res.transition_fraction == 1.0
+
+
+def test_a_residual_shortfall_is_reported_not_hidden():
+    """No transition alternates exist, so the fraction stays 0 and the
+    packaging shortfall report must say so."""
+    cands, cover, scene = pool(20)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 10}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.transition_fraction == 0.0
+    assert res.transition_swaps == 0
+
+
+def test_a_swap_blocked_by_a_cap_is_rolled_back_exactly():
+    """The one transition alternate shares a source tile that is already at
+    its cap, so the swap must fail and the original crop must come back."""
+    cands, cover, scene = pool(8)
+    cands = [replace(c, tile_id="shared") for c in cands]
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i == 7))
+    caps = replace(LOOSE, per_source_tile=4)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 4}),
+                   family_shares=FAMILY_SHARES, caps=caps)
+    assert len(res.selected) == 4
+    assert res.transition_swaps == 1
+    assert res.transition_fraction == pytest.approx(0.25)
+
+
+def test_the_repair_never_changes_the_cell_counts():
+    cands, cover, scene = merge(pool(20, family="agriculture"),
+                                pool(20, family="forest"))
+    for i, c in enumerate(cands):
+        cover[c.crop_id] = Cov(is_transition=(i % 20) >= 10)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "agriculture"): 6,
+                                  ("naip", "forest"): 6}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert len(res.by_cell[("naip", "agriculture")]) == 6
+    assert len(res.by_cell[("naip", "forest")]) == 6
+    assert res.transition_fraction >= 0.30

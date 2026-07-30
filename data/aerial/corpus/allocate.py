@@ -37,6 +37,10 @@ BLOCK_SHARES: Mapping[str, Fraction] = MappingProxyType({
 })
 PILOT_TOTAL = 50_000
 
+# Parent §7: >=30% of crops above the land-cover entropy threshold. The
+# threshold itself is label_cover.TRANSITION_ENTROPY_BITS.
+MIN_TRANSITION_FRACTION = Fraction(30, 100)
+
 
 def largest_remainder(total: int, weights: Mapping[str, Fraction]) -> dict[str, int]:
     """Apportion `total` across `weights` so the parts sum to exactly `total`.
@@ -337,6 +341,52 @@ class _Allocation:
     def transition_count(self) -> int:
         return sum(1 for cid in self.selected if self.cover[cid].is_transition)
 
+    def run_entropy_repair(self, min_fraction: Fraction) -> int:
+        """Design D6: swap low-entropy selected crops for high-entropy
+        alternates WITHIN the same quota cell, so no other constraint moves.
+
+        Unlike `fill`, this scans a cell's whole pool: `release` lowers cap
+        counts, so a candidate a cap rejected earlier may now be admissible.
+        A swap the caps refuse is rolled back exactly - the released crop is
+        re-admitted before moving on.
+        """
+        total = len(self.selected)
+        if total == 0:
+            return 0
+        need = -(-(min_fraction.numerator * total) // min_fraction.denominator)
+        have = self.transition_count()
+        swaps = 0
+        for key in sorted(self.members):
+            if have >= need:
+                break
+            chosen = set(self.members[key])
+            outs = sorted((cid for cid in self.members[key]
+                           if not self.cover[cid].is_transition),
+                          key=lambda cid: (self.by_id[cid].quality_score, cid))
+            ins = [c for c in self.by_cell.get(key, [])
+                   if c.crop_id not in chosen and self.cover[c.crop_id].is_transition]
+            for cid_out in outs:
+                if have >= need or not ins:
+                    break
+                c_out = self.by_id[cid_out]
+                self.ledger.release(c_out)
+                placed = None
+                for j, c_in in enumerate(ins):
+                    if self.ledger.blocking_cap(c_in) is None:
+                        self.ledger.admit(c_in)
+                        placed = j
+                        break
+                if placed is None:
+                    self.ledger.admit(c_out)  # exact rollback
+                    continue
+                c_in = ins.pop(placed)
+                self.members[key][self.members[key].index(cid_out)] = c_in.crop_id
+                del self.selected[cid_out]
+                self.selected[c_in.crop_id] = key
+                have += 1
+                swaps += 1
+        return swaps
+
     def result(self, swaps: int) -> AllocationResult:
         cells = tuple(CellReport(
             block=q.block, family=q.family, target=q.target,
@@ -364,9 +414,12 @@ class _Allocation:
 
 def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
              quotas: Sequence[QuotaCell], family_shares: Mapping[str, Fraction],
-             caps: Caps | None = None, seed: str = "pilot-v1") -> AllocationResult:
+             caps: Caps | None = None, seed: str = "pilot-v1",
+             min_transition_fraction: Fraction = MIN_TRANSITION_FRACTION
+             ) -> AllocationResult:
     state = _Allocation(candidates, cover, scene, quotas, family_shares,
                         caps or Caps(), seed)
     state.run_fill()
     state.run_reapportion()
-    return state.result(0)
+    swaps = state.run_entropy_repair(min_transition_fraction)
+    return state.result(swaps)
