@@ -55,8 +55,8 @@ def _parse_date_field(s: str | None, *, item_id, field_name: str
 
 
 def _native_gsd_m(props: dict, item_id) -> float:
-    """native_gsd_m drives admission (parent §4, [0.25, 1.0]); a STAC item
-    that does not state its own gsd must not have one invented for it."""
+    """native_gsd_m drives admission (parent §4 V1.3: 1.0 m or finer); a STAC
+    item that does not state its own gsd must not have one invented for it."""
     gsd = props.get("gsd")
     if gsd is None:
         raise KeyError(

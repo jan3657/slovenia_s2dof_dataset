@@ -139,7 +139,9 @@ def _upsample_reason(route: AccessRoute, product: Product) -> str | None:
     floor - at exactly 1.0 m native (the coarsest admissible value),
     delivering anything finer is fabricated resolution, not measured
     detail, so it is refused even though the delivered value alone would
-    satisfy the [0.25, 1.0] admission range."""
+    satisfy the admission range. Since V1.3 removed the 0.25 m floor this
+    rule is the ONLY thing standing between the corpus and fabricated
+    resolution - the schema no longer constrains fineness at all."""
     native_min = product.native_gsd_m.min
     if route.delivered_gsd_m < native_min and not (native_min < _MAX_ADMITTED_NATIVE_GSD_M):
         return (f"route {route.id}: delivered_gsd_m {route.delivered_gsd_m} is finer than "

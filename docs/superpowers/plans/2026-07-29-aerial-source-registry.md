@@ -10,7 +10,7 @@
 
 ## Authorities
 
-- `Sd35l_aerial_dataset_v1.2.md` — the frozen dataset spec (parent)
+- `Sd35l_aerial_dataset_v1.3.md` — the frozen dataset spec (parent)
 - `docs/superpowers/specs/2026-07-29-aerial-source-registry-design.md` — the Phase 0 design
 
 Where this plan says "design §N" it means the second document; "parent §N" means the first.

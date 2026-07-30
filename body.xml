@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>AccessDenied</Code><Message>Anonymous users cannot invoke requests against Requester Pays buckets. Please authenticate.</Message><RequestId>1B7DTTQSNGBERGC7</RequestId><HostId>Z1L+s1kjDf9kqJiwMv4R3nRftRAU9GWM9G9I7Nkx7qj7ZwYmqB++qQ3TxGBE3wn97vj6ToTkRqE=</HostId></Error>

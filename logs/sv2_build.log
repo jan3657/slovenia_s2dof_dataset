@@ -303,3 +303,19 @@
 2026-07-21 23:19:09,769 INFO sv2.build   [101/173] exp_tail_162 coverage={'building_occupancy': 0.002, 'building_wall': 0.003, 'building_boundary': 0.004, 'road_corridor': 0.018, 'road_service': 0.003, 'road_centerline': 0.01, 'rail': 0.0, 'water': 0.005, 'vegetation': 0.946, 'bare_or_other': 0.023, 'ag_row_hint': 0.008, 'confidence': 1.0}
 2026-07-21 23:19:18,660 INFO sv2.build   [151/173] exp_urban_051 coverage={'building_occupancy': 0.017, 'building_wall': 0.018, 'building_boundary': 0.014, 'road_corridor': 0.088, 'road_service': 0.014, 'road_centerline': 0.039, 'rail': 0.001, 'water': 0.0, 'vegetation': 0.403, 'bare_or_other': 0.464, 'ag_row_hint': 0.043, 'confidence': 1.0}
 2026-07-21 23:19:22,299 INFO sv2.build SV2 BUILD DONE: {'done': 172, 'skip': 1}
+2026-07-29 13:02:51,132 INFO sv2.cache v2 OSM cache complete: data/osm/slovenia_osm_3794_v2.gpkg (use --force to rebuild)
+2026-07-29 13:02:51,132 INFO sv2.sea sea polygons already staged (osmdata_water_polygons_split_3857); skipping
+2026-07-29 13:02:51,640 INFO sv2.build local water patches: 1 feature(s) from data/osm/local_water_patches.geojson
+2026-07-29 13:02:51,640 INFO sv2.build loading v2 OSM layers from data/osm/slovenia_osm_3794_v2.gpkg ...
+2026-07-29 13:03:27,575 INFO sv2.build   roads: 491203 features
+2026-07-29 13:03:27,575 INFO sv2.build   rail: 8121 features
+2026-07-29 13:03:27,575 INFO sv2.build   waterways: 34967 features
+2026-07-29 13:03:27,575 INFO sv2.build   buildings: 948360 features
+2026-07-29 13:03:27,575 INFO sv2.build   water: 4444 features
+2026-07-29 13:03:27,575 INFO sv2.build   landuse: 851130 features
+2026-07-29 13:03:27,575 INFO sv2.build   natural_veg: 298041 features
+2026-07-29 13:03:27,575 INFO sv2.build   water_basin: 235 features
+2026-07-29 13:03:27,577 INFO sv2.build BUILD_INFO: {"builder_sha256": "db759bbe708410ca", "pbf_mtime": "2026-06-17T12:35:42+00:00", "gpkg": "data/osm/slovenia_osm_3794_v2.gpkg", "gpkg_layers": ["buildings", "landuse", "natural_veg", "rail", "roads", "water", "water_basin", "waterways"], "sea": {"sea_source": "osmdata_water_polygons_split_3857", "url": "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip", "zip_size_mb": 926.8, "n_features": 1, "date": "2026-07-06T10:02:02+00:00"}, "local_water_patches": {"path": "data/osm/local_water_patches.geojson", "n": 1}}
+2026-07-29 13:03:27,577 INFO sv2.build building 1 sidecar(s), workers=1 force=False
+2026-07-29 13:03:28,806 WARNING sv2.build   pocek_00: FAIL ValueError('operands could not be broadcast together with shapes (512,512) (2048,2048) ')
+2026-07-29 13:03:28,806 INFO sv2.build SV2 BUILD DONE: {'FAIL': 1}

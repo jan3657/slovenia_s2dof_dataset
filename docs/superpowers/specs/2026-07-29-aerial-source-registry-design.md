@@ -38,7 +38,7 @@ Two decisions in this design deviate from `Sd35l_aerial_dataset_v1.1.md` and req
   Hungary are excluded on licence grounds (§5.5). The block is re-composed from
   Slovenia, Austria, Switzerland and NE Italy. See §5.6.
 
-**Status: reconciled.** Both changes are now carried in `Sd35l_aerial_dataset_v1.2.md`,
+**Status: reconciled.** Both changes are now carried in `Sd35l_aerial_dataset_v1.3.md`,
 alongside two further changes this design implies — the native/delivered GSD distinction
 (§5.1) and the route-and-level restatement of the §9 watermark rule (§5.7). The two
 specifications no longer conflict.
@@ -551,7 +551,7 @@ that cannot reach `release_ready`.
 | # | Question | Resolution |
 |---|---|---|
 | 3 | Is the basemap.at watermark in the raster or a separate overlay? | **Closed.** In the raster, at levels z17–z18 only; z19–z20 are clean in both urban and rural samples (§5.7). Austria is admissible via the z19 route. Original claim that it spanned z17–z20 was provider prose and is wrong. |
-| 5 | Does the parent spec conflict with this design? | **Closed.** Reconciled in `Sd35l_aerial_dataset_v1.2.md` — native archive withdrawn, neighbour block re-composed, route provenance required, watermark rule restated as route-and-level. |
+| 5 | Does the parent spec conflict with this design? | **Closed.** Reconciled in `Sd35l_aerial_dataset_v1.3.md` — native archive withdrawn, neighbour block re-composed, route provenance required, watermark rule restated as route-and-level. |
 
 ### Deferred, with a safe default
 

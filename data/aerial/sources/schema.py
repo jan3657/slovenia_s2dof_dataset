@@ -60,7 +60,15 @@ def _normalize_for_matching(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
-_MIN_GSD, _MAX_GSD = 0.25, 1.0
+# Parent §4 (V1.3): admission binds on native GSD being 1.0 m or finer. There
+# is deliberately NO lower bound - imagery finer than 1.0 m area-downsamples to
+# the 1.0 m canonical grid carrying more real information, not less. The V1.2
+# floor of 0.25 m rejected swisstopo, NRW, Luxembourg, Tirol, Styria, France,
+# the Netherlands and NE Italy; swisstopo publishes no 0.25 m asset at all, so
+# the floor rejected its native COGs while admitting a rendered Web-Mercator
+# copy of the same photography. The protection that actually matters - never
+# fabricating detail - lives in the gate's upsample rule, not here.
+_MAX_GSD = 1.0
 
 
 class _Strict(BaseModel):
@@ -202,9 +210,12 @@ class GsdRange(_Strict):
     def _check(self) -> "GsdRange":
         if self.min > self.max:
             raise ValueError("native_gsd_m.min must not exceed max")
-        if self.min < _MIN_GSD or self.max > _MAX_GSD:
+        if self.min <= 0.0:
             raise ValueError(
-                f"native_gsd_m must lie within [{_MIN_GSD}, {_MAX_GSD}] (parent §4); "
+                f"native_gsd_m must be greater than 0; got [{self.min}, {self.max}]")
+        if self.max > _MAX_GSD:
+            raise ValueError(
+                f"native_gsd_m must be {_MAX_GSD} m or finer (parent §4); "
                 f"got [{self.min}, {self.max}]")
         return self
 

@@ -1,6 +1,6 @@
 # What is blocking the aerial dataset
 
-Date: 2026-07-30. Target: `Sd35l_aerial_dataset_v1.2.md` — 250,000 crops of 1024×1024 at 1.0 m,
+Date: 2026-07-30. Target: `Sd35l_aerial_dataset_v1.3.md` — 250,000 crops of 1024×1024 at 1.0 m,
 which is **262,144 km² of unique ground**, split into four blocks.
 
 ---
@@ -13,7 +13,7 @@ Every source we need is free and works without any account, key, or login. We te
 
 The things stopping us are all *ours*, not the data providers':
 
-1. One rule in our own frozen spec throws away the best imagery. **Needs your decision.**
+1. ~~One rule in our own frozen spec threw away the best imagery.~~ **RESOLVED — V1.3 bump done.**
 2. Our source registry points at the wrong doors. **We fix this, ~2 days.**
 3. The actual dataset pipeline does not exist yet. Only the source-vetting layer was built. **~3 weeks.**
 4. One quality check (watermark detection) has failed three times. **Blocks Austria's rendered route only — and we no longer need that route.**
@@ -74,18 +74,18 @@ The best doors, per block:
 
 ---
 
-## Blocker 1 — our own resolution rule (NEEDS YOUR DECISION)
+## Blocker 1 — our own resolution rule ✅ RESOLVED 2026-07-30
 
-Spec §4 says: *accept imagery whose native resolution is **0.25 m to 1.0 m***.
+Spec §4 *used to say*: accept imagery whose native resolution is **0.25 m to 1.0 m**.
 
 Read strictly, that rejects imagery that is **sharper** than 0.25 m. But sharper is *better* —
 we shrink everything to 1.0 m anyway, and shrinking from 0.10 m gives a cleaner 1 m image than
 shrinking from 0.50 m. The rule was almost certainly written to stop us *blowing up* blurry
 imagery, not to stop us using sharp imagery.
 
-**What it costs us right now:**
+**What it was costing us:**
 
-| Source | Native | Strict rule says |
+| Source | Native | Old rule said |
 |---|---|---|
 | Switzerland swisstopo | 0.10 m | ❌ rejected |
 | Luxembourg | 0.10 m | ❌ rejected |
@@ -94,17 +94,19 @@ imagery, not to stop us using sharp imagery.
 | France, Netherlands, most German states | 0.20 m | ❌ rejected |
 | NE Italy (Friuli, South Tyrol) | 0.20 m | ❌ rejected |
 
-The Alps block **fails** under the strict rule: only Slovenia survives, at 20,271 km² against a
+The Alps block **failed** under the old rule: only Slovenia survives, at 20,271 km² against a
 52,429 km² target. Worse, Switzerland publishes **no** 0.25 m product at all — we checked all 502
 of their collections. The strict rule rejects their sharp original pixels while *allowing* a
-blurry re-rendered Web-Mercator copy of the same photos. That is backwards.
+blurry re-rendered Web-Mercator copy of the same photos. That was backwards.
 
-**What we propose:** change the rule to *native resolution **1.0 m or sharper**, always
+**The change:** the rule is now *native resolution **1.0 m or sharper**, always
 area-downsampled to 1.0 m, never upsampled*. This keeps the real protection (no fake detail)
 and unlocks ~1.5 million km² of the best imagery in Europe.
 
-This is a frozen spec, so we will not change it quietly. It needs a **V1.3 version bump** with a
-changelog entry and rationale. Say the word and we do it properly.
+**Status: approved and done.** The spec is now `Sd35l_aerial_dataset_v1.3.md` — §4 admits
+**1.0 m or finer, no lower bound**, with the full rationale and evidence in the changelog. The
+code enforcing the old floor was changed test-first, and the never-upsample guard that does the
+real protecting is untouched. All four blocks are now satisfiable.
 
 ---
 
@@ -129,7 +131,7 @@ the three weak routes. This is careful hand work, not hard work.
 
 This is the big one, and it is honest work remaining, not an obstacle.
 
-**What is built and passing (379 tests):** the machinery that decides *whether a source is
+**What is built and passing (380 tests):** the machinery that decides *whether a source is
 allowed*. Source registry, licence and evidence stores, rights gate, download drivers,
 resampling, content hashes, quality-probe framework, feasibility planner.
 
@@ -188,8 +190,8 @@ rendered Austrian route out of the corpus and move on.
 
 ## What we need from you
 
-1. **Approve the resolution-rule change** (Blocker 1) so we can do the V1.3 bump.
-   Without it, the Alps block cannot be filled and the spec cannot be met.
-2. Nothing else. No accounts, no payments, no sign-ups.
+**Nothing.** The one decision that was needed — the resolution rule — you approved, and the
+V1.3 bump is done. No accounts, no payments, no sign-ups.
 
-Everything after that is work we do.
+Everything remaining is work we do: fix the registry routes (Blocker 2), then build the ten
+pipeline stages (Blocker 3).

@@ -1,10 +1,38 @@
-# SD3.5L Aerial Adaptation Dataset — V1.2 (FROZEN)
+# SD3.5L Aerial Adaptation Dataset — V1.3 (FROZEN)
 
 Status: frozen for implementation. Changes require a version bump and changelog entry.
 Scope: HR-only corpus for SD3.5L aerial-prior adaptation (training ladder F1–F3). Not a paired-SR dataset.
 
 ## Changelog
 
+- **V1.3 (2026-07-30)** — **the 0.25 m native-GSD floor is removed.** §4 now admits
+  imagery whose native GSD is **1.0 m or finer**, with no lower bound. One change,
+  confined to §4, plus the consequential source-status refresh in §3.
+
+  *Rationale.* The V1.2 rule read "accept native GSD 0.25–1.0 m", which rejected imagery
+  **sharper** than 0.25 m. That is backwards for this corpus: every crop is
+  area-downsampled to the 1.0 m canonical grid, and a 1 m pixel synthesised from 0.10 m
+  source carries strictly more real information than one synthesised from 0.50 m source.
+  The floor protected nothing — the property that actually matters, *never fabricate
+  detail*, is enforced separately by the never-upsample rule below and by the release
+  gate's `_upsample_reason` check, both of which are unchanged.
+
+  *Evidence that forced the change* (live-probed 2026-07-30, recorded in
+  `.superpowers/research/`). The floor made §3's 20% neighbour block **unsatisfiable**.
+  CH swisstopo publishes no 0.25 m asset at all — all 502 STAC collections were paged;
+  only 0.1 m and 2.0 m exist — so the floor rejected swisstopo's native COGs while
+  admitting `ch.swisstopo.swissimage`, a *rendered EPSG:3857 JPEG pyramid of the same
+  photography*. Under the literal rule the block yielded only Slovenia's 20,271 km²
+  against a 52,429 km² requirement. The floor additionally rejected LU (0.10 m),
+  DE NRW (0.10 m), AT Tirol and Styria (0.20 m), FR BD ORTHO (0.20 m), NL PDOK,
+  and IT FVG / Südtirol (0.20 m) — roughly 1.5 million km² of open, licence-clean
+  imagery, in a corpus that needs 262,144 km².
+
+  *Consequences.* `native_gsd_m` must still be > 0 (a non-positive GSD is a corrupt
+  record, not fine imagery). `data/aerial/sources/schema.py` enforces the new bound;
+  `data/aerial/gate.py` `_upsample_reason` becomes the sole guard against fabricated
+  resolution and its docstring now says so. §3's source classification is refreshed to
+  the 2026-07-30 measured status. Nothing in §1, §2, §5–§13 changes.
 - **V1.2 (2026-07-29)** — reconciled with the Phase 0 source-registry design
   (`docs/superpowers/specs/2026-07-29-aerial-source-registry-design.md`) after
   provider-documentation verification and live probing of candidate sources.
@@ -69,30 +97,51 @@ Asia: excluded from V1 (no open sub-metre ortho at scale; licensing hygiene over
 **Neighbour block composition.** The 20% block requires ~52,400 km² of unique ground.
 Croatia (DGU DOF5 is cost-recovery purchase) and Hungary (imagery under 10 years old
 restricted to 12.5 m downloads) are **excluded on licence grounds**. The block is drawn
-instead from Slovenia (~20k km² available), Austria (~84k), Switzerland (~41k) and NE
-Italy (~26k, licence pending) — ~171k km² of candidate area, so ~30% sampling density.
-Alpine, Pannonian-fringe and N-Adriatic/Karst morphologies all remain reachable.
+instead from Slovenia, Austria, Switzerland and NE Italy. Measured 2026-07-30, the
+routes actually confirmed reachable with no credential total **105,941 km²** — SI 20,271
++ CH 41,291 + AT Tirol 12,648 + AT Styria 16,401 + IT FVG 7,932 + IT Südtirol 7,398 —
+so ~50% sampling density, or 64,650 km² even excluding Switzerland. Alpine,
+Pannonian-fringe and N-Adriatic/Karst morphologies all remain reachable. Note this
+total depends on V1.3's removal of the 0.25 m floor: under V1.2 only Slovenia qualified
+and the block was unsatisfiable.
 
 **Source classification.** Licence and access status per programme is authoritative in
 `data/aerial/sources/registry.yaml`; the summary below is indicative only and may lag it.
 No source may be ingested until it is `release_ready` in the registry.
 
-- *Verified (2026-07-29):* USDA NAIP, NZ LINZ, CH swisstopo, ES PNOA, SI DOF, NL PDOK,
-  DE Hessen, DE Bayern, AT basemap.at (max-resolution route only — see §9).
-- *Pending verification:* FR IGN BD ORTHO (licence open; endpoint migrated), DE NRW,
-  IT FVG / Veneto, DK SDFI, FI NLS, EE Maa-amet, LU, Catalonia ICGC, AU state programmes.
+- *Live-probed and licence-clean, no credential required (2026-07-30):* USDA NAIP via the
+  Microsoft Planetary Computer blob (`naipeuwest.blob.core.windows.net/naip` — anonymous,
+  native 4-band 0.6 m COGs; the AWS requester-pays buckets 403 anonymously and are **not**
+  the preferred route), NZ LINZ via `s3://nz-imagery` (anonymous, CC-BY-4.0 International),
+  CH swisstopo (STAC + native COG), SI DOF via the `ipi.eprostor.gov.si` native GeoTIFF
+  download API, AT Tirol (WCS) and AT Styria (ImageServer), IT FVG and Südtirol, ES PNOA,
+  FR IGN BD ORTHO (via the ATOM archive — its WMS is Web-Mercator-only), NL PDOK, LU (CC0),
+  CZ ČÚZK, DE NRW / Niedersachsen / Bayern / Hessen / Brandenburg and ~8 further states,
+  BE Flanders, PT DGT, EE Maa-amet, QLD.
+- *Available but not needed:* FI NLS and DK SDFI (free account required); Catalonia ICGC
+  (subsumed by ES PNOA); AT basemap.at (rendered cache — superseded by the native
+  provincial routes, and see §9).
+- *Pending licence resolution:* BE Wallonia (per-dataset CC-BY conflicts with a legacy
+  terms-of-service forbidding commercial reproduction), DE Sachsen-Anhalt and
+  Mecklenburg-Vorpommern (fee ordinances cited in live capabilities), PL GUGiK
+  (no archivable licence text; endpoint unstable).
 - *Excluded:* HR DGU (purchase), HU Lechner (resolution-restricted),
-  DE BKG DOP20 nationwide (ZSGT/AdV fee schedules — not open data).
+  DE BKG DOP20 nationwide (ZSGT/AdV fee schedules — not open data),
+  IT Veneto (terms forbid reproduction), NO Kartverket (`AccessIsOpendata: false`),
+  UK / IE / SE (closed or gated).
 
 Anti-dominance rules (unchanged from draft): cap any single country / provider / programme; balance urban–rural independently of availability; avoid correlations between region, season, GSD and provider/style.
 
 ## 4. Resolution handling
 
-- Accept imagery whose **native GSD** is **0.25–1.0 m**. "Native GSD" is the true ground
-  sampling distance of the source imagery, recorded per product. It is **not** the grid a
-  particular access route delivers on (`delivered_gsd`), which may be finer or coarser
-  because of tile-pyramid level choice. Admission binds on native GSD; `delivered_gsd` is
-  recorded separately per crop.
+- Accept imagery whose **native GSD** is **1.0 m or finer** (V1.3; the former 0.25 m floor
+  is withdrawn — see changelog). There is deliberately **no lower bound**: finer native
+  imagery downsamples to the 1.0 m canonical grid carrying more real information, not less.
+  `native_gsd_m` must nonetheless be strictly greater than 0. "Native GSD" is the true
+  ground sampling distance of the source imagery, recorded per product. It is **not** the
+  grid a particular access route delivers on (`delivered_gsd`), which may be finer or
+  coarser because of tile-pyramid level choice. Admission binds on native GSD;
+  `delivered_gsd` is recorded separately per crop.
 - Area-antialiased downsampling to 1.0 m; **never upsample** into the corpus. A route that
   delivers an upsampled intermediate (delivered_gsd < native_gsd) is permitted **only**
   when native GSD is still finer than 1.0 m, so the 1 m product remains a genuine

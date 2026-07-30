@@ -260,17 +260,28 @@ def test_native_gsd_above_one_metre_is_rejected():
     the field name pydantic includes in the error location for EVERY
     GsdRange failure (band violation or min>max alike), so a bare
     'native_gsd_m' match cannot tell which rule actually fired."""
-    with pytest.raises(ValidationError, match="must lie within"):
+    with pytest.raises(ValidationError, match="or finer"):
         _product(native_gsd_m={"min": 1.5, "max": 2.0})
 
 
-def test_native_gsd_below_quarter_metre_is_rejected():
-    with pytest.raises(ValidationError, match="must lie within"):
-        _product(native_gsd_m={"min": 0.05, "max": 0.05})
+def test_native_finer_than_quarter_metre_is_admitted():
+    """V1.3 removed the 0.25 m floor (parent §4 changelog). Imagery finer
+    than the old floor downsamples to 1.0 m with MORE real information, not
+    less, so rejecting it discarded the best sources - swisstopo publishes
+    no 0.25 m asset at all, so the floor rejected its native COGs while
+    admitting a rendered Web-Mercator copy of the same photography."""
+    assert _product(native_gsd_m={"min": 0.10, "max": 0.10}).native_gsd_m.min == 0.10
 
 
-def test_native_gsd_bounds_are_inclusive():
-    assert _product(native_gsd_m={"min": 0.25, "max": 1.0}).native_gsd_m.min == 0.25
+def test_native_gsd_must_be_positive():
+    """No floor is not the same as no lower bound: a non-positive ground
+    sampling distance is not fine imagery, it is a corrupt record."""
+    with pytest.raises(ValidationError, match="must be greater than 0"):
+        _product(native_gsd_m={"min": 0.0, "max": 0.5})
+
+
+def test_native_gsd_upper_bound_is_inclusive():
+    assert _product(native_gsd_m={"min": 0.25, "max": 1.0}).native_gsd_m.max == 1.0
 
 
 def test_native_gsd_min_must_not_exceed_max():
