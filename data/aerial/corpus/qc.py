@@ -63,9 +63,14 @@ QC_GAPS = (
     "data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. "
     "Wave A uses only unrendered native routes, where the failure mode does not "
     "arise. No QC check depends on it.",
-    "orthorectification errors (parent §9): only georeferencing displacement is "
-    "measured. Building lean and mosaic smear require a reference image and are "
-    "not detected.",
+    "orthorectification errors (parent §9): only the georeferencing SHORTFALL is "
+    "measured - ground the crop asked for that the source did not deliver. A route "
+    "that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a "
+    "superset, and that excess is invisible to this check by design; measured on "
+    "real crops it runs to 68 m for nl_pdok. So a source whose transform is "
+    "internally consistent but globally WRONG - every tile shifted the same way - "
+    "is not detected here, only at probe time. Building lean and mosaic smear "
+    "require a reference image and are not detected at all.",
     "false colour over unvegetated ground: check_false_colour separates CIR from "
     "RGB by the red/green correlation, which collapses only where near-infrared "
     "disagrees with visible red - i.e. over vegetation. Measured: mixing NIR "
@@ -189,6 +194,16 @@ MAX_BAND_SATURATED_FRACTION = 0.35
 MAX_COLOUR_CAST = 0.45
 
 # Same tolerance as probe.checks.check_georeferencing: one target pixel.
+# Measured on the 162 real crops of the first live run, worst SHORTFALL - the
+# ground the crop asked for and the source did not deliver - per source:
+#   si_dof / es_pnoa / de_niedersachsen / nz_linz  0.00 m (exact native window)
+#   us_naip                                        0.10 m (0.6 m COG window
+#                                                   snapped to whole pixels)
+#   nl_pdok                                       -1.60 m (worst case; the WMTS
+#                                                   tile mosaic has 1.6 to 68.2 m
+#                                                   of ground to spare)
+# 1.0 m therefore sits 10x above the worst real shortfall, and a mosaic
+# displaced far enough to uncover the crop still fails by the full displacement.
 ORTHO_TOL_M = 1.0
 
 # Product geometries that parent §9's "oblique imagery" rejection admits.
@@ -329,21 +344,34 @@ def check_oblique(geometry: str) -> CheckResult:
 def check_orthorectification(provenance: Provenance,
                              bbox: tuple[float, float, float, float], *,
                              tol_m: float = ORTHO_TOL_M) -> CheckResult:
-    """Displacement between the ground the crop asked for and the ground the
-    source actually delivered. Same arithmetic as
-    `probe.checks.check_georeferencing`, applied per crop: the transform and
-    the window are both NATIVE, so a 0.5 m source reading a 2048 px window
-    lands on the same 1024 m of ground as a 1.0 m source reading 1024 px."""
+    """Ground the crop asked for that the source did not deliver. The
+    transform and the window are both NATIVE, so a 0.5 m source reading a 2048
+    px window lands on the same 1024 m of ground as a 1.0 m source reading
+    1024 px.
+
+    The statistic is the SHORTFALL - how far the requested rectangle sticks
+    out past the delivered one on its worst side - not the corner
+    displacement. A route that cannot read an arbitrary native window
+    delivers a superset and the crop is cut from it by ground coordinates:
+    WMTS fetches whole tiles, a COG window snaps to whole native pixels.
+    Excess is tile-grid padding and costs the crop nothing; shortfall is
+    ground the crop will never have. Corner displacement conflates the two
+    and, measured on the first live run, rejected all 16 nl_pdok crops for
+    34-106 m of padding around ground that was delivered in full.
+    """
     a, _, c, _, e, f = provenance.transform
     _, _, w, h = provenance.native_window
     got = (c, f + e * h, c + a * w, f)
+    gx0, gy0, gx1, gy1 = got
+    ex0, ey0, ex1, ey1 = bbox
+    shortfall = max(gx0 - ex0, gy0 - ey0, ex1 - gx1, ey1 - gy1)
     delta = max(abs(g - r) for g, r in zip(got, bbox))
-    metrics = {"max_corner_delta_m": delta, "got_bbox": list(got),
-               "expected_bbox": list(bbox)}
-    if delta > tol_m:
+    metrics = {"max_corner_delta_m": delta, "ground_shortfall_m": shortfall,
+               "got_bbox": list(got), "expected_bbox": list(bbox)}
+    if shortfall > tol_m:
         return CheckResult("orthorectification_error", "fail",
-                           f"corner displacement {delta:.3f} m exceeds {tol_m} m",
-                           metrics)
+                           f"the source delivered {shortfall:.3f} m less ground "
+                           f"than the crop asked for, exceeding {tol_m} m", metrics)
     return CheckResult("orthorectification_error", "pass", metrics=metrics)
 
 

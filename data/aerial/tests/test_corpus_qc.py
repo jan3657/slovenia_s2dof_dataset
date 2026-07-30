@@ -317,6 +317,64 @@ def test_the_orthorectification_check_reads_the_native_window_not_the_crop_size(
     assert check_orthorectification(half_metre, bbox).status == "pass"
 
 
+def test_a_tile_grid_mosaic_that_contains_the_crop_is_not_an_ortho_error():
+    """The negative measured on real crops. On the first live run this check
+    rejected ALL 16 nl_pdok crops, with corner displacements of 34.2 to 105.9
+    m - a source rejected wholesale, which is nearly always the check being
+    wrong rather than the source being wholly defective.
+
+    It was. The PDOK route is WMTS (`drivers/raster/wmts_tile.py`), which can
+    only fetch WHOLE TILES, so its native window is the tile MOSAIC that
+    covers the request and its transform is that mosaic's origin. The crop is
+    then cut out of the mosaic by ground coordinates. Measured on
+    ortho25__epsg28992__182_447: 2816 px at 0.42 m = 1182.72 m of mosaic
+    delivered for a 1024 m crop, the crop sitting 79.68 m inside it. The
+    requested ground arrived in full every time; what the check measured was
+    tile-grid padding.
+
+    The auditable question is not "is the delivered extent equal to the
+    request" - only a route that happens to read native pixel windows can
+    satisfy that - but "did the source deliver all the ground the crop asked
+    for". Measured shortfall on all 162 real crops: 0.10 m worst case
+    (us_naip, a 0.6 m window snapped to whole native pixels), against a 1.0 m
+    tolerance - a 10x margin. The nl_pdok mosaics have a shortfall of -1.6 to
+    -68.2 m, i.e. that much ground to spare on their tightest side.
+    """
+    bbox = (121_856.0, 486_400.0, 122_880.0, 487_424.0)
+    pdok = _prov(transform=(0.42, 0.0, 121_776.32, 0.0, -0.42, 487_514.56),
+                 window=(0, 0, 2816, 2816))
+    r = check_orthorectification(pdok, bbox)
+    assert r.status == "pass"
+    assert r.metrics["max_corner_delta_m"] > 34.0     # still reported, honestly
+    assert r.metrics["ground_shortfall_m"] < 0.0      # and it is padding, not loss
+
+
+def test_a_native_window_snapped_to_whole_pixels_is_not_an_ortho_error():
+    """us_naip reads a 0.6 m COG window snapped to whole native pixels, so the
+    delivered extent misses the requested one by up to 0.10 m - measured on all
+    74 real NAIP crops, max 0.10 m. That is a sixth of a native pixel and must
+    stay well inside tolerance."""
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    snapped = _prov(transform=(0.6, 0.0, 460_800.1, 0.0, -0.6, 101_375.9),
+                    window=(0, 0, 1707, 1707))
+    r = check_orthorectification(snapped, bbox)
+    assert r.status == "pass"
+    assert 0.0 < r.metrics["ground_shortfall_m"] <= 0.2
+
+
+def test_a_read_that_misses_the_requested_ground_is_still_an_ortho_error():
+    """The positive that keeps the check discriminating: a mosaic that is
+    displaced far enough to leave part of the crop uncovered fails, however
+    large the mosaic is."""
+    bbox = (121_856.0, 486_400.0, 122_880.0, 487_424.0)
+    displaced = _prov(transform=(0.42, 0.0, 121_776.32 + 200.0, 0.0, -0.42,
+                                 487_514.56),
+                      window=(0, 0, 2816, 2816))
+    r = check_orthorectification(displaced, bbox)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["ground_shortfall_m"] > 100.0
+
+
 # ── pixel-artefact checks ─────────────────────────────────────────────────────
 import io  # noqa: E402
 
