@@ -569,3 +569,78 @@ resolution is fine for list/set literals and wrong for prose.
 **Open, recorded, not lost:** `measure_austria.py` still samples one tile per level/AOI, so
 it now correctly records those levels as *unmeasured* rather than clean - it must move to
 stacks before any rendered route is certified.
+
+## 2026-07-30 — Corpus pipeline implemented end to end. 1,182 passing.
+
+Both plans executed: corpus-ingest (14 tasks) and corpus-selection (14 tasks), across seven
+parallel agents in isolated worktrees, merged branch-at-a-time. 21 modules under
+`data/aerial/corpus/`. From 383 passing at the start of the day to **1,182 passed, 3 skipped**.
+
+**The recurring theme, again: the plan's numbers were often on the wrong side of a
+measurement, and the implementers measured.**
+
+- **Dedup.** The plan's embedding-cosine threshold of 0.985 *vetoes real duplicates* -
+  q30 recompression scores 0.979, a +12 DN shift scores 0.865. Worse, the classes genuinely
+  overlap: distinct ground reaches 0.891 and near-uniform cover 0.9999, so **no cosine
+  threshold discriminates**. Set to 0.80, derived from the duplicate floor alone so the
+  backstop can never veto a pHash-confirmed merge, with the overlap recorded in `DEDUP_GAPS`
+  rather than shipped behind an authoritative-looking number. pHash does all the real work:
+  duplicates <=4 bits, closest distinct ground 26 bits, a **20-bit gap**. At 5,000 crops:
+  1,102 distance evaluations of 12,497,500 all-pairs (0.0088%), all 50 planted duplicates
+  found. The embedding stage earns nothing measurable and says so.
+- **QC.** Six thresholds moved off the plan, including a sharpening-halo threshold set
+  *below* a merely-detailed frame's score (0.25 vs 0.310) and a blockiness threshold that
+  rejected everything below ~q85 JPEG. **Ten checks are declared non-discriminating in
+  `QC_GAPS`** with their numbers, asserted by test, rather than shipped as if they worked -
+  including mosaic seams (flagged as likely to over-reject in the NAIP block) and severe
+  compression (blind once the 8-px grid is resampled away, so probe PSNR remains the real
+  guard).
+- **Proximity.** Validated key-for-key against an O(n^2) haversine scan at 46N, 70N, 89.5N,
+  the equator and the antimeridian. That test caught a real bug in the plan's own sketch:
+  its ceil-remainder longitude grid missed 8 of 120 antimeridian queries. Bucketing is now
+  demonstrably an optimisation, not an approximation - which matters because the 2 km
+  separation cap depends on it.
+- **Two determinism bugs fixed**: dedup's `first_wins_key` was not total, so the survivor
+  flipped with input order; and a `transform_bounds` call cost 73 s per 5,000 rows (now
+  0.54 s).
+
+**Design §7.3's prediction confirmed by the allocator's synthetic run** over 156k candidates:
+`min_separation` is the ONLY cap binding in `si_neighbours` (48,568 rejections), so its
+30-crop cell cap is geometrically unreachable exactly as predicted; `spatial_cell` is
+secondary in `eu_rest` at 525; provider, survey, admin_region and source_tile never bind.
+8 of 40 cells short, each naming its cap. The 40 targets sum to exactly 50,000.
+
+**One-fetch-per-tile proven with a negative control**, not just a green assertion: 4 crops
+over one tile with 4 workers costs exactly 1 read, and the counting stub is shown able to
+report more (two tiles -> 2; the `cog` route -> 4, since range-read drivers are never routed
+through the whole-file path). This is what stands between the si_neighbours pull and ~1 TB of
+redundant transfer for ~19 GB of data.
+
+**Tars are byte-reproducible** - fixed member order by crop id, mtime 0, mode 0644,
+uid/gid 0, USTAR - proven by same-input, reversed-input and on-disk-digest tests.
+
+**The Wave A close-out test earned its keep on its first run against new data**: it caught
+that `de_bkg_dlde_by20.train_research` cited the BKG *product page* ("Die Daten werden
+geldleistungsfrei ... zur Verfuegung gestellt"), which binds VG250 to dl-de/by-2.0 but is not
+the text that GRANTS the right and is not a substring of the archived instrument. Same class
+of error a Phase 0 review caught when Austria's rights cited a watermark probe. Repointed to
+the instrument's own clause 1.
+
+**Boundary layers built and verified**: 479 Natural Earth admin-1 features, 434 BKG Kreise,
+checksums matching the registry. Eurostat GISCO NUTS and GADM stay excluded as
+non-commercial, with a test so they are not reconsidered from memory.
+
+**OPEN DECISION, mine, before the 50k run: `run_entropy_repair` is a performance cliff.**
+Measured at quarter scale: fill is 0.8 s regardless, repair goes 0.0 s / 22.2 s / 27.3 s as
+transition supply falls 35% / 25% / 18%, and worse than linearly at full scale (35% finishes
+in ~2 min; 18% had not finished at 13 min). Correctness is fine - it reaches exactly 0.300
+when reachable and reports 0.240 as a residual when not. Deliberately NOT optimised by its
+implementer, because any fix changes which crops get swapped and therefore changes the
+corpus; that is the seed owner's call. Intended resolution: a bounded, deterministic swap
+budget with the residual reported, decided once the smoke build gives real transition supply
+from actual WorldCover labels. It does not bite at smoke scale.
+
+**Also open:** `min_separation` is global across blocks, so an `eu_rest` crop can block an
+`si_neighbours` one at the frontier. Defensible (adjacent ground is adjacent regardless of
+which side of a border it sits on) but it can starve the smaller block; worth watching in the
+shortfall report.
