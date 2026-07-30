@@ -1,0 +1,135 @@
+# The one auditable table behind design D5's two-source agreement rule.
+#
+# Parent §7 states plainly that RemoteCLIP is NOT ground truth. This file holds
+# everything a reviewer needs to check that claim without reading code: the ten
+# families and their shares (parent §7), the prompt bank RemoteCLIP is scored
+# against, and the ESA WorldCover predicates that may VETO its argmax.
+#
+# The predicates are NECESSARY conditions, not sufficient ones. WorldCover has
+# one built-up class, so it cannot tell an industrial estate from a housing
+# estate; `industrial` therefore requires built-up presence and no more. A
+# predicate exists to catch a contradiction (dense urban over 95% forest), not
+# to re-derive the classifier. A family with NO predicate is refused at load:
+# it would be unvetoable, and an unvetoable family is RemoteCLIP as ground
+# truth by another name.
+#
+# `share` is written as a STRING so that Fraction() parses it exactly; a YAML
+# float 0.22 is not 22/100 and the quota table must sum to exactly 50,000.
+#
+# Group names are indirection on purpose: a predicate names a group, a group
+# names WorldCover classes, and both halves are checked at load. Renaming a
+# cover class in one place therefore fails loudly instead of silently
+# disabling a veto.
+version: scene_families_v1
+
+thresholds:
+  # RemoteCLIP's own confidence must clear these before its argmax is trusted.
+  # 0.20 is twice the 1/10 a flat posterior would give over ten families.
+  min_top1_posterior: 0.20
+  min_top1_top2_margin: 0.05
+  # Secondary labels are kept even for disputed crops (design D5).
+  secondary_min_posterior: 0.10
+
+groups:
+  built: [built_up]
+  woody: [tree_cover, shrubland]
+  herbaceous: [grassland, cropland]
+  cultivated: [cropland]
+  vegetated: [tree_cover, shrubland, grassland, cropland]
+  water: [permanent_water, herbaceous_wetland, mangroves]
+  barren: [bare_sparse_vegetation, snow_and_ice, moss_and_lichen]
+
+families:
+  - id: agriculture
+    share: "0.22"
+    prompts:
+      - "an aerial photograph of cultivated farmland and crop fields"
+      - "an aerial view of open pasture and grazing meadows"
+      - "a top-down photograph of arable field parcels"
+    requires:
+      - {group: herbaceous, min: 0.50}
+      - {group: built, max: 0.20}
+
+  - id: forest
+    share: "0.18"
+    prompts:
+      - "an aerial photograph of dense forest canopy"
+      - "an aerial view of woodland and scrub"
+      - "a top-down photograph of trees covering the ground"
+    requires:
+      - {group: woody, min: 0.50}
+      - {group: built, max: 0.15}
+
+  - id: rural_village
+    share: "0.15"
+    prompts:
+      - "an aerial photograph of a small village among farmland"
+      - "an aerial view of scattered rural houses and fields"
+      - "a top-down photograph of a hamlet with surrounding agriculture"
+    requires:
+      - {group: built, min: 0.05, max: 0.35}
+      - {group: vegetated, min: 0.40}
+
+  - id: suburban
+    share: "0.12"
+    prompts:
+      - "an aerial photograph of low-density residential housing with gardens"
+      - "an aerial view of a suburban neighbourhood of detached houses"
+      - "a top-down photograph of residential streets and back yards"
+    requires:
+      - {group: built, min: 0.25, max: 0.60}
+
+  - id: dense_urban
+    share: "0.08"
+    prompts:
+      - "an aerial photograph of a dense city centre with large buildings"
+      - "an aerial view of tightly packed urban blocks"
+      - "a top-down photograph of a built-up downtown district"
+    requires:
+      - {group: built, min: 0.50}
+
+  - id: industrial
+    share: "0.07"
+    prompts:
+      - "an aerial photograph of industrial warehouses and factory roofs"
+      - "an aerial view of a logistics depot with lorry parking"
+      - "a top-down photograph of a commercial industrial estate"
+    requires:
+      - {group: built, min: 0.35}
+
+  - id: transport
+    share: "0.05"
+    prompts:
+      - "an aerial photograph of a motorway junction"
+      - "an aerial view of railway tracks and a rail yard"
+      - "a top-down photograph of an airport runway and taxiways"
+    requires:
+      - {group: built, min: 0.10}
+
+  - id: water
+    share: "0.05"
+    prompts:
+      - "an aerial photograph of a river running through the landscape"
+      - "an aerial view of a lake shoreline"
+      - "a top-down photograph of coastal water and wetland"
+    requires:
+      - {group: water, min: 0.15}
+
+  - id: mountain
+    share: "0.04"
+    prompts:
+      - "an aerial photograph of bare rock and mountain ridges"
+      - "an aerial view of alpine terrain above the treeline"
+      - "a top-down photograph of a karst plateau with exposed limestone"
+    requires:
+      - {group: barren, min: 0.25}
+
+  - id: construction
+    share: "0.04"
+    prompts:
+      - "an aerial photograph of a construction site with bare earth"
+      - "an aerial view of a quarry or open-pit mine"
+      - "a top-down photograph of ground cleared for building work"
+    requires:
+      - {group: built, min: 0.10}
+      - {group: barren, min: 0.10}
