@@ -19,11 +19,12 @@ that is a bug nobody would find.
 """
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from data.aerial.corpus.proximity import SpatialIndex
 
@@ -35,6 +36,10 @@ BLOCK_SHARES: Mapping[str, Fraction] = MappingProxyType({
     "southern": Fraction(15, 100),
 })
 PILOT_TOTAL = 50_000
+
+# Parent §7: >=30% of crops above the land-cover entropy threshold. The
+# threshold itself is label_cover.TRANSITION_ENTROPY_BITS.
+MIN_TRANSITION_FRACTION = Fraction(30, 100)
 
 
 def largest_remainder(total: int, weights: Mapping[str, Fraction]) -> dict[str, int]:
@@ -179,3 +184,242 @@ class CapLedger:
 
     def count(self, name: str, key) -> int:
         return self._counts[name][key]
+
+
+def _tiebreak(seed: str, crop_id: str) -> str:
+    return hashlib.blake2b(f"{seed}|{crop_id}".encode(), digest_size=8).hexdigest()
+
+
+def eligibility(candidates: Sequence, cover: Mapping, scene: Mapping
+                ) -> tuple[list, dict[str, str]]:
+    """Split the pool into quota-eligible crops and everything else, with a
+    reason for every exclusion (design §5 invariant 5)."""
+    ok, excluded = [], {}
+    for c in candidates:
+        if c.qc_status != "pass":
+            excluded[c.crop_id] = f"qc:{c.qc_status}"
+        elif not c.dedup_survivor:
+            excluded[c.crop_id] = "dedup_non_survivor"
+        elif c.crop_id not in cover or not cover[c.crop_id].usable:
+            excluded[c.crop_id] = "cover_incomplete"
+        elif c.crop_id not in scene:
+            excluded[c.crop_id] = "scene_unlabelled"
+        elif scene[c.crop_id].disputed:
+            excluded[c.crop_id] = "family_disputed"
+        elif c.block not in BLOCKS:
+            excluded[c.crop_id] = f"unknown_block:{c.block}"
+        else:
+            ok.append(c)
+    return ok, excluded
+
+
+@dataclass(frozen=True)
+class CellReport:
+    block: str
+    family: str
+    target: int
+    filled: int
+    absorbed: int
+    deficit: int
+    eligible: int
+    eligible_exhausted: bool
+    rejections: tuple[tuple[str, int], ...]
+
+    @property
+    def binding_caps(self) -> tuple[str, ...]:
+        return tuple(name for name, _ in self.rejections)
+
+
+@dataclass(frozen=True)
+class BlockReport:
+    block: str
+    target: int
+    filled: int
+    deficit: int
+
+
+@dataclass(frozen=True)
+class AllocationResult:
+    selected: tuple[str, ...]
+    by_cell: Mapping[tuple[str, str], tuple[str, ...]]
+    cells: tuple[CellReport, ...]
+    blocks: tuple[BlockReport, ...]
+    excluded: Mapping[str, str]
+    seed: str
+    transition_fraction: float
+    transition_swaps: int
+    caps: Caps
+
+    @property
+    def shortfall_cells(self) -> tuple[CellReport, ...]:
+        return tuple(c for c in self.cells if c.deficit > 0)
+
+
+class _Allocation:
+    """Mutable fill state. Private: the public surface is `allocate`."""
+
+    def __init__(self, candidates, cover, scene, quotas, family_shares, caps, seed):
+        self.cover, self.scene, self.quotas = cover, scene, quotas
+        self.family_shares, self.caps, self.seed = family_shares, caps, seed
+        self.eligible, self.excluded = eligibility(candidates, cover, scene)
+        self.by_cell: dict[tuple[str, str], list] = defaultdict(list)
+        for c in self.eligible:
+            self.by_cell[(c.block, scene[c.crop_id].primary_family)].append(c)
+        for pool in self.by_cell.values():
+            pool.sort(key=lambda c: (-c.quality_score, _tiebreak(seed, c.crop_id)))
+        self.by_id = {c.crop_id: c for c in self.eligible}
+        self.block_targets = {b: sum(q.target for q in quotas if q.block == b)
+                              for b in BLOCKS}
+        self.ledger = CapLedger(caps, self.block_targets)
+        self.cursor = {q.key: 0 for q in quotas}
+        self.filled = {q.key: 0 for q in quotas}
+        self.absorbed = {q.key: 0 for q in quotas}
+        self.rejections = {q.key: defaultdict(int) for q in quotas}
+        self.selected: dict[str, tuple[str, str]] = {}
+        self.members: dict[tuple[str, str], list[str]] = {q.key: [] for q in quotas}
+
+    def fill(self, key, want: int) -> int:
+        """Take up to `want` more crops into `key`. The cursor never rewinds:
+        during fill the caps are monotone, so a candidate a cap rejected once
+        stays rejected."""
+        pool = self.by_cell.get(key, [])
+        i, taken = self.cursor[key], 0
+        while taken < want and i < len(pool):
+            c = pool[i]
+            i += 1
+            blocking = self.ledger.blocking_cap(c)
+            if blocking is not None:
+                self.rejections[key][blocking] += 1
+                continue
+            self.ledger.admit(c)
+            self.selected[c.crop_id] = key
+            self.members[key].append(c.crop_id)
+            taken += 1
+        self.cursor[key] = i
+        return taken
+
+    def _order(self, q):
+        """Scarcest cell first: a cell whose supply barely covers its target
+        must be served before an abundant one spends the block's shared
+        provider, survey and region budget."""
+        n = len(self.by_cell.get(q.key, ()))
+        if q.target == 0:
+            return (1, Fraction(0), q.block, q.family)
+        return (0, Fraction(n, q.target), q.block, q.family)
+
+    def run_fill(self) -> None:
+        for q in sorted(self.quotas, key=self._order):
+            self.filled[q.key] += self.fill(q.key, q.target)
+
+    def run_reapportion(self) -> None:
+        """Design D6 step 3: a shortfall is re-apportioned WITHIN the same
+        block, so a scene shortfall never silently changes the block shares."""
+        for block in BLOCKS:
+            cells = [q for q in self.quotas if q.block == block]
+            deficit = sum(max(0, q.target - self.filled[q.key]) for q in cells)
+            while deficit > 0:
+                absorbers = [q for q in cells
+                             if self.cursor[q.key] < len(self.by_cell.get(q.key, ()))]
+                if not absorbers:
+                    break
+                extra = largest_remainder(
+                    deficit, {f"{q.block}|{q.family}": self.family_shares[q.family]
+                              for q in absorbers})
+                progress = 0
+                for q in absorbers:
+                    want = extra[f"{q.block}|{q.family}"]
+                    if want <= 0:
+                        continue
+                    got = self.fill(q.key, want)
+                    self.filled[q.key] += got
+                    self.absorbed[q.key] += got
+                    progress += got
+                    deficit -= got
+                if progress == 0:
+                    break
+
+    def transition_count(self) -> int:
+        return sum(1 for cid in self.selected if self.cover[cid].is_transition)
+
+    def run_entropy_repair(self, min_fraction: Fraction) -> int:
+        """Design D6: swap low-entropy selected crops for high-entropy
+        alternates WITHIN the same quota cell, so no other constraint moves.
+
+        Unlike `fill`, this scans a cell's whole pool: `release` lowers cap
+        counts, so a candidate a cap rejected earlier may now be admissible.
+        A swap the caps refuse is rolled back exactly - the released crop is
+        re-admitted before moving on.
+        """
+        total = len(self.selected)
+        if total == 0:
+            return 0
+        need = -(-(min_fraction.numerator * total) // min_fraction.denominator)
+        have = self.transition_count()
+        swaps = 0
+        for key in sorted(self.members):
+            if have >= need:
+                break
+            chosen = set(self.members[key])
+            outs = sorted((cid for cid in self.members[key]
+                           if not self.cover[cid].is_transition),
+                          key=lambda cid: (self.by_id[cid].quality_score, cid))
+            ins = [c for c in self.by_cell.get(key, [])
+                   if c.crop_id not in chosen and self.cover[c.crop_id].is_transition]
+            for cid_out in outs:
+                if have >= need or not ins:
+                    break
+                c_out = self.by_id[cid_out]
+                self.ledger.release(c_out)
+                placed = None
+                for j, c_in in enumerate(ins):
+                    if self.ledger.blocking_cap(c_in) is None:
+                        self.ledger.admit(c_in)
+                        placed = j
+                        break
+                if placed is None:
+                    self.ledger.admit(c_out)  # exact rollback
+                    continue
+                c_in = ins.pop(placed)
+                self.members[key][self.members[key].index(cid_out)] = c_in.crop_id
+                del self.selected[cid_out]
+                self.selected[c_in.crop_id] = key
+                have += 1
+                swaps += 1
+        return swaps
+
+    def result(self, swaps: int) -> AllocationResult:
+        cells = tuple(CellReport(
+            block=q.block, family=q.family, target=q.target,
+            filled=self.filled[q.key], absorbed=self.absorbed[q.key],
+            deficit=max(0, q.target - self.filled[q.key]),
+            eligible=len(self.by_cell.get(q.key, ())),
+            eligible_exhausted=self.cursor[q.key] >= len(self.by_cell.get(q.key, ())),
+            rejections=tuple(sorted((k, v) for k, v in self.rejections[q.key].items()
+                                    if v)),
+        ) for q in self.quotas)
+        blocks = tuple(BlockReport(
+            block=b, target=self.block_targets[b],
+            filled=sum(self.filled[q.key] for q in self.quotas if q.block == b),
+            deficit=max(0, self.block_targets[b]
+                        - sum(self.filled[q.key] for q in self.quotas if q.block == b)),
+        ) for b in BLOCKS)
+        total = len(self.selected)
+        return AllocationResult(
+            selected=tuple(sorted(self.selected)),
+            by_cell={k: tuple(v) for k, v in self.members.items() if v},
+            cells=cells, blocks=blocks, excluded=self.excluded, seed=self.seed,
+            transition_fraction=(self.transition_count() / total) if total else 0.0,
+            transition_swaps=swaps, caps=self.caps)
+
+
+def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
+             quotas: Sequence[QuotaCell], family_shares: Mapping[str, Fraction],
+             caps: Caps | None = None, seed: str = "pilot-v1",
+             min_transition_fraction: Fraction = MIN_TRANSITION_FRACTION
+             ) -> AllocationResult:
+    state = _Allocation(candidates, cover, scene, quotas, family_shares,
+                        caps or Caps(), seed)
+    state.run_fill()
+    state.run_reapportion()
+    swaps = state.run_entropy_repair(min_transition_fraction)
+    return state.result(swaps)
