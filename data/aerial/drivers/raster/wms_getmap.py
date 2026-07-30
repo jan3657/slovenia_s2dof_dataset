@@ -14,17 +14,27 @@ from rasterio.io import MemoryFile
 
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
 
-_BAND_NAMES = ("R", "G", "B", "N")
-
-
 class WmsGetMapRaster:
     name = "wms_getmap"
 
     def __init__(self, layer: str = "", version: str = "1.3.0",
-                 image_format: str = "image/tiff") -> None:
+                 image_format: str = "image/tiff",
+                 band_order: tuple[str, ...] = ("R", "G", "B")) -> None:
+        """`band_order` is the product's DECLARED band order, from the registry.
+
+        Band identity is never inferred from position. An earlier version
+        sliced a fixed ("R","G","B","N") tuple by the response's band count,
+        so any 4-band response was labelled as carrying NIR. SI GURS DOF
+        returns exactly that shape over image/tiff, and its 4th band is a
+        data-footprint mask taking only {0, 255} - a coverage channel landing
+        in a NIR slot, in a project with a real NIR branch. One extra band is
+        now read as the footprint/alpha channel it is and drives `valid`;
+        any other mismatch is refused rather than guessed at.
+        """
         self.layer = layer
         self.version = version
         self.image_format = image_format
+        self.band_order = tuple(band_order)
 
     def build_getmap_url(self, endpoint: str, layer: str,
                          bbox: tuple[float, float, float, float], width: int, height: int,
@@ -77,7 +87,19 @@ class WmsGetMapRaster:
             else:
                 crs = req.tile.tile_crs
                 transform = (req.delivered_gsd_m, 0.0, xmin, 0.0, -req.delivered_gsd_m, ymax)
+        declared = len(self.band_order)
+        got = pixels.shape[2]
         valid = np.ones(pixels.shape[:2], bool)
+        if got == declared + 1:
+            # Trailing footprint/alpha channel: zero means "no data here", which
+            # is a rejection, not black ground.
+            valid &= pixels[:, :, -1] > 0
+            pixels = pixels[:, :, :declared]
+        elif got != declared:
+            raise ValueError(
+                f"WMS response band count {got} matches neither the declared "
+                f"band_order {self.band_order} nor that plus one footprint/alpha "
+                f"channel; refusing to guess band identity")
         if nodata is not None:
             valid &= ~np.all(pixels == nodata, axis=2)
         prov = Provenance(
@@ -88,7 +110,7 @@ class WmsGetMapRaster:
             crs=crs, source_file_sha256=None, licence_ref="",
             route_rendered=True, delivered_gsd_m=req.delivered_gsd_m)
         rad = Radiometry(dtype=str(pixels.dtype), bit_depth=8 * pixels.dtype.itemsize,
-                         nodata=nodata, band_order=_BAND_NAMES[:pixels.shape[2]],
-                         colour_space="sRGB", scale=(1.0,) * pixels.shape[2],
-                         offset=(0.0,) * pixels.shape[2], codec="wms")
+                         nodata=nodata, band_order=self.band_order,
+                         colour_space="sRGB", scale=(1.0,) * len(self.band_order),
+                         offset=(0.0,) * len(self.band_order), codec="wms")
         return NativeRead(pixels=pixels, valid=valid, radiometry=rad, provenance=prov)

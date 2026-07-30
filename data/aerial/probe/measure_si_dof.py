@@ -19,10 +19,11 @@ structural way that a live probe of THIS format forced: the registry
 declares this product's compression as JPEG (bands: [R, G, B]), but a live
 GetMap request in image/tiff or image/geotiff format - the only formats
 this WMS server embeds real georeferencing into - returns a 4th band that
-is a constant, fully-opaque alpha channel, not real sensor data (measured
-directly below; see GEOTIFF_BAND_COUNT_NOTE). WmsGetMapRaster's fixed
-band-name tuple ("R", "G", "B", "N") would mislabel that band "N"
-(near-infrared) purely from band count. To avoid manufacturing a false NIR
+is a data-footprint channel taking values in {0, 255}, not real sensor data
+(measured directly below; see GEOTIFF_BAND_COUNT_NOTE). WmsGetMapRaster
+formerly sliced a fixed band-name tuple ("R", "G", "B", "N") by band count
+and so mislabelled that band "N" (near-infrared); it now takes the declared
+band order and folds one extra band into the valid mask instead. To avoid manufacturing a false NIR
 claim while still genuinely exercising the georeferencing gating check
 against real server-embedded geometry (not the driver's request-derived
 fallback, which JPEG responses carry no CRS to override), this harness
@@ -112,10 +113,13 @@ METADATA_EXTERNAL_TABLE_NOTE = (
 GEOTIFF_BAND_COUNT_NOTE = (
     "Measured directly, this WMS server's image/tiff and image/geotiff GetMap "
     "responses carry a 4th band even with TRANSPARENT=FALSE requested: band 4 "
-    "is a constant, fully-opaque alpha channel (value 255, zero variance) in "
-    "every AOI probed, not real sensor data. WmsGetMapRaster's fixed "
-    "band-name tuple ('R', 'G', 'B', 'N') would label that band 'N' "
-    "(near-infrared) purely because there are 4 bands - that would be a "
+    "is a data-footprint channel, fully opaque (value 255, zero variance) in "
+    "every AOI probed here, but taking values in {0, 255} generally - a "
+    "coverage mask, not real sensor data. Crops intersecting its zero region "
+    "must be REJECTED, not read as black ground. WmsGetMapRaster formerly "
+    "sliced a fixed band-name tuple ('R', 'G', 'B', 'N') by the response's "
+    "band count and so labelled that band 'N' "
+    "(near-infrared) purely because there were 4 bands - that would be a "
     "fabricated NIR claim, not a measurement: the registry declares "
     "bands: [R, G, B] for this product, and DOF050 is documented elsewhere "
     "in this repo (data/slovenia/metadata_dof.py) as RGB-only, with a "
@@ -126,7 +130,10 @@ GEOTIFF_BAND_COUNT_NOTE = (
     "image/geotiff only where genuine server-embedded georeferencing is "
     "required (the georeferencing gating check and the crs_honoured / "
     "delivered_vs_native_gsd measurements below); per-AOI band-4 statistics "
-    "from those geotiff fetches are recorded in this check's metrics.")
+    "from those geotiff fetches are recorded in this check's metrics. The "
+    "driver now takes the product's DECLARED band order and folds one extra "
+    "band into the valid mask rather than naming it by position, so the "
+    "mislabelling described above can no longer occur on the ingest path.")
 
 WATERMARK_NOT_APPLICABLE_NOTE = (
     "Watermark detection was deliberately NOT run for this route, for two "
@@ -184,7 +191,15 @@ def _fetch_read(transport, aoi: str, bbox_3794: tuple[float, float, float, float
                       href=ENDPOINT)
     req = NativeRequest(tile=tile, bbox_native=bbox_3794, delivered_gsd_m=DELIVERED_GSD_M,
                         level=None)
-    reader = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION, image_format=image_format)
+    # The geotiff path exists to CHARACTERISE the extra band, so it declares it
+    # explicitly as "A" (footprint/alpha) and keeps it in the array to be
+    # measured. Ingest is the opposite case: it uses the registry's declared
+    # [R, G, B], and the driver then folds the footprint band into `valid` and
+    # drops it. Naming the band "A" here is what stops the driver's
+    # extra-band branch from silently discarding the thing under measurement.
+    band_order = ("R", "G", "B", "A") if image_format == GEOTIFF_FORMAT else ("R", "G", "B")
+    reader = WmsGetMapRaster(layer=LAYER, version=WMS_VERSION, image_format=image_format,
+                             band_order=band_order)
     return reader.read_native(req, transport=transport)
 
 

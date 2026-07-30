@@ -208,3 +208,68 @@ def test_read_native_marks_response_nodata_pixels_invalid():
     read = WmsGetMapRaster(layer="L").read_native(_req(), transport=_NodataTransport())
     assert not read.valid[:32, :].any()
     assert read.valid[32:, :].all()
+
+
+# ── band identity (a 4th band is a footprint mask, never NIR) ─────────────────
+def _footprint_geotiff_bytes(width=64, height=64, hole=True):
+    """RGB + a 4th band that is a data-footprint mask taking only {0, 255},
+    which is what SI GURS DOF actually returns for image/tiff."""
+    with MemoryFile() as mem:
+        with mem.open(driver="GTiff", height=height, width=width, count=4,
+                      dtype="uint8", crs="EPSG:3794",
+                      transform=from_origin(460000.0, 100032.0, 0.5, 0.5)) as dst:
+            for b in (1, 2, 3):
+                dst.write(np.full((height, width), 40 * b, np.uint8), b)
+            mask = np.full((height, width), 255, np.uint8)
+            if hole:
+                mask[:16, :16] = 0
+            dst.write(mask, 4)
+        return mem.read()
+
+
+class _FootprintTransport:
+    name = "footprint"
+
+    def __init__(self, hole=True):
+        self.hole = hole
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        return _footprint_geotiff_bytes(hole=self.hole)
+
+    def open_path(self, href):
+        return href
+
+
+def _band_req(gsd=0.5, size_m=32.0):
+    tile = SourceTile(source_id="si_dof", product_id="dof050", tile_id="t",
+                      bbox=(460000.0, 100000.0, 460000.0 + size_m, 100000.0 + size_m),
+                      tile_crs="EPSG:3794", native_gsd_m=0.5,
+                      acquired_start=None, acquired_end=None,
+                      acquired_precision="year", href=ENDPOINT)
+    return NativeRequest(tile=tile, bbox_native=tile.bbox, delivered_gsd_m=gsd)
+
+
+def test_extra_band_is_a_footprint_mask_not_nir():
+    """A 4th band on an RGB product is an alpha/footprint channel. Labelling it
+    'N' would put a coverage mask into a NIR slot in a project that has a real
+    NIR branch - silent corpus poisoning. It must drive `valid` instead."""
+    d = WmsGetMapRaster(layer="DOF5", band_order=("R", "G", "B"))
+    read = d.read_native(_band_req(), transport=_FootprintTransport(hole=True))
+    assert read.radiometry.band_order == ("R", "G", "B")
+    assert read.pixels.shape[2] == 3
+    assert read.valid[:16, :16].sum() == 0        # the footprint hole is invalid
+    assert read.valid[32:, 32:].all()             # covered ground is valid
+
+
+def test_declared_band_count_is_honoured_when_it_matches():
+    d = WmsGetMapRaster(layer="DOF5", band_order=("R", "G", "B"))
+    read = d.read_native(_band_req(), transport=_StubTransport())
+    assert read.radiometry.band_order == ("R", "G", "B")
+    assert read.valid.all()
+
+
+def test_unexplained_band_count_is_refused():
+    """Two extra bands is not a footprint mask and not something to guess at."""
+    d = WmsGetMapRaster(layer="DOF5", band_order=("R",))
+    with pytest.raises(ValueError, match="band count"):
+        d.read_native(_band_req(), transport=_FootprintTransport(hole=False))
