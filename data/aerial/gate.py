@@ -181,6 +181,30 @@ def release_ready(registry: Registry, source: Source, product: Product,
     return GateResult(not reasons, tuple(reasons))
 
 
+def selectable_routes(registry: Registry, source: Source, product: Product,
+                      probe_store: ProbeStore,
+                      uses: Sequence[str] = DEFAULT_USES) -> tuple[AccessRoute, ...]:
+    """Every route ingest may actually draw through, best preference first.
+
+    Kept in lockstep with `release_ready` by calling the same two checks -
+    `route_usable` and `_upsample_reason` - behind the same `legal_gate`,
+    rather than re-deriving them at the call site. The invariant, asserted by
+    the tests, is `bool(selectable_routes(...)) == release_ready(...).ok`: a
+    product the gate refuses offers no route, and a product it approves offers
+    at least one.
+
+    Ordering is `(preference, id)`, not registry order: preference is the
+    registry's own statement of which route to prefer, and the id tiebreak
+    keeps the pool deterministic when two routes share a preference.
+    """
+    if not legal_gate(registry, product, uses).ok:
+        return ()
+    ok = [r for r in product.access_routes
+          if route_usable(r, probe_store, source.id, product.id).ok
+          and _upsample_reason(r, product) is None]
+    return tuple(sorted(ok, key=lambda r: (r.preference, r.id)))
+
+
 def usable_products(registry: Registry, probe_store: ProbeStore,
                     uses: Sequence[str]) -> list[tuple[Source, Product]]:
     """Every (source, product) pair `release_ready` approves, and only those

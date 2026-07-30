@@ -7,7 +7,8 @@ from __future__ import annotations
 import pytest
 
 from data.aerial.gate import (
-    DEFAULT_USES, legal_gate, release_ready, route_usable, usable_products,
+    DEFAULT_USES, legal_gate, release_ready, route_usable, selectable_routes,
+    usable_products,
 )
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
 from data.aerial.probe.runner import ProbeRecord, ProbeStore
@@ -415,3 +416,61 @@ def test_legal_gate_blocks_conditional_with_condition_satisfied_explicitly_false
     r = legal_gate(reg, reg.sources[0].products[0], ("train_research",))
     assert r.ok is False
     assert "condition" in " ".join(r.reasons).lower()
+
+
+# ── selectable routes (the route ingest may actually draw through) ────────────
+def test_selectable_routes_is_empty_exactly_when_release_ready_refuses(probed_store):
+    reg = _registry()
+    src, prod = reg.sources[0], reg.sources[0].products[0]
+    assert bool(selectable_routes(reg, src, prod, probed_store, DEFAULT_USES)) is True
+    assert release_ready(reg, src, prod, probed_store, DEFAULT_USES).ok is True
+
+    denied = _registry(rights=_rights("deny"))
+    dsrc, dprod = denied.sources[0], denied.sources[0].products[0]
+    assert selectable_routes(denied, dsrc, dprod, probed_store, DEFAULT_USES) == ()
+    assert release_ready(denied, dsrc, dprod, probed_store, DEFAULT_USES).ok is False
+
+
+def test_selectable_routes_drops_an_unprobed_route(tmp_path):
+    """No probe record: the route is declared, not measured, so it cannot be
+    drawn through."""
+    reg = _registry()
+    src, prod = reg.sources[0], reg.sources[0].products[0]
+    assert selectable_routes(reg, src, prod, ProbeStore(tmp_path), DEFAULT_USES) == ()
+
+
+def test_selectable_routes_drops_an_upsampling_route(probed_store):
+    """native 1.0 m delivered at 0.5 m is fabricated resolution (parent §4)."""
+    route = _route(rid="wms")
+    route = AccessRoute(id="wms", rendered=True, verification="verified_2026-07-29",
+                        delivered_gsd_m=0.5,
+                        discovery={"driver": "ogc_wms_caps", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "wms_getmap"})
+    prod = _product(routes=[route], native_gsd_m={"min": 1.0, "max": 1.0})
+    reg = _registry(product=prod)
+    assert selectable_routes(reg, reg.sources[0], prod, probed_store, DEFAULT_USES) == ()
+
+
+def test_selectable_routes_orders_by_preference_then_id(tmp_path):
+    store = ProbeStore(tmp_path)
+    for rid in ("wms_a", "wms_b", "wms_c"):
+        store.write(ProbeRecord(
+            run_id="run_1", source_id="src", product_id="prod", route_id=rid,
+            started_utc="2026-07-29T00:00:00Z",
+            checks=[CheckResult(name=n, status="pass") for n in GATING_CHECKS],
+            route_probed=True))
+    routes = [_route(rid="wms_c"), _route(rid="wms_a"), _route(rid="wms_b")]
+    routes[0] = AccessRoute(**{**routes[0].model_dump(), "preference": 2})
+    prod = _product(routes=routes)
+    reg = _registry(product=prod)
+    got = selectable_routes(reg, reg.sources[0], prod, store, DEFAULT_USES)
+    assert [r.id for r in got] == ["wms_a", "wms_b", "wms_c"]
+
+
+def test_selectable_routes_refuses_an_empty_uses(probed_store):
+    """Same hazard legal_gate guards: asking for no rights must not be a way
+    to bypass the rights check."""
+    reg = _registry()
+    assert selectable_routes(reg, reg.sources[0], reg.sources[0].products[0],
+                             probed_store, ()) == ()
