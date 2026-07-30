@@ -36,7 +36,7 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 def test_first_source_set_is_exactly_as_planned(registry):
     assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap",
-                                                "es_pnoa"}
+                                                "es_pnoa", "nl_pdok"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -309,3 +309,88 @@ def test_pnoa_is_release_ready_and_is_eu_rests_second_provider(registry):
     # PNOA is assertable. Task 13's close-out re-asserts the full provider set
     # once the branches are merged.
     assert "es_pnoa" in eu
+
+
+# --- Wave A, Task 11: Netherlands PDOK ---------------------------------------
+
+def test_pdok_is_the_eu_rest_blocks_third_provider(registry):
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    assert nl.block == "eu_rest"
+    assert nl.countries == ["NL"]
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.native_gsd_m.min == 0.25 and prod.native_gsd_m.max == 0.25
+    assert prod.bands == ["R", "G", "B"]
+
+
+def test_pdok_route_uses_the_native_rd_tile_matrix_not_web_mercator(registry):
+    """PDOK publishes a real EPSG:28992 tile matrix set alongside EPSG:3857.
+    Taking the Mercator one would be a reprojection of an already-rendered
+    mosaic - a second resampling, for no reason."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    route = next(r for p in nl.products for r in p.access_routes if r.id == "pdok_wmts_rd")
+    assert route.raster.driver == "wmts_tile"
+    assert route.raster.level == 13
+    assert route.discovery.driver == "ogc_wmts_caps"
+    assert "EPSG:28992" in (nl.notes or "")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_pdok_route_never_upsamples(registry):
+    """The RD matrix has no level at 0.25 m: level 13 is 0.42 m and level 14
+    is 0.21 m. Level 14 would interpolate a 0.25 m source up, which parent §4
+    forbids, so the route takes 13."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    route = next(r for r in prod.access_routes if r.id == "pdok_wmts_rd")
+    assert route.delivered_gsd_m == 0.42
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+
+
+def test_pdok_pins_a_dated_vintage_rather_than_the_moving_actueel_layer(registry):
+    """`Actueel_ortho25` changes under you every year, so a probe record
+    against it could never be reproduced and the product would have no
+    knowable acquisition year at all."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "year"
+    assert "2024_ortho25" in (nl.notes or "")
+    assert "Actueel" in (nl.notes or "")
+
+
+def test_pdok_licence_is_cc_by_40_not_public_domain(registry, stores):
+    """The capabilities say Fees=none / AccessConstraints=none, which is not
+    a public-domain grant. The ISO 19115 record the capabilities link to says
+    attribution to Beeldmateriaal.nl is mandatory, under CC BY 4.0."""
+    lic_store, ev = stores
+    lic = registry.licences["nl_beeldmateriaal_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "Beeldmateriaal.nl" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_nl_pdok_ccby_01"]
+    assert ev.load("ev_nl_pdok_ccby_01").quote in text
+    assert ev.load("ev_nl_pdok_keyless_01").quote in text
+
+
+def test_pdok_is_release_ready_and_completes_eu_rests_three_providers(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert next(r for r in prod.access_routes
+                if r.id == "pdok_wmts_rd").verification == "verified_2026-07-30"
+    res = release_ready(registry, nl, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    # The plan asserts {"de_niedersachsen", "es_pnoa", "nl_pdok"} <= eu.
+    # de_niedersachsen is Wave A Task 3, landing on a sibling branch, so only
+    # the two providers this branch owns are assertable here. Task 13's
+    # close-out re-asserts the full set once the branches are merged.
+    assert {"es_pnoa", "nl_pdok"} <= eu

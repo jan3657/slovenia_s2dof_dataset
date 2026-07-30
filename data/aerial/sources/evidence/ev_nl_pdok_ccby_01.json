@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_nl_pdok_ccby_01",
+  "url": "https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566",
+  "quote": "<gmx:Anchor xlink:href=\"http://creativecommons.org/licenses/by/4.0/deed.nl\">Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>",
+  "retrieved_on": "2026-07-30",
+  "sha256": "82f9e35ba364983b0648b2db1cb270754b6040884107b81fe9946cfef1b823e7",
+  "archived_path": "data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt"
+}

@@ -9,6 +9,7 @@ import io
 import math
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from data.aerial.drivers.raster.wmts_tile import (
@@ -237,3 +238,110 @@ def test_read_native_places_each_tile_at_its_hand_derived_mosaic_offset():
             assert np.all(block[..., 1] == expected_row), (
                 f"tile at mosaic position (col={i}, row={j}) has wrong G "
                 f"(expected row-index {expected_row})")
+
+
+# --- Wave A, Task 11: non-Mercator tile matrix sets ---------------------------
+
+from data.aerial.drivers.raster.wmts_tile import (  # noqa: E402
+    EARTH_CIRCUMFERENCE, ORIGIN, OGC_PIXEL_SIZE_M, TileMatrix,
+    matrix_from_scale_denominator, tile_range_for_matrix,
+)
+
+# The EPSG:28992 (Amersfoort / RD New) matrix PDOK publishes, read from the
+# live capabilities on 2026-07-30: every level shares TopLeftCorner
+# "-285401.92 903401.92" and 256x256 tiles; level 13's scaleDenominator is
+# 1500.0.
+RD_LEVEL_13 = matrix_from_scale_denominator(
+    "EPSG:28992", -285401.92, 903401.92, 1500.0)
+
+
+def test_ogc_pixel_size_turns_a_scale_denominator_into_metres_per_pixel():
+    """OGC 07-057r7 fixes the standardised rendering pixel at 0.28 mm, which
+    is the only reason 1500.0 means 0.42 m/px. Hard-coding 0.42 would hide
+    that; deriving it means the other 19 levels come out right too."""
+    assert OGC_PIXEL_SIZE_M == 0.00028
+    assert RD_LEVEL_13.resolution == pytest.approx(0.42)
+    assert RD_LEVEL_13.crs == "EPSG:28992"
+    assert RD_LEVEL_13.tile_size == 256
+    assert matrix_from_scale_denominator(
+        "EPSG:28992", -285401.92, 903401.92, 750.0).resolution == pytest.approx(0.21)
+
+
+def test_tile_range_for_matrix_reproduces_the_web_mercator_path_exactly():
+    """The generalisation must not change basemap.at's behaviour. Web
+    Mercator is just the matrix with origin (-ORIGIN, +ORIGIN) and
+    resolution span/tile_size, so both paths must agree everywhere."""
+    for z in (10, 15, 17, 19, 20):
+        span = EARTH_CIRCUMFERENCE / 2 ** z
+        merc = TileMatrix(crs="EPSG:3857", origin_x=-ORIGIN, origin_y=ORIGIN,
+                          resolution=span / 256, tile_size=256)
+        for bbox in ((1_800_000.0, 6_100_000.0, 1_800_500.0, 6_100_500.0),
+                     (-100.0, -100.0, 100.0, 100.0),
+                     (1_820_000.0, 6_140_000.0, 1_821_000.0, 6_141_000.0)):
+            assert tile_range_for_matrix(bbox, merc) == tile_range_for_bbox(bbox, z)
+
+
+def test_tile_range_for_matrix_indexes_the_rd_grid_from_its_own_origin():
+    """Amsterdam, RD (122096.8, 486744.9), level 13. Hand-computed from the
+    published origin: col = floor((x + 285401.92) / (256*0.42)) = 3789,
+    row = floor((903401.92 - y) / (256*0.42)) = 3875 - the indices that
+    returned a real 16,067-byte JPEG from the live service."""
+    x, y = 122096.8, 486744.9
+    x0, y0, x1, y1 = tile_range_for_matrix((x, y, x + 1.0, y + 1.0), RD_LEVEL_13)
+    assert (x0, y0) == (3789, 3875)
+    assert (x1, y1) == (3789, 3875)
+
+
+def test_a_matrix_read_stamps_the_matrix_crs_not_web_mercator():
+    """The bug this prevents: an EPSG:28992 route whose every Provenance
+    says EPSG:3857, which would silently corrupt every downstream re-fetch
+    and every crop footprint."""
+    import numpy as np
+    from data.aerial.types import SourceTile
+    from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
+    from data.aerial.types import NativeRequest
+    import io
+    from PIL import Image
+
+    class T:
+        def get(self, href, *, byte_range=None, timeout=60.0):
+            buf = io.BytesIO()
+            Image.fromarray(np.full((256, 256, 3), 90, np.uint8)).save(buf, format="JPEG")
+            return buf.getvalue()
+
+    span = RD_LEVEL_13.tile_size * RD_LEVEL_13.resolution
+    xmin = -285401.92 + 3789 * span
+    ymax = 903401.92 - 3875 * span
+    tile = SourceTile(source_id="nl_pdok", product_id="ortho25", tile_id="t",
+                      bbox=(xmin, ymax - span, xmin + span, ymax), tile_crs="EPSG:28992",
+                      native_gsd_m=0.25, acquired_start=None, acquired_end=None,
+                      acquired_precision="year", href="https://example.invalid/x")
+    reader = WmtsTileRaster(
+        template=("https://example.invalid/{TileMatrixSet}/{TileMatrix}/"
+                  "{TileCol}/{TileRow}.jpeg"),
+        level=13, tms="EPSG:28992", matrix=RD_LEVEL_13, band_order=("R", "G", "B"))
+    read = reader.read_native(
+        NativeRequest(tile=tile, bbox_native=tile.bbox, delivered_gsd_m=0.42, level=None),
+        transport=T())
+    assert read.provenance.crs == "EPSG:28992"
+    assert read.provenance.transform[0] == pytest.approx(0.42)
+    assert read.provenance.transform[2] == pytest.approx(xmin)
+    assert read.provenance.transform[5] == pytest.approx(ymax)
+
+
+def test_a_matrix_read_refuses_a_level_that_is_not_the_matrixs_level():
+    """`req.level` overrides `self.level` on the Mercator path, where every
+    level is derivable. With an explicit matrix that would fetch level N's
+    tiles and georeference them with level M's resolution. Refuse it."""
+    from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
+    from data.aerial.types import NativeRequest, SourceTile
+    tile = SourceTile(source_id="nl_pdok", product_id="ortho25", tile_id="t",
+                      bbox=(0.0, 0.0, 1.0, 1.0), tile_crs="EPSG:28992", native_gsd_m=0.25,
+                      acquired_start=None, acquired_end=None, acquired_precision="year",
+                      href="https://example.invalid/x")
+    reader = WmtsTileRaster(template="https://example.invalid/{TileMatrix}.jpeg",
+                            level=13, tms="EPSG:28992", matrix=RD_LEVEL_13)
+    with pytest.raises(ValueError, match="matrix is pinned to level 13"):
+        reader.read_native(
+            NativeRequest(tile=tile, bbox_native=tile.bbox, delivered_gsd_m=0.42, level=14),
+            transport=object())

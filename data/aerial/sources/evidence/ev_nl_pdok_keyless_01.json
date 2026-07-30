@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_nl_pdok_keyless_01",
+  "url": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities",
+  "quote": "<ows:Fees>none</ows:Fees>",
+  "retrieved_on": "2026-07-30",
+  "sha256": "82f9e35ba364983b0648b2db1cb270754b6040884107b81fe9946cfef1b823e7",
+  "archived_path": "data/aerial/sources/licences/nl_beeldmateriaal_ccby40@2026-07-30.txt"
+}

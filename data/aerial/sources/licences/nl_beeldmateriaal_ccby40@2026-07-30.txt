@@ -1,0 +1,38 @@
+Samenwerkingsverband Beeldmateriaal / PDOK - Luchtfoto RGB open data
+Licence terms
+Source: https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get
+        ?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566
+        (HTTP 200, 46,125 bytes, ISO 19139; title "Luchtfoto Beeldmateriaal
+        2025 25cm RGB open data"; linked as MetadataURL from
+        https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0)
+Retrieved: 2026-07-30
+
+--- gmd:MD_Constraints, verbatim ---
+
+<gmd:useLimitation>
+  <gco:CharacterString>Geen beperkingen</gco:CharacterString>
+</gmd:useLimitation>
+
+--- gmd:MD_LegalConstraints, verbatim ---
+
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://creativecommons.org/licenses/by/4.0/deed.nl">Naamsvermelding verplicht, Beeldmateriaal.nl</gmx:Anchor>
+</gmd:otherConstraints>
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply">Er zijn geen condities voor toegang en gebruik</gmx:Anchor>
+</gmd:otherConstraints>
+<gmd:otherConstraints>
+  <gmx:Anchor xlink:href="http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations">Geen beperkingen voor publieke toegang</gmx:Anchor>
+</gmd:otherConstraints>
+
+--- service-level declaration, verbatim from the live WMTS capabilities ---
+--- (https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0                   ---
+---  ?service=WMTS&request=GetCapabilities, HTTP 200, 91,360 bytes)       ---
+
+<ows:Fees>none</ows:Fees>
+<ows:AccessConstraints>none</ows:AccessConstraints>
+
+NOTE. The two capabilities fields above say the SERVICE is free to call and
+unrestricted to access. They are NOT a licence grant and are not cited by any
+rights decision; the grant is the CC BY 4.0 anchor in the metadata record,
+which additionally makes attribution to "Beeldmateriaal.nl" mandatory.

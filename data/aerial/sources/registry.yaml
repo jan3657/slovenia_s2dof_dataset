@@ -139,6 +139,38 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  nl_beeldmateriaal_ccby40:
+    id: nl_beeldmateriaal_ccby40
+    instrument: Creative Commons Naamsvermelding 4.0 Internationaal (CC BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: nl_beeldmateriaal_ccby40@2026-07-30
+    source_url: https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566
+    text_sha256: 82f9e35ba364983b0648b2db1cb270754b6040884107b81fe9946cfef1b823e7
+    attribution:
+      required: true
+      # The archived ISO 19115 record's own constraint: "Naamsvermelding
+      # verplicht, Beeldmateriaal.nl" anchored to the CC BY 4.0 deed. The
+      # named party is the Beeldmateriaal partnership, NOT PDOK - PDOK is the
+      # distribution platform (ev_nl_pdok_ccby_01).
+      string: "Beeldmateriaal.nl / CC BY 4.0"
+      condition: >
+        The instrument makes attribution MANDATORY ("Naamsvermelding
+        verplicht"). The WMTS capabilities' <ows:Fees>none</ows:Fees> and
+        <ows:AccessConstraints>none</ows:AccessConstraints> say the service is
+        free to call, not that the data is public domain, and are recorded as
+        ev_nl_pdok_keyless_01 on the transport rather than cited under rights.
+    rights:
+      # CC-BY-4.0 evidence from the ISO 19115 record linked by the service's
+      # own MetadataURL. Not the capabilities' Fees/AccessConstraints fields:
+      # "no access conditions" is not a licence.
+      train_research:             {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -390,6 +422,73 @@ sources:
               host_pin: "www.ign.es"
               evidence: [ev_es_pnoa_inband_01]
             raster: {driver: wms_getmap}
+
+  - id: nl_pdok
+    name: PDOK / Samenwerkingsverband Beeldmateriaal - Luchtfoto RGB
+    block: eu_rest
+    countries: [NL]
+    notes: >
+      Keyless WMTS, ~41,500 km2, vintages 2016-2026. Four measured facts.
+      (1) The service publishes a genuine EPSG:28992 (Amersfoort / RD New)
+      TileMatrixSet - 20 levels, TopLeftCorner -285401.92 903401.92, 256 px
+      tiles - alongside EPSG:3857, and every layer links it. This route takes
+      the native RD matrix; taking the Mercator one would resample an
+      already-rendered mosaic a second time for no reason. WmtsTileRaster was
+      Web-Mercator-only until Wave A Task 11 made the tile grid a parameter.
+      (2) The RD matrix has no 0.25 m level: level 13 is 0.42 m and level 14
+      is 0.21 m. Level 14 would interpolate this 0.25 m product UP, so the
+      route pins level 13 and delivers 0.42 m - a real downsample, never an
+      upsample.
+      (3) The route pins the dated 2024_ortho25 layer, not Actueel_ortho25.
+      Actueel is a moving alias whose content changes yearly, which would make
+      both the probe record and the product's acquisition year unreproducible.
+      (4) Licence: the WMTS capabilities declare <ows:Fees>none</ows:Fees> and
+      <ows:AccessConstraints>none</ows:AccessConstraints>, which is NOT a
+      public-domain grant. The ISO 19115 record the capabilities link to makes
+      attribution to Beeldmateriaal.nl mandatory under CC BY 4.0
+      (ev_nl_pdok_ccby_01). Any characterisation of PDOK as CC0-grade is
+      wrong.
+      Bulk file downloads are not offered by PDOK (ev_pdok_nobulk_01), so the
+      rendered tile service is the only programmatic route.
+      The Netherlands has 12 provinces; design §7.2's administrative-region
+      cap (<=20% of the block target) has to be evaluated per province, so
+      AOIs are drawn across four.
+    products:
+      - id: ortho25
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.25, max: 0.25}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The tile service's only advertised format is image/jpeg; the cache
+        # is JPEG at rest, so this is lossy at source, not merely in transit.
+        compression: {codec: jpeg, lossy: true}
+        licence: nl_beeldmateriaal_ccby40@2026-07-30
+        acquisition:
+          level: product
+          precision: year
+          provenance: layer_identifier      # the pinned "2024_ortho25" layer name
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, native EPSG:28992 tile matrix (not Web Mercator)"
+            - "eleven archived vintages 2016-2026 give real temporal spread"
+            - "rendered JPEG tile cache; delivered 0.42 m from a 0.25 m source, never upsampled"
+            - "acquisition is year precision from the pinned layer name, so season is unknown per design §7.4"
+        access_routes:
+          - id: pdok_wmts_rd
+            rendered: true
+            verification: verified_2026-07-30   # measure_nl_pdok.py, run_2026-07-30T09-18-47Z
+            delivered_gsd_m: 0.42
+            preference: 1
+            discovery:
+              driver: ogc_wmts_caps
+              endpoint: "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "service.pdok.nl"
+              evidence: [ev_nl_pdok_keyless_01, ev_pdok_nobulk_01]
+            raster: {driver: wmts_tile, level: 13}
 
 stratification_sources:
   - id: esa_worldcover

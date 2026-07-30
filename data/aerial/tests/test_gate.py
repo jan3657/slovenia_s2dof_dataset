@@ -258,10 +258,10 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     well as through the enumeration: a `pending` route stays unusable however
     good its probe record.
 
-    Re-pointed again by Wave A Task 10: es_pnoa/pnoa_ma/ign_wms is verified
-    against a live probe and joins the list for the same reason. The
-    enumeration grows with every verified route by design - it is the
-    inventory, not the rule."""
+    Re-pointed again by Wave A Task 10 (es_pnoa/pnoa_ma/ign_wms) and Task 11
+    (nl_pdok/ortho25/pdok_wmts_rd), both verified against live probes and
+    joining the list for the same reason. The enumeration grows with every
+    verified route by design - it is the inventory, not the rule."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -275,6 +275,7 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
 
     got = usable_products(reg, store, DEFAULT_USES)
     assert sorted((s.id, p.id) for s, p in got) == [("es_pnoa", "pnoa_ma"),
+                                                    ("nl_pdok", "ortho25"),
                                                     ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 

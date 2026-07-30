@@ -1,0 +1,424 @@
+{
+  "checks": [
+    {
+      "detail": "HTTPS GET to https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities succeeded, 91360 bytes, parsed as WMTS Capabilities",
+      "metrics": {
+        "bytes": 91360,
+        "endpoint": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "WMTS capabilities parsed from https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities; layer '2024_ortho25' links the native EPSG:28992 matrix set (20 levels) and template 'https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.jpeg'. This route rides the service's NATIVE EPSG:28992 (Amersfoort / RD New) tile matrix set, not the EPSG:3857 set published beside it. Measured 2026-07-30, the capabilities declare seven tile matrix sets - EPSG:28992, EPSG:3857, EPSG:4258, EPSG:4326, EPSG:25831, EPSG:25832 and OGC:1.0:GoogleMapsCompatible - and every layer links all seven, so the Web-Mercator-only trap that disqualifies France's data.geopf.fr ortho layers and Luxembourg's wmts1.geoportail.lu does NOT apply here. The RD set has 20 levels, all sharing TopLeftCorner (-285401.92, 903401.92) with 256 px tiles. WmtsTileRaster was Web-Mercator-only until Wave A Task 11 made the tile grid a TileMatrix parameter; the Mercator path is that same code with origin (-ORIGIN, +ORIGIN), and a driver test asserts the two agree, so basemap.at's geometry did not change. This check re-reads the matrix from the LIVE capabilities and fails if it differs from the constants this harness computes tile indices with.",
+      "metrics": {
+        "layers": [
+          "2016_ortho25",
+          "2017_ortho25",
+          "2018_ortho25",
+          "2019_ortho25",
+          "2020_ortho25",
+          "2021_orthoHR",
+          "2022_ortho25",
+          "2022_orthoHR",
+          "2023_ortho25",
+          "2023_orthoHR",
+          "2024_ortho25",
+          "2024_orthoHR",
+          "2025_ortho25",
+          "2025_orthoHR",
+          "2026_orthoHR",
+          "2026_quickorthoHR",
+          "Actueel_ortho25",
+          "Actueel_orthoHR"
+        ],
+        "levels": [
+          "00",
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06",
+          "07",
+          "08",
+          "09",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19"
+        ],
+        "template": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.jpeg",
+        "tile_matrix_sets": [
+          "EPSG:28992",
+          "EPSG:3857",
+          "EPSG:4258",
+          "EPSG:4326",
+          "EPSG:25831",
+          "EPSG:25832",
+          "OGC:1.0:GoogleMapsCompatible"
+        ]
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "live EPSG:28992 level 13: origin (-285401.92, 903401.92), 0.42 m/px, 256 px tiles",
+      "metrics": {
+        "harness": {
+          "crs": "EPSG:28992",
+          "origin": [
+            -285401.92,
+            903401.92
+          ],
+          "resolution": 0.42,
+          "tile_size": 256
+        },
+        "live": {
+          "crs": "EPSG:28992",
+          "origin": [
+            -285401.92,
+            903401.92
+          ],
+          "resolution": 0.42,
+          "tile_size": 256
+        }
+      },
+      "name": "tile_matrix_agreement",
+      "status": "pass"
+    },
+    {
+      "detail": "forest_veluwe: ",
+      "metrics": {
+        "aoi": "forest_veluwe",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "forest_veluwe: [17.649952104015348, 14.001467276304723, 9.626684630806311]",
+      "metrics": {
+        "aoi": "forest_veluwe",
+        "band_mean": [
+          79.1518669128418,
+          96.9474983215332,
+          85.24556732177734
+        ],
+        "band_std": [
+          17.649952104015348,
+          14.001467276304723,
+          9.626684630806311
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "forest_veluwe: 87.11497751871745",
+      "metrics": {
+        "aoi": "forest_veluwe",
+        "dark_fraction": 0.0,
+        "mean": 87.11497751871745,
+        "saturated_fraction": 0.0,
+        "std": 15.95639101309261
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "forest_veluwe: read footprint matched the tile footprint; provenance CRS EPSG:28992 (matches the native EPSG:28992 matrix)",
+      "metrics": {
+        "aoi": "forest_veluwe",
+        "expected_crs": "EPSG:28992",
+        "max_corner_delta_m": 0.0,
+        "provenance_crs": "EPSG:28992"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "north_groningen: ",
+      "metrics": {
+        "aoi": "north_groningen",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          256,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "north_groningen: [38.73201216629571, 35.68322847016951, 34.34414965412607]",
+      "metrics": {
+        "aoi": "north_groningen",
+        "band_mean": [
+          139.18677520751953,
+          141.73180389404297,
+          133.54653930664062
+        ],
+        "band_std": [
+          38.73201216629571,
+          35.68322847016951,
+          34.34414965412607
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "north_groningen: 138.15503946940103",
+      "metrics": {
+        "aoi": "north_groningen",
+        "dark_fraction": 0.0,
+        "mean": 138.15503946940103,
+        "saturated_fraction": 0.0008214314778645834,
+        "std": 36.46038111019622
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "north_groningen: read footprint matched the tile footprint; provenance CRS EPSG:28992 (matches the native EPSG:28992 matrix)",
+      "metrics": {
+        "aoi": "north_groningen",
+        "expected_crs": "EPSG:28992",
+        "max_corner_delta_m": 0.0,
+        "provenance_crs": "EPSG:28992"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "port_rotterdam: ",
+      "metrics": {
+        "aoi": "port_rotterdam",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "port_rotterdam: [41.80996725117576, 33.23174537050042, 28.488664597143213]",
+      "metrics": {
+        "aoi": "port_rotterdam",
+        "band_mean": [
+          112.65655136108398,
+          130.2749252319336,
+          122.89585494995117
+        ],
+        "band_std": [
+          41.80996725117576,
+          33.23174537050042,
+          28.488664597143213
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "port_rotterdam: 121.94244384765625",
+      "metrics": {
+        "aoi": "port_rotterdam",
+        "dark_fraction": 0.0,
+        "mean": 121.94244384765625,
+        "saturated_fraction": 0.00127410888671875,
+        "std": 35.68656754982269
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "port_rotterdam: read footprint matched the tile footprint; provenance CRS EPSG:28992 (matches the native EPSG:28992 matrix)",
+      "metrics": {
+        "aoi": "port_rotterdam",
+        "expected_crs": "EPSG:28992",
+        "max_corner_delta_m": 0.0,
+        "provenance_crs": "EPSG:28992"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_amsterdam: ",
+      "metrics": {
+        "aoi": "urban_amsterdam",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          512,
+          512,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_amsterdam: [42.99591506274413, 36.52133731943938, 31.862388273215046]",
+      "metrics": {
+        "aoi": "urban_amsterdam",
+        "band_mean": [
+          116.80193328857422,
+          132.80467987060547,
+          126.38146209716797
+        ],
+        "band_std": [
+          42.99591506274413,
+          36.52133731943938,
+          31.862388273215046
+        ],
+        "blank_guard_ok": true,
+        "max_band_mean_threshold": 250.0,
+        "min_band_std_threshold": 5.0
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_amsterdam: 125.32935841878255",
+      "metrics": {
+        "aoi": "urban_amsterdam",
+        "dark_fraction": 0.0,
+        "mean": 125.32935841878255,
+        "saturated_fraction": 0.0008672078450520834,
+        "std": 37.97970032559306
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_amsterdam: read footprint matched the tile footprint; provenance CRS EPSG:28992 (matches the native EPSG:28992 matrix)",
+      "metrics": {
+        "aoi": "urban_amsterdam",
+        "expected_crs": "EPSG:28992",
+        "max_corner_delta_m": 0.0,
+        "provenance_crs": "EPSG:28992"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "level 13 of the EPSG:28992 matrix is 0.42 m/px against a 0.25 m native product, so the route downsamples. The RD matrix is a power-of-two ladder from 3440.64 m at level 00, so it has no level at this product's 0.25 m native resolution: level 13 is 0.42 m (scaleDenominator 1500.0) and level 14 is 0.21 m (scaleDenominator 750.0). Level 14 would serve interpolated pixels - 0.21 m of grid from a 0.25 m source - which parent \u00a74 forbids and which is the same 'resampled beyond native zoom' trap recorded for Flanders' WMTS bottom level. This route therefore pins level 13 and declares delivered_gsd_m 0.42: a genuine downsample of a 0.25 m source, coarser than native by design rather than finer by fabrication.",
+      "metrics": {
+        "delivered_gsd_m": 0.42,
+        "level": 13,
+        "level_resolution_m": 0.42,
+        "native_gsd_m": 0.25
+      },
+      "name": "no_upsample",
+      "status": "pass"
+    },
+    {
+      "detail": "single 256x256 tile https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/EPSG:28992/13/4384/4142.jpeg: 8965 bytes in 0.277 s. km2_per_hour uses ONE tile's ground area (0.011561 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 8965,
+        "km2_per_hour": 150.21363851921657,
+        "mb_per_s": 0.03235777475815936,
+        "seconds": 0.2770586069964338,
+        "url": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/2024_ortho25/EPSG:28992/13/4384/4142.jpeg"
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "2ba64d9cb1e13b8f8f34cdc105e2b1715d44560e1b6d10eb800a972b93725a4f"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "service carries no usable date; external date table supplies it The route pins the dated layer '2024_ortho25', not 'Actueel_ortho25'. Actueel is a moving alias: its pixels change when a new national coverage lands, so a probe record taken against it could never be reproduced, the reproducibility check would report a spurious drift, and the product would have no knowable acquisition year at all. Measured 2026-07-30, the service publishes 2016_ortho25 through 2026_orthoHR as separate dated layers, so pinning costs nothing and buys both reproducibility and a real acquisition year. Precision is YEAR - the layer name is the only date this route carries - so per design \u00a77.4 every crop from this source is labelled season 'unknown' rather than assigned a season from a year.",
+      "metrics": {
+        "external_table": true,
+        "layer": "2024_ortho25",
+        "precision": "year"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "This route rides the service's NATIVE EPSG:28992 (Amersfoort / RD New) tile matrix set, not the EPSG:3857 set published beside it. Measured 2026-07-30, the capabilities declare seven tile matrix sets - EPSG:28992, EPSG:3857, EPSG:4258, EPSG:4326, EPSG:25831, EPSG:25832 and OGC:1.0:GoogleMapsCompatible - and every layer links all seven, so the Web-Mercator-only trap that disqualifies France's data.geopf.fr ortho layers and Luxembourg's wmts1.geoportail.lu does NOT apply here. The RD set has 20 levels, all sharing TopLeftCorner (-285401.92, 903401.92) with 256 px tiles. WmtsTileRaster was Web-Mercator-only until Wave A Task 11 made the tile grid a TileMatrix parameter; the Mercator path is that same code with origin (-ORIGIN, +ORIGIN), and a driver test asserts the two agree, so basemap.at's geometry did not change. This check re-reads the matrix from the LIVE capabilities and fails if it differs from the constants this harness computes tile indices with.",
+      "metrics": {
+        "harness": {
+          "crs": "EPSG:28992",
+          "origin": [
+            -285401.92,
+            903401.92
+          ],
+          "resolution": 0.42,
+          "tile_size": 256
+        },
+        "live": {
+          "crs": "EPSG:28992",
+          "origin": [
+            -285401.92,
+            903401.92
+          ],
+          "resolution": 0.42,
+          "tile_size": 256
+        }
+      },
+      "name": "native_matrix_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The RD matrix is a power-of-two ladder from 3440.64 m at level 00, so it has no level at this product's 0.25 m native resolution: level 13 is 0.42 m (scaleDenominator 1500.0) and level 14 is 0.21 m (scaleDenominator 750.0). Level 14 would serve interpolated pixels - 0.21 m of grid from a 0.25 m source - which parent \u00a74 forbids and which is the same 'resampled beyond native zoom' trap recorded for Flanders' WMTS bottom level. This route therefore pins level 13 and declares delivered_gsd_m 0.42: a genuine downsample of a 0.25 m source, coarser than native by design rather than finer by fabrication.",
+      "metrics": {
+        "delivered_gsd_m": 0.42,
+        "level": 13,
+        "native_gsd_m": 0.25
+      },
+      "name": "no_upsample_level_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The route pins the dated layer '2024_ortho25', not 'Actueel_ortho25'. Actueel is a moving alias: its pixels change when a new national coverage lands, so a probe record taken against it could never be reproduced, the reproducibility check would report a spurious drift, and the product would have no knowable acquisition year at all. Measured 2026-07-30, the service publishes 2016_ortho25 through 2026_orthoHR as separate dated layers, so pinning costs nothing and buys both reproducibility and a real acquisition year. Precision is YEAR - the layer name is the only date this route carries - so per design \u00a77.4 every crop from this source is labelled season 'unknown' rather than assigned a season from a year.",
+      "metrics": {
+        "layer": "2024_ortho25"
+      },
+      "name": "vintage_pinning_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "ortho25",
+  "route_id": "pdok_wmts_rd",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-18-47Z",
+  "source_id": "nl_pdok",
+  "started_utc": "2026-07-30T09:18:53Z"
+}
