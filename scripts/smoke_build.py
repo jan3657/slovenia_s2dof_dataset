@@ -618,7 +618,19 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
         hamming, phash_for, png_loader,
     )
 
-    rows = [c for c in candidates if c.qc_status == "pass"]
+    # One row per FILE. The first live run reported a minimum pHash distance of
+    # 0 over 300 pairs, which read as a duplicate the geographic stage had
+    # missed; it was neither. 25 passing rows referred to only 17 files - the
+    # ingest emits some crops twice, and names a PNG after its lattice cell
+    # only, so two vintages of one cell share a path - and all 8 zero-distance
+    # pairs were a file compared with ITSELF. Measuring per row rather than per
+    # file makes the distribution's left tail an artefact of the candidate list.
+    seen: dict[str, object] = {}
+    for c in candidates:
+        if c.qc_status == "pass":
+            seen.setdefault(c.png_path, c)
+    rows = list(seen.values())
+    collapsed = sum(1 for c in candidates if c.qc_status == "pass") - len(rows)
     if len(rows) < 2:
         report["dedup_measurement"] = {"error": f"only {len(rows)} passing crops"}
         return
@@ -626,11 +638,13 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
     hashes, embeds = {}, {}
     for c in rows:
         rgb = loader(c)
-        hashes[c.crop_id] = phash_for(rgb)
-        embeds[c.crop_id] = default_embedding(rgb)
+        # keyed on the PATH, not the crop id: a crop id is unique per lattice
+        # cell, not per file, so keying on it silently drops crops
+        hashes[c.png_path] = phash_for(rgb)
+        embeds[c.png_path] = default_embedding(rgb)
 
-    ids = [c.crop_id for c in rows]
-    by_id = {c.crop_id: c for c in rows}
+    ids = [c.png_path for c in rows]
+    by_id = {c.png_path: c for c in rows}
     ham, cos_same_source, cos_cross_source = [], [], []
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
@@ -653,6 +667,8 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
 
     report["dedup_measurement"] = {
         "crops_compared": len(rows),
+        # rows that named a file another row had already named; not pairs
+        "duplicate_rows_collapsed": collapsed,
         "phash_hamming": q(ham, "pairwise pHash Hamming distance, all pairs"),
         "phash_threshold": PHASH_MAX_DISTANCE,
         "phash_pairs_at_or_below_threshold": int(
