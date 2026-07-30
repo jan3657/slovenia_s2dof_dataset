@@ -317,6 +317,64 @@ def test_the_orthorectification_check_reads_the_native_window_not_the_crop_size(
     assert check_orthorectification(half_metre, bbox).status == "pass"
 
 
+def test_a_tile_grid_mosaic_that_contains_the_crop_is_not_an_ortho_error():
+    """The negative measured on real crops. On the first live run this check
+    rejected ALL 16 nl_pdok crops, with corner displacements of 34.2 to 105.9
+    m - a source rejected wholesale, which is nearly always the check being
+    wrong rather than the source being wholly defective.
+
+    It was. The PDOK route is WMTS (`drivers/raster/wmts_tile.py`), which can
+    only fetch WHOLE TILES, so its native window is the tile MOSAIC that
+    covers the request and its transform is that mosaic's origin. The crop is
+    then cut out of the mosaic by ground coordinates. Measured on
+    ortho25__epsg28992__182_447: 2816 px at 0.42 m = 1182.72 m of mosaic
+    delivered for a 1024 m crop, the crop sitting 79.68 m inside it. The
+    requested ground arrived in full every time; what the check measured was
+    tile-grid padding.
+
+    The auditable question is not "is the delivered extent equal to the
+    request" - only a route that happens to read native pixel windows can
+    satisfy that - but "did the source deliver all the ground the crop asked
+    for". Measured shortfall on all 162 real crops: 0.10 m worst case
+    (us_naip, a 0.6 m window snapped to whole native pixels), against a 1.0 m
+    tolerance - a 10x margin. The nl_pdok mosaics have a shortfall of -1.6 to
+    -68.2 m, i.e. that much ground to spare on their tightest side.
+    """
+    bbox = (121_856.0, 486_400.0, 122_880.0, 487_424.0)
+    pdok = _prov(transform=(0.42, 0.0, 121_776.32, 0.0, -0.42, 487_514.56),
+                 window=(0, 0, 2816, 2816))
+    r = check_orthorectification(pdok, bbox)
+    assert r.status == "pass"
+    assert r.metrics["max_corner_delta_m"] > 34.0     # still reported, honestly
+    assert r.metrics["ground_shortfall_m"] < 0.0      # and it is padding, not loss
+
+
+def test_a_native_window_snapped_to_whole_pixels_is_not_an_ortho_error():
+    """us_naip reads a 0.6 m COG window snapped to whole native pixels, so the
+    delivered extent misses the requested one by up to 0.10 m - measured on all
+    74 real NAIP crops, max 0.10 m. That is a sixth of a native pixel and must
+    stay well inside tolerance."""
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    snapped = _prov(transform=(0.6, 0.0, 460_800.1, 0.0, -0.6, 101_375.9),
+                    window=(0, 0, 1707, 1707))
+    r = check_orthorectification(snapped, bbox)
+    assert r.status == "pass"
+    assert 0.0 < r.metrics["ground_shortfall_m"] <= 0.2
+
+
+def test_a_read_that_misses_the_requested_ground_is_still_an_ortho_error():
+    """The positive that keeps the check discriminating: a mosaic that is
+    displaced far enough to leave part of the crop uncovered fails, however
+    large the mosaic is."""
+    bbox = (121_856.0, 486_400.0, 122_880.0, 487_424.0)
+    displaced = _prov(transform=(0.42, 0.0, 121_776.32 + 200.0, 0.0, -0.42,
+                                 487_514.56),
+                      window=(0, 0, 2816, 2816))
+    r = check_orthorectification(displaced, bbox)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["ground_shortfall_m"] > 100.0
+
+
 # ── pixel-artefact checks ─────────────────────────────────────────────────────
 import io  # noqa: E402
 
@@ -325,7 +383,7 @@ from PIL import Image  # noqa: E402
 from data.aerial.corpus.qc import (  # noqa: E402
     MAX_BLOCKINESS, MAX_CLOUD_FRACTION, QcResult, check_cloud, check_haze,
     check_mosaic_seam, check_severe_compression, check_shadow,
-    check_sharpening_halo, quality_score, run_qc,
+    measure_sharpening_halo, quality_score, run_qc,
 )
 
 
@@ -412,21 +470,14 @@ def test_heavy_jpeg_blocking_is_rejected():
     assert r.status == "fail" and r.name == "severe_compression"
 
 
-def test_a_clean_step_edge_is_not_a_sharpening_halo():
-    img = _photo()
-    img[:, N // 2:] = np.clip(img[:, N // 2:].astype(np.int32) + 90,
-                              0, 255).astype(np.uint8)
-    assert check_sharpening_halo(img, _all_valid()).status == "pass"
-
-
-def test_unsharp_ringing_is_a_sharpening_halo():
-    from scipy.ndimage import gaussian_filter
-    base = _photo().astype(np.float64)
-    base[:, N // 2:, :] += 90.0
-    sharp = base + 2.5 * (base - gaussian_filter(base, sigma=(2.0, 2.0, 0.0)))
-    img = np.clip(sharp, 0, 255).astype(np.uint8)
-    r = check_sharpening_halo(img, _all_valid())
-    assert r.status == "fail" and r.name == "sharpening_halo"
+def test_the_halo_statistic_is_reported_but_never_rejects():
+    """Demoted on real-crop evidence, see the QC_GAPS entry and the two tests
+    below. It is a measurement, so it returns metrics rather than a verdict,
+    and `sharpening_halo` is not a reason any check can emit."""
+    m = measure_sharpening_halo(_photo(), _all_valid())
+    assert set(m) == {"halo_ratio", "mean_gradient"}
+    assert 0.0 <= m["halo_ratio"] <= 1.0
+    assert "sharpening_halo" not in QC_REASONS
 
 
 # ── the whole suite ───────────────────────────────────────────────────────────
@@ -486,14 +537,25 @@ def test_quality_score_is_penalised_by_every_artefact_metric():
     clean = {"cloud_fraction": 0.0, "black_point_dn": 20.0, "blockiness": 1.0,
              "halo_ratio": 0.0, "mean_gradient": 24.0}
     for key, worse in (("cloud_fraction", 0.05), ("black_point_dn", 140.0),
-                       ("blockiness", MAX_BLOCKINESS), ("halo_ratio", 1.0)):
+                       ("blockiness", MAX_BLOCKINESS)):
         assert quality_score({**clean, key: worse}, valid_fraction=1.0) < \
             quality_score(clean, valid_fraction=1.0)
 
 
+def test_quality_score_no_longer_penalises_the_halo_statistic():
+    """halo_ratio measures scene detail (+0.665 against mean_gradient on real
+    crops), so a `1 - halo` term ranked woodland above town centres - the
+    exact inverse of what the detail term is there to do, and of what the
+    corpus is for. The term is gone; the metric is still recorded."""
+    clean = {"cloud_fraction": 0.0, "black_point_dn": 20.0, "blockiness": 1.0,
+             "mean_gradient": 24.0}
+    assert quality_score({**clean, "halo_ratio": 0.66}, 1.0) == \
+        quality_score({**clean, "halo_ratio": 0.0}, 1.0)
+
+
 # ── the negatives that fix the artefact thresholds ────────────────────────────
 from data.aerial.corpus.qc import (  # noqa: E402
-    MAX_HALO_RATIO, MAX_SHADOW_FRACTION, QC_GAPS as _QC_GAPS,
+    MAX_SHADOW_FRACTION, QC_GAPS as _QC_GAPS,
 )
 
 
@@ -558,6 +620,81 @@ def test_a_seam_away_from_the_frame_centre_is_caught():
     assert r.status == "fail"
 
 
+# ── the negatives measured on real orthophoto crops ───────────────────────────
+# The 162 crops of the first live pipeline run (data/aerial/corpus_smoke, 1024
+# px at 1.0 m, six sources) are the first REAL imagery these checks ever saw.
+# The fixtures below reproduce the measured statistics; the crops themselves
+# are not in the repo, so the numbers are embedded and cited.
+def test_a_nodata_band_where_the_lattice_overruns_the_tile_is_not_a_seam():
+    """The negative measured on real crops. On the live run `mosaic_seam`
+    rejected 11 crops - 6 us_naip, 3 de_niedersachsen, 2 nz_linz - and EVERY
+    ONE of them carried a nodata band along one frame edge, where the crop
+    lattice overran the source tile (invalid fraction 4.7% to 9.4%). Zero of
+    the 121 crops with 100% valid coverage registered a seam - 64 NAIP crops
+    among them - which refutes the standing suspicion that section-line field
+    boundaries in the NAIP block read as seams: they do not.
+
+    The step being measured was the imagery/nodata boundary. That is
+    `check_missing_pixels` and `check_source_border`'s business - both of them
+    already rejected all 11 - so the seam check was contributing a reason that
+    was not true, which design §5 invariant 5 exists to prevent. It must read
+    the valid mask it is handed.
+    """
+    img = _photo(1024)
+    valid = _all_valid(1024)
+    img[:, 976:, :] = 0                # nodata fill, as the sources deliver it
+    valid[:, 976:] = False             # 4.7% invalid: the measured NAIP case
+    r = check_mosaic_seam(img, valid)
+    assert r.status == "pass"
+    assert r.metrics["seam_count"] == 0
+
+
+def test_the_border_check_is_kept_because_real_crops_put_nodata_below_2_percent():
+    """The POSITIVE measured on real crops - the reason `source_border` is
+    kept exactly as it is while three sibling checks were changed.
+
+    It rejected 23 real crops (15 us_naip, 6 de_niedersachsen, 2 nz_linz).
+    Every one of them has an outermost frame line that is 100% invalid: not a
+    marginal call, and not a tonal judgement. They are crop cells whose
+    lattice overran the edge of the source tile.
+
+    Six of the 23 - measured at 0.2%, 0.8%, 0.8%, 1.2%, 1.6% and 1.6% invalid
+    - sit BELOW the 2% `check_missing_pixels` tolerates, so without this check
+    they would ship with a nodata strip down one side. The narrowest, at
+    naip_pc__epsg26911__460_5151, is a 2-pixel column: 0.2% of the frame,
+    edge-line fraction 1.0. That is a 10x margin below the coverage floor and
+    the entire reason the outermost-line statistic exists alongside the ring
+    one. Not a threshold problem - a lattice/coverage one, and outside qc.py.
+
+    Zero measured false positives: flat_edge_rows was 0 on all 121 crops with
+    100% valid coverage, so the burned-in-border branch - the one at risk from
+    calm water or unbroken snow quantising to constant lines - never fired on
+    real imagery at all. All 23 rejections come from the edge-line test.
+    """
+    valid = _all_valid(1024)
+    valid[:, -2:] = False                  # the measured 2-px NAIP collar
+    img = _photo(1024)
+    img[:, -2:, :] = 0
+    r = check_source_border(img, valid)
+    assert r.status == "fail" and r.name == "source_border"
+    assert r.metrics["edge_line_invalid_fraction"] == 1.0
+    # below what coverage alone would ever catch
+    assert 1.0 - valid.mean() < MAX_INVALID_FRACTION
+    assert check_missing_pixels(valid).status == "pass"
+
+
+def test_a_real_seam_is_still_caught_when_part_of_the_frame_is_nodata():
+    """Masking must not become a way to hide a seam: a genuine 25 DN step
+    inside the valid area is still a seam when a nodata band sits elsewhere."""
+    img = _photo(1024).astype(np.int32)
+    img[:, 512:976, :] += 25
+    img[:, 976:, :] = 0
+    valid = _all_valid(1024)
+    valid[:, 976:] = False
+    r = check_mosaic_seam(np.clip(img, 0, 255).astype(np.uint8), valid)
+    assert r.status == "fail" and r.metrics["seam_count"] >= 1
+
+
 def test_ordinary_jpeg_delivery_is_not_severe_compression():
     """The negative that fixes MAX_BLOCKINESS. Orthophoto services routinely
     deliver q75-q90; the plan's 1.6 rejected everything below about q85, which
@@ -574,37 +711,51 @@ def test_visibly_blocky_jpeg_is_still_severe_compression():
         assert r.status == "fail", f"q{quality} read as acceptable"
 
 
-def test_a_mild_unsharp_mask_is_not_rejected_as_ringing():
-    """The negative that fixes MAX_HALO_RATIO, together with the one below.
-    Almost all delivered orthophotography carries some sharpening."""
+def test_the_halo_statistic_measures_scene_detail_not_sharpening():
+    """The measurement that RETIRED the sharpening_halo threshold.
+
+    On the 162 real crops of the first live run, halo_ratio is unimodal and
+    continuous - min 0.025, p5 0.304, median 0.540, p95 0.639, max 0.661 - and
+    correlates +0.665 with mean_gradient. 83% of real orthophoto crops sat
+    above the 0.45 threshold, so the check rejected 172 of 212 candidates,
+    including every es_pnoa crop and 33 of 34 si_dof. Opened by eye, the
+    highest-scoring crops are dense town centres with no visible ringing and
+    the lowest are woodland: the statistic ranks CONTENT, not processing.
+
+    The decisive control: unsharp-masking the real crops moves halo_ratio by
+    at most +0.158 (x1.0, over nine crops spanning the range), while the
+    between-scene spread on UNSHARPENED real imagery is 0.636. A featureless
+    NAIP crop sharpened x2.5 - a gross, obvious halo - measures 0.070, an
+    order of magnitude below an untouched Spanish town centre at 0.661.
+
+    This test reproduces that inversion synthetically so it cannot regress:
+    a smooth frame with a violent unsharp mask on it must still score below a
+    merely detailed frame with none. No threshold on this statistic can
+    separate the two populations, so there is no threshold - only a reported
+    number and a QC_GAPS entry.
+    """
     from scipy.ndimage import gaussian_filter
     base = _photo().astype(np.float64)
-    base[:, N // 2:, :] += 90.0
-    mild = base + 0.5 * (base - gaussian_filter(base, sigma=(2.0, 2.0, 0.0)))
-    r = check_sharpening_halo(np.clip(mild, 0, 255).astype(np.uint8), _all_valid())
-    assert r.status == "pass"
-    assert r.metrics["halo_ratio"] < MAX_HALO_RATIO
-
-
-def test_pixel_scale_detail_is_not_rejected_as_ringing():
-    """High-frequency content and unsharp ringing are the same kind of energy.
-    The plan's 0.25 threshold sat BELOW this frame's measured 0.310, so a
-    merely detailed crop would have been rejected as sharpened."""
+    violently_sharpened = np.clip(
+        base + 2.5 * (base - gaussian_filter(base, sigma=(2.0, 2.0, 0.0))),
+        0, 255).astype(np.uint8)
     rng = np.random.default_rng(2)
-    img = np.clip(_photo().astype(np.int32)
-                  + rng.integers(0, 60, (N, N, 1)), 0, 255).astype(np.uint8)
-    r = check_sharpening_halo(img, _all_valid())
-    assert r.status == "pass"
-    assert r.metrics["halo_ratio"] > 0.25
+    merely_detailed = np.clip(_photo().astype(np.int32)
+                              + rng.integers(0, 60, (N, N, 1)), 0, 255).astype(np.uint8)
+
+    sharpened = measure_sharpening_halo(violently_sharpened, _all_valid())
+    detailed = measure_sharpening_halo(merely_detailed, _all_valid())
+    assert sharpened["halo_ratio"] < detailed["halo_ratio"]
+    assert detailed["mean_gradient"] > sharpened["mean_gradient"]
 
 
-def test_dense_hard_edged_structure_is_not_rejected_as_ringing():
-    img = _photo().astype(np.float64)
-    for k in range(0, N, 16):
-        img[:, k:k + 6, :] += 60.0
-    r = check_sharpening_halo(np.clip(img, 0, 255).astype(np.uint8), _all_valid())
-    assert r.status == "pass"
-    assert r.metrics["mean_gradient"] > 24.0
+def test_the_sharpening_halo_gap_carries_the_numbers_it_was_retired_on():
+    """A demotion with no stated measurement is indistinguishable from giving
+    up on a check, which is the failure mode this module exists to avoid."""
+    joined = " ".join(_QC_GAPS).lower()
+    assert "sharpening halo" in joined
+    assert "0.661" in joined and "0.025" in joined      # the real range
+    assert "162" in joined                              # the population it came from
 
 
 def test_every_artefact_check_declares_the_limit_it_was_measured_to_have():

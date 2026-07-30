@@ -20,6 +20,21 @@ closest measured pair and the overlap is written into `QC_GAPS` with its
 numbers. A threshold with no stated margin is the defect this module is most
 at risk of, and it has bitten this project three times.
 
+Where the two populations do not EXIST - where every real crop scores
+"positive" and the statistic is measuring something ubiquitous and harmless -
+there is no threshold at all. The number is still measured and recorded, and
+the reason it cannot be a gate is written into `QC_GAPS`. That is what
+happened to `sharpening_halo` when it first met real imagery: see
+`measure_sharpening_halo`. Tuning a threshold until crops pass is forbidden
+on this project; retiring a gate that measurably separates nothing, in the
+open and with its numbers, is not the same act.
+
+Every threshold here was originally set on SYNTHETIC rasters. The 162 crops
+of the first live run (data/aerial/corpus_smoke, six sources, 1024 px at
+1.0 m) are the first real orthophoto imagery they have seen, and where a
+constant or a statistic carries a "measured on real crops" note below, that
+is the population meant.
+
 WHAT THESE CHECKS DO NOT COVER (declared, not hidden - see `QC_GAPS`):
 
   * WATERMARKS / LABELS / OVERLAYS. Parent §9 lists them; no reliable detector
@@ -31,9 +46,13 @@ WHAT THESE CHECKS DO NOT COVER (declared, not hidden - see `QC_GAPS`):
     this does not block the pilot - but it does block ever admitting a
     rendered route on QC evidence alone. There is deliberately no check here
     that pretends otherwise.
-  * ORTHORECTIFICATION, fully. `check_orthorectification` measures
-    georeferencing displacement, which is the auditable part. Building lean
-    and seam smear need a reference image and are not detected.
+  * ORTHORECTIFICATION, fully. `check_orthorectification` measures the
+    georeferencing SHORTFALL - ground the crop asked for that the source did
+    not deliver - which is the auditable part. Excess ground (a WMTS tile
+    mosaic, a snapped COG window) is not an error and is not counted.
+    Building lean and seam smear need a reference image and are not detected.
+  * SHARPENING HALOS. Measured, never rejected. The statistic has no second
+    population in real orthophotography - see `measure_sharpening_halo`.
 
 Coverage is checked far more tightly here than `grid.resample`'s
 `MIN_VALID_FRACTION` (0.5) floor: that floor is what stops a resample from
@@ -42,6 +61,7 @@ between the two is asserted by test, not left to comment.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -52,7 +72,7 @@ from data.aerial.types import Provenance
 
 QC_REASONS = (
     "missing_pixels", "source_border", "cloud", "shadow", "haze", "mosaic_seam",
-    "severe_compression", "sharpening_halo", "false_colour", "colour_failure",
+    "severe_compression", "false_colour", "colour_failure",
     "oblique_imagery", "orthorectification_error",
 )
 
@@ -62,9 +82,14 @@ QC_GAPS = (
     "data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. "
     "Wave A uses only unrendered native routes, where the failure mode does not "
     "arise. No QC check depends on it.",
-    "orthorectification errors (parent §9): only georeferencing displacement is "
-    "measured. Building lean and mosaic smear require a reference image and are "
-    "not detected.",
+    "orthorectification errors (parent §9): only the georeferencing SHORTFALL is "
+    "measured - ground the crop asked for that the source did not deliver. A route "
+    "that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a "
+    "superset, and that excess is invisible to this check by design; measured on "
+    "real crops it runs to 68 m for nl_pdok. So a source whose transform is "
+    "internally consistent but globally WRONG - every tile shifted the same way - "
+    "is not detected here, only at probe time. Building lean and mosaic smear "
+    "require a reference image and are not detected at all.",
     "false colour over unvegetated ground: check_false_colour separates CIR from "
     "RGB by the red/green correlation, which collapses only where near-infrared "
     "disagrees with visible red - i.e. over vegetation. Measured: mixing NIR "
@@ -101,9 +126,11 @@ QC_GAPS = (
     "real content, ~5 DN. A diagonal seam is not detected at all. In the other "
     "direction, a genuine land-cover boundary that splits the crop into two large "
     "regions of different tone is INDISTINGUISHABLE from a seam by tone alone and "
-    "will be rejected - relevant to the NAIP block, where section-line field "
-    "boundaries are axis-aligned. Over-rejection is the safer error here (the pool "
-    "is over-built 1.7x) but it is an error.",
+    "would be rejected. That was expected to bite the NAIP block, whose section-line "
+    "field boundaries are axis-aligned; measured on 162 real crops it does not - the "
+    "seam count is 0 on every one of them, all 74 NAIP crops included. The check "
+    "therefore has NO measured positive on real imagery, so its sensitivity is still "
+    "known only from synthetic seams.",
     "severe compression is detected only where the JPEG 8-pixel grid survives into "
     "the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), "
     "downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). "
@@ -112,11 +139,23 @@ QC_GAPS = (
     "source. Compression is properly a ROUTE property, established by "
     "probe.checks.check_overview_fidelity's PSNR classification; this check is a "
     "per-crop backstop for the aligned case, not the primary guard.",
-    "sharpening halos cannot be separated from genuine pixel-scale detail in "
-    "principle - both are high-frequency energy the local median rejects. The "
-    "threshold admits a mild unsharp mask (measured 0.226) and a frame of "
-    "pixel-scale noise (0.310) so that detailed urban content is not thrown away, "
-    "and catches only obvious ringing (0.83+).",
+    "sharpening halos (parent §9): NOT REJECTED, only measured. halo_ratio is "
+    "reported per crop and nothing is refused on it. Measured on 162 real crops "
+    "from six sources (first live run, 2026-07-30) the statistic is unimodal and "
+    "continuous - min 0.025, p5 0.304, median 0.540, p95 0.639, max 0.661 - and "
+    "correlates +0.665 with mean_gradient: it ranks scene CONTENT, not provider "
+    "processing. The retired 0.45 threshold rejected 83% of real orthophoto "
+    "imagery, including 16/16 es_pnoa and 33/34 si_dof; opened by eye the "
+    "highest-scoring crops are dense town centres with no visible ringing and the "
+    "lowest are woodland. The control settles it: unsharp-masking real crops moves "
+    "halo_ratio by at most +0.158, against a between-scene spread of 0.636 on "
+    "untouched imagery, so a featureless crop sharpened x2.5 measures 0.070 while "
+    "an untouched town measures 0.661. No threshold on this statistic can separate "
+    "sharpened from unsharpened real orthophotography, and provider sharpening is "
+    "in any case normal delivery rather than the artefact parent §9 means. A "
+    "detector would have to normalise the overshoot against the scene's own "
+    "gradient distribution; none has been built, and there is no real positive in "
+    "the pool to calibrate one against.",
 )
 
 # Parent §9 rejects missing pixels outright; 2% absorbs mask speckle at a
@@ -137,6 +176,20 @@ BORDER_RING_PX = 8
 # border. The ring test is kept for the diffuse case (nodata spread over the
 # whole collar rather than sitting on the outermost lines), where it fires at
 # 25% against ~2% for uniform speckle.
+#
+# MEASURED ON REAL IMAGERY (162 crops, first live run): this is the one check
+# of the four exercised on real data that needed NO change. It rejected 23
+# crops, and all 23 have an outermost frame line that is 100% invalid - the
+# crop lattice cell overran the source tile - so there is no marginal call
+# anywhere in the population. Six of them are at 0.2%, 0.8%, 0.8%, 1.2%, 1.6%
+# and 1.6% invalid, i.e. BELOW what check_missing_pixels tolerates, so this
+# check is the only thing standing between them and shipping with a nodata
+# strip; the narrowest is a 2-pixel column. Zero false positives: all 121
+# crops with 100% valid coverage measured flat_edge_rows 0, so the branch most
+# at risk of one - calm water or unbroken snow quantising to constant lines,
+# declared in QC_GAPS - never fired on real imagery. The over-rejection the
+# live run showed for us_naip (15/119) is a lattice/coverage problem, not a
+# threshold one, and it is not fixable here.
 MAX_EDGE_LINE_INVALID_FRACTION = 0.5
 MAX_BORDER_RING_INVALID_FRACTION = 0.25
 # A burned-in border is fully "valid" and so invisible to the mask; what gives
@@ -186,6 +239,16 @@ MAX_BAND_SATURATED_FRACTION = 0.35
 MAX_COLOUR_CAST = 0.45
 
 # Same tolerance as probe.checks.check_georeferencing: one target pixel.
+# Measured on the 162 real crops of the first live run, worst SHORTFALL - the
+# ground the crop asked for and the source did not deliver - per source:
+#   si_dof / es_pnoa / de_niedersachsen / nz_linz  0.00 m (exact native window)
+#   us_naip                                        0.10 m (0.6 m COG window
+#                                                   snapped to whole pixels)
+#   nl_pdok                                       -1.60 m (worst case; the WMTS
+#                                                   tile mosaic has 1.6 to 68.2 m
+#                                                   of ground to spare)
+# 1.0 m therefore sits 10x above the worst real shortfall, and a mosaic
+# displaced far enough to uncover the crop still fails by the full displacement.
 ORTHO_TOL_M = 1.0
 
 # Product geometries that parent §9's "oblique imagery" rejection admits.
@@ -326,21 +389,34 @@ def check_oblique(geometry: str) -> CheckResult:
 def check_orthorectification(provenance: Provenance,
                              bbox: tuple[float, float, float, float], *,
                              tol_m: float = ORTHO_TOL_M) -> CheckResult:
-    """Displacement between the ground the crop asked for and the ground the
-    source actually delivered. Same arithmetic as
-    `probe.checks.check_georeferencing`, applied per crop: the transform and
-    the window are both NATIVE, so a 0.5 m source reading a 2048 px window
-    lands on the same 1024 m of ground as a 1.0 m source reading 1024 px."""
+    """Ground the crop asked for that the source did not deliver. The
+    transform and the window are both NATIVE, so a 0.5 m source reading a 2048
+    px window lands on the same 1024 m of ground as a 1.0 m source reading
+    1024 px.
+
+    The statistic is the SHORTFALL - how far the requested rectangle sticks
+    out past the delivered one on its worst side - not the corner
+    displacement. A route that cannot read an arbitrary native window
+    delivers a superset and the crop is cut from it by ground coordinates:
+    WMTS fetches whole tiles, a COG window snaps to whole native pixels.
+    Excess is tile-grid padding and costs the crop nothing; shortfall is
+    ground the crop will never have. Corner displacement conflates the two
+    and, measured on the first live run, rejected all 16 nl_pdok crops for
+    34-106 m of padding around ground that was delivered in full.
+    """
     a, _, c, _, e, f = provenance.transform
     _, _, w, h = provenance.native_window
     got = (c, f + e * h, c + a * w, f)
+    gx0, gy0, gx1, gy1 = got
+    ex0, ey0, ex1, ey1 = bbox
+    shortfall = max(gx0 - ex0, gy0 - ey0, ex1 - gx1, ey1 - gy1)
     delta = max(abs(g - r) for g, r in zip(got, bbox))
-    metrics = {"max_corner_delta_m": delta, "got_bbox": list(got),
-               "expected_bbox": list(bbox)}
-    if delta > tol_m:
+    metrics = {"max_corner_delta_m": delta, "ground_shortfall_m": shortfall,
+               "got_bbox": list(got), "expected_bbox": list(bbox)}
+    if shortfall > tol_m:
         return CheckResult("orthorectification_error", "fail",
-                           f"corner displacement {delta:.3f} m exceeds {tol_m} m",
-                           metrics)
+                           f"the source delivered {shortfall:.3f} m less ground "
+                           f"than the crop asked for, exceeding {tol_m} m", metrics)
     return CheckResult("orthorectification_error", "pass", metrics=metrics)
 
 
@@ -404,6 +480,18 @@ SEAM_EDGE_MARGIN_PX = 2
 # The ~5 DN gap between a 25 DN seam and its measured 20 DN is the residual
 # tonal asymmetry between two halves of real content; it is the noise floor of
 # this statistic and it sets the ~20 DN detection floor declared in QC_GAPS.
+#
+# MEASURED ON REAL IMAGERY (162 crops, first live run, 2026-07-30): with
+# invalid pixels excluded, the seam count is 0 on all 162 - including all 74
+# us_naip crops (64 of them at 100% valid coverage), whose section-line field
+# boundaries were suspected of reading as seams. They do not; that suspicion
+# is refuted. Before the mask was
+# honoured the check fired on 11 crops, every one of them at an imagery/nodata
+# boundary, and every one of them already rejected by missing_pixels or
+# source_border. Real orthophoto mosaics are tone-balanced, so this check has
+# no measured positives on real data either; its calibration therefore still
+# rests on the synthetic seams above, and the pool cannot yet say what a real
+# seam scores.
 SEAM_MIN_SIDE_PX = 32
 
 # Blockiness is a continuum in JPEG quality, not two populations, so this is a
@@ -417,17 +505,27 @@ SEAM_MIN_SIDE_PX = 32
 MAX_BLOCKINESS = 2.5
 JPEG_BLOCK_PX = 8
 
-# Unsharp ringing. Measured fraction of edge pixels overshooting local
-# structure by more than 20 DN:
-#   clean frame 0.000, clean step edge 0.000, dense hard-edged buildings 0.000,
-#   mild unsharp mask (x0.5) 0.226, pixel-scale white noise 0.310
-#   | unsharp x1.0 0.832, unsharp x2.5 1.000
-# 0.45 sits 1.45x above the worst legitimate frame and 1.85x below the weakest
-# genuine halo. The plan's 0.25 was 10% away from a mild sharpen and BELOW a
-# merely noisy frame, so it would have rejected high-frequency content as
-# ringing.
+# Unsharp ringing: REPORTED, NEVER REJECTED. There is no MAX_HALO_RATIO any
+# more, because the statistic does not have two populations to put a threshold
+# between. Measured on 162 real crops (first live run, 2026-07-30):
+#   min 0.025 | p5 0.304 | median 0.540 | p95 0.639 | max 0.661
+#   per source, worst: es_pnoa 0.661, us_naip 0.658, si_dof 0.650,
+#                      de_niedersachsen 0.632, nl_pdok 0.594, nz_linz 0.500
+#   correlation with mean_gradient +0.665
+# and the control that decides it - unsharp-masking the same real crops:
+#   featureless NAIP  0.025 -> x1.0 0.044 -> x2.5 0.070
+#   Dutch suburb      0.173 -> x1.0 0.329 -> x2.5 0.502
+#   Spanish town      0.661 -> x1.0 0.779 -> x2.5 0.842
+# A full unsharp mask moves the number by at most +0.158; scene content moves
+# it by 0.636. So an obviously ringing crop can score an order of magnitude
+# BELOW an untouched one, and any threshold sorts by how built-up the scene is
+# - which is the opposite of what this corpus wants. The old 0.45 rejected
+# 83% of real orthophoto imagery on exactly that basis.
+#
+# Retiring the threshold does not retire the number: halo_ratio and
+# mean_gradient are still measured and still recorded on every crop, so the
+# evidence to revisit this is being collected. The gap is declared in QC_GAPS.
 HALO_OVERSHOOT_DN = 20.0
-MAX_HALO_RATIO = 0.45
 HALO_EDGE_QUANTILE = 0.99
 HALO_MEDIAN_SIZE = 9
 
@@ -499,34 +597,52 @@ def _half_step(lum: np.ndarray, axis: int, index: int) -> float:
     a half-frame, which is what separates a seam from a linear ground feature
     running parallel to the frame. Returns 0 for a boundary too close to the
     edge to have two sides worth comparing - edge artefacts are
-    `check_source_border`'s business."""
+    `check_source_border`'s business - and for a side with no valid pixels
+    left to take a median over."""
     lo = np.take(lum, range(0, index + 1), axis=axis)
     hi = np.take(lum, range(index + 1, lum.shape[axis]), axis=axis)
     if lo.shape[axis] < SEAM_MIN_SIDE_PX or hi.shape[axis] < SEAM_MIN_SIDE_PX:
         return 0.0
-    return float(np.median(hi) - np.median(lo))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # all-NaN side
+        a, b = float(np.nanmedian(hi)), float(np.nanmedian(lo))
+    if not (np.isfinite(a) and np.isfinite(b)):
+        return 0.0
+    return a - b
 
 
-def _seam_count(lum: np.ndarray, axis: int) -> int:
+def _seam_count(lum: np.ndarray, valid: np.ndarray, axis: int) -> int:
     """Boundaries where the tonal step is large, consistent along the whole
     frame, AND survives as a shift in the median tone of the two half-frames
     either side. A natural feature rarely runs the full 1024 px with one sign,
-    and a narrow one cannot move a half-frame median."""
-    d = np.diff(lum, axis=axis)
+    and a narrow one cannot move a half-frame median.
+
+    Invalid pixels are excluded, not read as tone. A nodata fill is a
+    perfectly axis-aligned, perfectly sign-consistent, ~100 DN step against
+    real content, so a crop whose lattice cell overran the source tile
+    otherwise reads as a textbook seam - which is what happened to all 11
+    real crops this check rejected on the first live run."""
+    lm = np.where(valid, lum, np.nan)
+    d = np.diff(lm, axis=axis)
     other = 1 - axis
-    med = np.median(d, axis=other)
-    consistency = np.mean(np.sign(d) == np.expand_dims(np.sign(med), axis=other),
-                          axis=other)
-    hit = (np.abs(med) >= SEAM_MEDIAN_STEP_DN) & (consistency >= SEAM_CONSISTENCY)
+    finite = np.isfinite(d)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # all-NaN line
+        med = np.nanmedian(d, axis=other)
+    n = finite.sum(axis=other)
+    agree = (np.sign(d) == np.expand_dims(np.sign(med), axis=other)) & finite
+    consistency = np.where(n > 0, agree.sum(axis=other) / np.maximum(n, 1), 0.0)
+    hit = (np.isfinite(med) & (np.abs(np.nan_to_num(med)) >= SEAM_MEDIAN_STEP_DN)
+           & (consistency >= SEAM_CONSISTENCY))
     hit[:SEAM_EDGE_MARGIN_PX] = False
     hit[-SEAM_EDGE_MARGIN_PX:] = False
     return int(sum(1 for i in np.flatnonzero(hit)
-                   if abs(_half_step(lum, axis, int(i))) >= SEAM_MEDIAN_STEP_DN))
+                   if abs(_half_step(lm, axis, int(i))) >= SEAM_MEDIAN_STEP_DN))
 
 
 def check_mosaic_seam(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
     lum = luma(rgb)
-    count = _seam_count(lum, axis=1) + _seam_count(lum, axis=0)
+    count = _seam_count(lum, valid, axis=1) + _seam_count(lum, valid, axis=0)
     metrics = {"seam_count": count}
     if count > 0:
         return CheckResult("mosaic_seam", "fail",
@@ -557,10 +673,14 @@ def check_severe_compression(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
     return CheckResult("severe_compression", "pass", metrics=metrics)
 
 
-def check_sharpening_halo(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
-    """Unsharp ringing: values that a median filter removes because they lie
-    outside the local structure. A clean step edge survives a median filter
-    unchanged; an overshoot ring does not."""
+def measure_sharpening_halo(rgb: np.ndarray, valid: np.ndarray) -> dict:
+    """Fraction of the strongest-gradient pixels whose value a local median
+    rejects, plus the mean gradient. A MEASUREMENT, not a check: it is
+    reported on every crop and no crop is refused on it. See the constant
+    block above and the QC_GAPS entry for the 162-crop measurement that
+    retired the threshold. `mean_gradient` is also the detail term of
+    `quality_score`, which is the one thing this statistic is genuinely good
+    for."""
     lum = luma(rgb)
     gx, gy = sobel(lum, axis=1), sobel(lum, axis=0)
     magnitude = np.hypot(gx, gy)
@@ -569,12 +689,7 @@ def check_sharpening_halo(rgb: np.ndarray, valid: np.ndarray) -> CheckResult:
     base = median_filter(lum, size=HALO_MEDIAN_SIZE)
     excess = np.abs(lum - base)
     ratio = float((excess[edge] > HALO_OVERSHOOT_DN).mean()) if edge.any() else 0.0
-    metrics = {"halo_ratio": ratio, "mean_gradient": float(magnitude.mean())}
-    if ratio > MAX_HALO_RATIO:
-        return CheckResult("sharpening_halo", "fail",
-                           f"{ratio:.3f} of edge pixels overshoot the local "
-                           f"structure by more than {HALO_OVERSHOOT_DN} DN", metrics)
-    return CheckResult("sharpening_halo", "pass", metrics=metrics)
+    return {"halo_ratio": ratio, "mean_gradient": float(magnitude.mean())}
 
 
 # ── the suite ─────────────────────────────────────────────────────────────────
@@ -591,8 +706,8 @@ def quality_score(metrics: dict, valid_fraction: float) -> float:
     is reproducible from the stored metrics without re-reading pixels, and a
     ranking can be recomputed and audited after the fact.
 
-    The weights sum to 1.0 and split 0.55 "how much usable content is here"
-    against 0.45 "how clean is it":
+    The weights sum to 1.0 and split 0.65 "how much usable content is here"
+    against 0.35 "how clean is it":
 
       0.30 valid coverage      A crop that is 60% real ground teaches less than
                                one that is 100% real ground, and the missing
@@ -600,20 +715,25 @@ def quality_score(metrics: dict, valid_fraction: float) -> float:
                                is the largest single term because it bounds
                                every other one - artefact metrics measured over
                                a mostly-invalid crop are measured over less.
-      0.25 detail              Mean gradient magnitude against
+      0.35 detail              Mean gradient magnitude against
                                DETAIL_REFERENCE_GRADIENT. This is the term that
                                separates a flat field from a town at equal
                                cleanliness, and the corpus exists to teach
-                               structure, so it is weighted just under
-                               coverage. Saturating rather than unbounded, so a
-                               noisy crop cannot buy rank with noise.
+                               structure. Saturating rather than unbounded, so
+                               a noisy crop cannot buy rank with noise. It
+                               carries the 0.10 that used to sit on the
+                               sharpening-halo term: halo_ratio was measured to
+                               correlate +0.665 with mean_gradient on real
+                               crops, so `1 - halo` was an INVERTED detail
+                               term, ranking woodland above town centres. Its
+                               weight belongs with the term that measures the
+                               same thing with the right sign.
       0.15 cloud              Residual cloud below the rejection threshold is
                                the artefact that most changes what the model
                                sees, so it leads the artefact terms.
       0.10 haze/black point    Recoverable in principle by conditioning
                                (parent §5), hence half the cloud weight.
       0.10 compression         Ditto: degrades detail but does not invent it.
-      0.10 sharpening halo     Ditto, and the least common of the three.
 
     Each artefact term is normalised by its own rejection threshold, so 0
     means "at the limit of what QC admits" and 1 means "none of it". The
@@ -623,13 +743,11 @@ def quality_score(metrics: dict, valid_fraction: float) -> float:
     cloud = _clamp01(metrics.get("cloud_fraction", 0.0) / MAX_CLOUD_FRACTION)
     haze = _clamp01(metrics.get("black_point_dn", 0.0) / BLACK_POINT_REFERENCE_DN)
     block = _clamp01((metrics.get("blockiness", 1.0) - 1.0) / (MAX_BLOCKINESS - 1.0))
-    halo = _clamp01(metrics.get("halo_ratio", 0.0) / MAX_HALO_RATIO)
     return _clamp01(0.30 * _clamp01(valid_fraction)
-                    + 0.25 * detail
+                    + 0.35 * detail
                     + 0.15 * (1.0 - cloud)
                     + 0.10 * (1.0 - haze)
-                    + 0.10 * (1.0 - block)
-                    + 0.10 * (1.0 - halo))
+                    + 0.10 * (1.0 - block))
 
 
 @dataclass(frozen=True)
@@ -645,7 +763,11 @@ def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
            provenance: Provenance, bbox: tuple[float, float, float, float]
            ) -> QcResult:
     """Every parent §9 check, every time. No short-circuit: a report that
-    stops at the first failure cannot say why a crop was bad."""
+    stops at the first failure cannot say why a crop was bad.
+
+    `measure_sharpening_halo` is run alongside but is not a check: it is a
+    reported statistic with no verdict attached (QC_GAPS says why), and its
+    metrics are merged into the record like any other."""
     checks = (
         check_missing_pixels(valid),
         check_source_border(rgb, valid),
@@ -654,13 +776,12 @@ def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
         check_haze(rgb, valid),
         check_mosaic_seam(rgb, valid),
         check_severe_compression(rgb, valid),
-        check_sharpening_halo(rgb, valid),
         check_false_colour(rgb, valid),
         check_colour_failure(rgb, valid),
         check_oblique(geometry),
         check_orthorectification(provenance, bbox),
     )
-    metrics: dict = {}
+    metrics: dict = dict(measure_sharpening_halo(rgb, valid))
     for c in checks:
         metrics.update(c.metrics)
     reasons = tuple(c.name for c in checks if c.status == "fail")
