@@ -101,6 +101,36 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_esa_ccby_01], reviewed_on: "2026-07-29"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  de_ni_lgln_ccby40:
+    id: de_ni_lgln_ccby40
+    instrument: Creative Commons Namensnennung – 4.0 International (CC BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: de_ni_lgln_ccby40@2026-07-30
+    source_url: https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms
+    text_sha256: d33f13ac162483f8064eff30408fd0d75fc8c83555df2708724a046887d1ad65
+    attribution:
+      required: true
+      # Verbatim example from the archived instrument: "Beispiel für
+      # Quellenvermerk: LGLN (2024) Creative Commons Namensnennung – 4.0
+      # International (CC BY 4.0)". [year] is the year of data access, per
+      # "sowie das Jahr des Datenbezugs in Klammern anzugeben".
+      string: "LGLN ([year]) Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      condition: >
+        The instrument names LGLN as Rechteinhaber AND Bereitsteller and
+        requires the year of data access in parentheses; a bare "LGLN"
+        without the year does not satisfy it (ev_de_ni_ccby_01).
+    rights:
+      # The LGLN WMS AccessConstraints element itself, archived at
+      # de_ni_lgln_ccby40@2026-07-30 - a CC-BY grant evidenced by its own
+      # CC-BY notice, not by any other source's licence document.
+      train_research:             {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_de_ni_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -291,6 +321,60 @@ sources:
             discovery: {driver: ogc_wmts_caps, endpoint: "https://mapsneu.wien.gv.at/basemap/1.0.0/WMTSCapabilities.xml"}
             transport: {driver: https, auth: none, host_pin: "maps.wien.gv.at"}
             raster: {driver: wmts_tile, level: 19}
+
+  - id: de_niedersachsen
+    name: Landesamt für Geoinformation und Landesvermessung Niedersachsen - DOP20
+    block: eu_rest
+    countries: [DE]
+    notes: >
+      STAC API + COGs on IBM Cloud Object Storage with byte-range support,
+      no API key. Measured 2026-07-30: item properties carry no gsd and no
+      proj:epsg, only bodenpixelgroesse in centimetres, so this route uses
+      the stac_items driver's property promotion rather than the plain stac
+      driver. The RGBI asset exists alongside the RGB asset; V1 reads
+      dop20_rgb only (parent §13 excludes NIR).
+    products:
+      - id: dop20
+        geometry: ortho
+        native_gsd_m: {min: 0.2, max: 0.2}
+        bands: [R, G, B]
+        bit_depth: 8
+        # Measured with rasterio over /vsicurl on
+        # dop20rgb_32_550_5802_2_ni_2025-03-06.tif: EPSG:25832, 3 bands
+        # uint8, 10000x10000, res 0.2 m, compress=jpeg photometric=ycbcr,
+        # block 128, overviews [2,4,8,16,32,64,127], bounds exactly 2 km
+        # square, nodata None. Item ids carry the tile edge length in km
+        # (…_2_ni_… here), so 1 km and 2 km items both occur; the file's own
+        # bounds are read per tile rather than assumed.
+        compression: {codec: jpeg, lossy: true}
+        licence: de_ni_lgln_ccby40@2026-07-30
+        acquisition: {level: asset, precision: day, provenance: stac_datetime}
+        training_suitability:
+          rating: preferred
+          reasons:
+            - "no credential, CC-BY-4.0, range-readable COGs in native EPSG:25832"
+            - "per-asset acquisition day from STAC datetime; 2012-2026 temporal span"
+            - "JPEG-compressed at source, so overview_fidelity must be measured before any overview read"
+        access_routes:
+          - id: stac_cog
+            rendered: false
+            verification: verified_2026-07-30   # measure_niedersachsen.py, run_2026-07-30T09-05-13Z
+            delivered_gsd_m: 0.2
+            preference: 1
+            discovery: {driver: stac_items, endpoint: "https://dop.stac.lgln.niedersachsen.de"}
+            transport:
+              driver: https
+              auth: none
+              host_pin: "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud"
+              evidence: [ev_de_ni_ccby_01]
+            # overview_fidelity MEASURED, not assumed, by probe run
+            # run_2026-07-30T09-05-13Z: level-0 (0.4 m) against a 2x
+            # area-average of full resolution, over a window snapped onto the
+            # overview pixel grid, at all three AOIs - 31.01 dB
+            # (urban_hannover), 33.15 dB (heath_lueneburg), 33.46 dB
+            # (arable_meppen). All sit between the 30 dB `lossy` and 45 dB
+            # `safe` thresholds, which is what a JPEG source looks like.
+            raster: {driver: cog, overview_fidelity: lossy}
 
 stratification_sources:
   - id: esa_worldcover

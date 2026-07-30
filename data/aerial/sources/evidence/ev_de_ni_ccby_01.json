@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_de_ni_ccby_01",
+  "url": "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+  "quote": "Es gelten die Lizenzbedingungen \"Creative Commons Namensnennung – 4.0 International (CC BY 4.0)\"",
+  "retrieved_on": "2026-07-30",
+  "sha256": "d33f13ac162483f8064eff30408fd0d75fc8c83555df2708724a046887d1ad65",
+  "archived_path": "data/aerial/sources/licences/de_ni_lgln_ccby40@2026-07-30.txt"
+}

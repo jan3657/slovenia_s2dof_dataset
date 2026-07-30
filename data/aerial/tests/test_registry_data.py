@@ -35,7 +35,11 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    assert {s.id for s in registry.sources} == {"us_naip", "si_dof", "at_basemap"}
+    """Re-pointed by Wave A Task 3: `de_niedersachsen` joins the planned set.
+    The rule the test encodes - the shipped source list is exactly what was
+    planned, never a superset that grew by accident - is unchanged."""
+    assert {s.id for s in registry.sources} == {
+        "us_naip", "si_dof", "at_basemap", "de_niedersachsen"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -225,4 +229,90 @@ def test_the_naip_pc_overview_fidelity_is_the_measured_value_not_unknown(registr
     naip = next(s for s in registry.sources if s.id == "us_naip")
     pc = next(p for p in naip.products if p.id == "naip_pc")
     route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
+    assert route.raster.overview_fidelity == "lossy"
+
+
+# --- Wave A, Task 3: Niedersachsen DOP20 -------------------------------------
+
+def test_niedersachsen_anchors_the_eu_rest_block(registry):
+    ni = next(s for s in registry.sources if s.id == "de_niedersachsen")
+    assert ni.block == "eu_rest"
+    assert ni.countries == ["DE"]
+    prod = next(p for p in ni.products if p.id == "dop20")
+    assert prod.native_gsd_m.min == 0.2 and prod.native_gsd_m.max == 0.2
+    assert prod.bands == ["R", "G", "B"]
+
+
+def test_niedersachsen_route_needs_no_credential(registry):
+    ni = next(s for s in registry.sources if s.id == "de_niedersachsen")
+    route = next(r for p in ni.products for r in p.access_routes if r.id == "stac_cog")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.discovery.driver == "stac_items"
+    assert route.raster.driver == "cog"
+    assert route.rendered is False
+
+
+def test_niedersachsen_declares_its_source_codec_as_measured(registry):
+    """rasterio on dop20rgb_32_550_5802_2_ni_2025-03-06.tif reports
+    compress=jpeg, so this is a lossy source and must not be recorded as
+    lossless just because the container is a COG."""
+    ni = next(s for s in registry.sources if s.id == "de_niedersachsen")
+    prod = next(p for p in ni.products if p.id == "dop20")
+    assert prod.compression.codec == "jpeg"
+    assert prod.compression.lossy is True
+
+
+def test_niedersachsen_licence_is_cc_by_40_with_the_lgln_year_attribution(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["de_ni_lgln_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "LGLN" in (lic.attribution.string or "")
+    assert "[year]" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_de_ni_ccby_01"]
+    assert ev.load("ev_de_ni_ccby_01").quote in \
+        lic_store.load(lic.snapshot_id).text
+
+
+def test_niedersachsen_evidence_quote_appears_verbatim_in_its_own_archive(stores):
+    """Same rule Task 1 established for NAIP: an evidence id is worth citing
+    only if the archive it names still hashes to the recorded digest AND
+    literally contains the quoted words. The archive here is the LGLN WMS
+    AccessConstraints element - a CC-BY grant evidenced by a CC-BY notice,
+    not by an unrelated document."""
+    _, ev = stores
+    rec = ev.load("ev_de_ni_ccby_01")
+    assert rec.archived_path
+    raw = Path(rec.archived_path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == rec.sha256
+    assert rec.quote in raw.decode("utf-8")
+
+
+def test_niedersachsen_is_release_ready_and_gives_eu_rest_a_product(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    ni = next(s for s in registry.sources if s.id == "de_niedersachsen")
+    prod = next(p for p in ni.products if p.id == "dop20")
+    assert next(r for r in prod.access_routes
+                if r.id == "stac_cog").verification == "verified_2026-07-30"
+    res = release_ready(registry, ni, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+
+
+def test_the_niedersachsen_overview_fidelity_is_the_measured_value_not_unknown(registry):
+    """Design §8.2: overview fidelity is measured per route, never assumed.
+    Probe run_2026-07-30T09-05-13Z compared level-0 (0.4 m) against a 2x
+    area-average of full resolution over a window SNAPPED onto the overview
+    pixel grid, at all three AOIs: 31.01 dB (urban_hannover), 33.15 dB
+    (heath_lueneburg), 33.46 dB (arable_meppen). All three sit between the
+    30 dB `lossy` and 45 dB `safe` thresholds - which is what a JPEG source
+    should look like - so the route-level value is `lossy`."""
+    ni = next(s for s in registry.sources if s.id == "de_niedersachsen")
+    prod = next(p for p in ni.products if p.id == "dop20")
+    route = next(r for r in prod.access_routes if r.id == "stac_cog")
     assert route.raster.overview_fidelity == "lossy"

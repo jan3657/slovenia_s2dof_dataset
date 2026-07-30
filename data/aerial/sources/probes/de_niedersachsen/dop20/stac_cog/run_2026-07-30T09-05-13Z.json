@@ -1,0 +1,329 @@
+{
+  "checks": [
+    {
+      "detail": "paged /items over collection 'DOP' returned items for every AOI; sample dop20rgbi_32_550_5802_2_ni_2025-03-06 gsd 0.2 m acquired 2025-03-06 (day). Item properties on this service carry no 'gsd' and no 'proj:epsg'. Measured 2026-07-30, a DOP item's properties are {camera, license, datetime, kachelname, bildflugname, bezugsflaeche, bildflugnummer, bodenpixelgroesse}, where bodenpixelgroesse is the ground pixel size in CENTIMETRES (20 for this 0.2 m product), delivered sometimes as the int 20 and sometimes as the string \"20\". The stac_items driver promotes that declared value into properties.gsd with an explicit 0.01 scale. No value is defaulted: an item without the property raises. Because no proj:epsg is declared anywhere in the item, SourceTile.bbox and SourceTile.tile_crs stay a self-consistent WGS84 pair; the real raster CRS (EPSG:25832, measured) is recorded per read in Provenance.crs by the COG driver, from the file itself.",
+      "metrics": {
+        "collection": "DOP",
+        "endpoint": "https://dop.stac.lgln.niedersachsen.de",
+        "per_aoi_counts": {
+          "arable_meppen": 5,
+          "heath_lueneburg": 5,
+          "urban_hannover": 5
+        },
+        "promoted_gsd_m": 0.2,
+        "sample_href": "https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/325505802/2025-03-06/dop20rgb_32_550_5802_2_ni_2025-03-06.tif",
+        "sample_tile_id": "dop20rgbi_32_550_5802_2_ni_2025-03-06"
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "anonymous ranged GET to https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/323845838/2025-03-08/dop20rgb_32_384_5838_2_ni_2025-03-08.tif returned 1024 bytes beginning 49492a00 (TIFF); no API key was sent",
+      "metrics": {
+        "bytes": 1024,
+        "href": "https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/323845838/2025-03-08/dop20rgb_32_384_5838_2_ni_2025-03-08.tif",
+        "magic": "49492a00"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_meppen: ",
+      "metrics": {
+        "aoi": "arable_meppen",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          2560,
+          2560,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_meppen: [33.770499470568296, 30.623034925603598, 25.16364545132781]",
+      "metrics": {
+        "aoi": "arable_meppen",
+        "band_std": [
+          33.770499470568296,
+          30.623034925603598,
+          25.16364545132781
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_meppen: 101.78720891316732",
+      "metrics": {
+        "aoi": "arable_meppen",
+        "dark_fraction": 3.5603841145833335e-07,
+        "mean": 101.78720891316732,
+        "saturated_fraction": 1.3529459635416667e-05,
+        "std": 30.193701144090323
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_meppen: ",
+      "metrics": {
+        "aoi": "arable_meppen",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:25832"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "heath_lueneburg: ",
+      "metrics": {
+        "aoi": "heath_lueneburg",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          2560,
+          2560,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "heath_lueneburg: [45.1348147748884, 39.04687378151417, 41.43334882771288]",
+      "metrics": {
+        "aoi": "heath_lueneburg",
+        "band_std": [
+          45.1348147748884,
+          39.04687378151417,
+          41.43334882771288
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "heath_lueneburg: 111.99571014404297",
+      "metrics": {
+        "aoi": "heath_lueneburg",
+        "dark_fraction": 0.0,
+        "mean": 111.99571014404297,
+        "saturated_fraction": 0.0001177978515625,
+        "std": 42.40625327570916
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "heath_lueneburg: ",
+      "metrics": {
+        "aoi": "heath_lueneburg",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:25832"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_hannover: ",
+      "metrics": {
+        "aoi": "urban_hannover",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          2560,
+          2560,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_hannover: [50.92159366256358, 44.924184133716125, 43.98861297819184]",
+      "metrics": {
+        "aoi": "urban_hannover",
+        "band_std": [
+          50.92159366256358,
+          44.924184133716125,
+          43.98861297819184
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_hannover: 101.83678619384766",
+      "metrics": {
+        "aoi": "urban_hannover",
+        "dark_fraction": 2.5431315104166666e-07,
+        "mean": 101.83678619384766,
+        "saturated_fraction": 0.0003345235188802083,
+        "std": 46.7802634521414
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_hannover: ",
+      "metrics": {
+        "aoi": "urban_hannover",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:25832"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "arable_meppen: PSNR 33.46 dB, SSIM 0.9835 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Task 1 measured this trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file. The same snapping is applied here. This product is JPEG-compressed AT SOURCE, not merely in transit: rasterio over /vsicurl on dop20rgb_32_550_5802_2_ni_2025-03-06.tif reports compress=jpeg, photometric=ycbcr, block 128, overviews [2,4,8,16,32,64,127]. The COG container says nothing about whether the pixels are lossless, and this one's are not. overview_fidelity is therefore measured on this route rather than assumed (design \u00a78.2), and the product's compression is recorded as {codec: jpeg, lossy: true}.",
+      "metrics": {
+        "aoi": "arable_meppen",
+        "classification": "lossy",
+        "compared_shape": [
+          1280,
+          1280
+        ],
+        "max_value": 255.0,
+        "psnr_db": 33.4560430274434,
+        "snapped_bbox": [
+          384744.0,
+          5838744.0,
+          385256.0,
+          5839256.0
+        ],
+        "ssim": 0.9835162795739496,
+        "target_gsd_m": 0.4
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "heath_lueneburg: PSNR 33.15 dB, SSIM 0.9910 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Task 1 measured this trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file. The same snapping is applied here. This product is JPEG-compressed AT SOURCE, not merely in transit: rasterio over /vsicurl on dop20rgb_32_550_5802_2_ni_2025-03-06.tif reports compress=jpeg, photometric=ycbcr, block 128, overviews [2,4,8,16,32,64,127]. The COG container says nothing about whether the pixels are lossless, and this one's are not. overview_fidelity is therefore measured on this route rather than assumed (design \u00a78.2), and the product's compression is recorded as {codec: jpeg, lossy: true}.",
+      "metrics": {
+        "aoi": "heath_lueneburg",
+        "classification": "lossy",
+        "compared_shape": [
+          1280,
+          1280
+        ],
+        "max_value": 255.0,
+        "psnr_db": 33.147433230942674,
+        "snapped_bbox": [
+          594244.0,
+          5901244.0,
+          594756.0,
+          5901756.0
+        ],
+        "ssim": 0.9910420507603013,
+        "target_gsd_m": 0.4
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "urban_hannover: PSNR 31.01 dB, SSIM 0.9875 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Task 1 measured this trap live on us_naip: 27.28 dB unsnapped ('unusable') against 44.47 dB for the snapped comparison of the very same file. The same snapping is applied here. This product is JPEG-compressed AT SOURCE, not merely in transit: rasterio over /vsicurl on dop20rgb_32_550_5802_2_ni_2025-03-06.tif reports compress=jpeg, photometric=ycbcr, block 128, overviews [2,4,8,16,32,64,127]. The COG container says nothing about whether the pixels are lossless, and this one's are not. overview_fidelity is therefore measured on this route rather than assumed (design \u00a78.2), and the product's compression is recorded as {codec: jpeg, lossy: true}.",
+      "metrics": {
+        "aoi": "urban_hannover",
+        "classification": "lossy",
+        "compared_shape": [
+          1280,
+          1280
+        ],
+        "max_value": 255.0,
+        "psnr_db": 31.0092613898523,
+        "snapped_bbox": [
+          550744.0,
+          5802744.0,
+          551256.0,
+          5803256.0
+        ],
+        "ssim": 0.9875100057232318,
+        "target_gsd_m": 0.4
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "single 1 MiB ranged GET of https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/323845838/2025-03-08/dop20rgb_32_384_5838_2_ni_2025-03-08.tif: 1048576 bytes in 0.380 s. km2_per_hour uses ONE probe window's ground area (0.262144 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 1048576,
+        "href": "https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/323845838/2025-03-08/dop20rgb_32_384_5838_2_ni_2025-03-08.tif",
+        "km2_per_hour": 2482.2401179926587,
+        "mb_per_s": 2.7580445755473986,
+        "seconds": 0.38018819902208634
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "a2d05107e43ec8822f603ad3dd2f54ed5809452e90fd9a4f81ad27e68dceaf8d"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "Per-asset acquisition day comes from STAC properties.datetime; the item id repeats it (\u2026_ni_2025-03-06).",
+      "metrics": {
+        "precision": "day"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "Item properties on this service carry no 'gsd' and no 'proj:epsg'. Measured 2026-07-30, a DOP item's properties are {camera, license, datetime, kachelname, bildflugname, bezugsflaeche, bildflugnummer, bodenpixelgroesse}, where bodenpixelgroesse is the ground pixel size in CENTIMETRES (20 for this 0.2 m product), delivered sometimes as the int 20 and sometimes as the string \"20\". The stac_items driver promotes that declared value into properties.gsd with an explicit 0.01 scale. No value is defaulted: an item without the property raises. Because no proj:epsg is declared anywhere in the item, SourceTile.bbox and SourceTile.tile_crs stay a self-consistent WGS84 pair; the real raster CRS (EPSG:25832, measured) is recorded per read in Provenance.crs by the COG driver, from the file itself.",
+      "metrics": {
+        "gsd_property": "bodenpixelgroesse",
+        "scale": 0.01
+      },
+      "name": "gsd_promotion_note",
+      "status": "skip"
+    },
+    {
+      "detail": "This product is JPEG-compressed AT SOURCE, not merely in transit: rasterio over /vsicurl on dop20rgb_32_550_5802_2_ni_2025-03-06.tif reports compress=jpeg, photometric=ycbcr, block 128, overviews [2,4,8,16,32,64,127]. The COG container says nothing about whether the pixels are lossless, and this one's are not. overview_fidelity is therefore measured on this route rather than assumed (design \u00a78.2), and the product's compression is recorded as {codec: jpeg, lossy: true}.",
+      "metrics": {
+        "arable_meppen": "jpeg",
+        "heath_lueneburg": "jpeg",
+        "urban_hannover": "jpeg"
+      },
+      "name": "lossy_source_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Item ids carry the tile edge length in kilometres (dop20rgb_32_550_5802_<KM>_ni_<DATE>), and both 1 km and 2 km items occur in this collection. The probe window is derived from each file's OWN bounds, read from its header, rather than from an assumed tile size.",
+      "metrics": {
+        "arable_meppen": [
+          384000.0,
+          5838000.0,
+          386000.0,
+          5840000.0
+        ],
+        "heath_lueneburg": [
+          594000.0,
+          5901000.0,
+          595000.0,
+          5902000.0
+        ],
+        "urban_hannover": [
+          550000.0,
+          5802000.0,
+          552000.0,
+          5804000.0
+        ]
+      },
+      "name": "tile_extent_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "dop20",
+  "route_id": "stac_cog",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T09-05-13Z",
+  "source_id": "de_niedersachsen",
+  "started_utc": "2026-07-30T09:05:27Z"
+}
