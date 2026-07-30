@@ -117,6 +117,10 @@ class StacStaticDiscovery:
         self.href_prefixes = tuple(href_prefixes)
         self.collection_gsd_max_m = collection_gsd_max_m
         self.max_collections = max_collections
+        # Populated by selected_collections(); read by the probe harness and
+        # the coverage report so a truncated walk is never mistaken for a
+        # complete one.
+        self.last_walk_stats: dict = {}
 
     def _get_json(self, url: str) -> dict:
         resp = requests.get(url, timeout=60, verify=certifi.where())
@@ -142,8 +146,18 @@ class StacStaticDiscovery:
         the collection, not of any one tile, and the probe harness must be
         able to read it without re-walking the catalog.
         """
+        urls = self._child_urls()
         out: list[tuple[str, dict]] = []
-        for url in self._child_urls()[: self.max_collections]:
+        examined = 0
+        # The cap bounds how many MATCHING collections are taken, not how many
+        # child links are looked at. Slicing the link list first made coverage
+        # an accident of catalog ordering: nz-imagery has 823 children, so a
+        # cap of 40 silently kept whichever 40 happened to be listed first and
+        # bbox-filtered only those.
+        for url in urls:
+            if len(out) >= self.max_collections:
+                break
+            examined += 1
             coll = self._get_json(url)
             if self.collection_gsd_max_m is not None:
                 gsd = coll.get("gsd")
@@ -153,6 +167,15 @@ class StacStaticDiscovery:
             if not boxes or not any(bbox_intersects(tuple(aoi_wgs84), b) for b in boxes):
                 continue
             out.append((url, coll))
+        # A bounded walk that does not say what it dropped reads as complete
+        # coverage when it is not.
+        self.last_walk_stats = {
+            "children_total": len(urls),
+            "examined": examined,
+            "matched": len(out),
+            "cap_reached": len(out) >= self.max_collections and examined < len(urls),
+            "unexamined": len(urls) - examined,
+        }
         return out
 
     def search(self, aoi_wgs84, *, vintage=None, limit: int = 50) -> list[SourceTile]:

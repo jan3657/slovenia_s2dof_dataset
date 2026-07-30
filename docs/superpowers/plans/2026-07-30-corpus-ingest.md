@@ -24,6 +24,7 @@ Copied verbatim from the authorities. Every task's requirements implicitly inclu
 - Crops are cut on a **1024 m lattice snapped to multiples of 1024 m in the product's own native projected CRS**; split blocks are 20 km, spatial cells 10 km, likewise snapped (design D1, D2).
 - Pool over-build **1.7×** over the shipped target (design D3). Pilot shipped target **50,000 crops**; block shares si_neighbours 20% / eu_rest 30% / naip 35% / southern 15% (design §7.1).
 - Pool-level caps (design §7.2): provider ≤ 50% of the block target **except in `naip` and `southern`**, survey ≤ 15%, administrative region ≤ 20%, source tile ≤ 4 crops, spatial cell ≤ 12 crops **but ≤ 30 for `si_neighbours`**.
+- **`admin_region` is a sub-national unit — never a country.** The 20% region cap is applied to it, so a country-level value caps a single-country block at 20% of its target and makes the pilot infeasible by construction (SI would be 2,000 against si_neighbours' 10,000; Niedersachsen 3,000 against eu_rest's 15,000). Required unit per country: US state, CH canton, DE Landkreis, AT Bundesland, IT provincia, ES provincia, NL provincie, NZ region, **SI statistical region (NUTS-3, 12 of them)**. Where the source carries no such field, it is derived from the crop centroid by point-in-polygon against an admin boundary layer; where nothing resolves, the crop is refused and counted, never bucketed under its country.
 - Pixels ship as **PNG, 8-bit RGB, lossless** (design D7).
 - Season is derived only by `data/aerial/acquisition.py`; `"unknown"` is a first-class label and is never replaced by a guess (design §7.4). Ingest records dates and precision; the labelling plan derives season.
 - **Watermark detection is not available** (three failed attempts, unresolved — design §6). No QC check may depend on it. `qc.py` records this as an explicit gap in its module docstring and in `QC_GAPS`.
@@ -50,11 +51,15 @@ Test files, one per module: `data/aerial/tests/test_corpus_{lattice,candidate,at
 
 ## Task dependency and parallelism
 
-- Tasks 1, 2, 3, 4 are mutually independent — **parallel-safe**.
-- Tasks 8 and 9 (`qc.py`) depend on nothing in this plan except `probe/checks.py`; they are **parallel-safe with Tasks 1–7**, but 9 must follow 8 (same file).
-- Task 5 requires 1, 2, 3, 4. Task 6 requires 5 and 2. Task 7 requires 6.
-- Task 10 requires 2. Task 11 requires 10 (same file).
-- Task 12 requires everything.
+Three chains can run at once. Within a chain, order is mandatory.
+
+- **Chain A (lattice → record → pool → fetch):** 1 → 2 → 5 → 6 → 7. Task 2 imports `lattice.crop_cell_from_id`, so it follows Task 1.
+- **Chain B (QC):** 8 → 9. Depends only on `probe/checks.py` and `types.py`, so it is **parallel-safe with everything else**.
+- **Chain C (dedup):** 10 → 11. Both import `candidate.CropCandidate`, so the chain starts after Task 2.
+- **Tasks 3 and 4 are independent of every other task** and of each other — **parallel-safe**, but Task 5 needs both.
+- Task 12 requires all of 1–11.
+
+Parallel-safe starting set: **1, 3, 4, 8**. After Task 1: **2**. After Task 2: **5** (once 3 and 4 are done) and **10**.
 
 ---
 
@@ -466,7 +471,8 @@ def _candidate(**over):
     kw = dict(
         crop_id="dof050__epsg3794__450_98", source_id="si_dof", product_id="dof050",
         route_id="gurs_wms", tile_id="D0510", block="si_neighbours",
-        provider="GURS", survey_id="dof050:SI-000:2023", admin_region="SI-000",
+        provider="GURS", survey_id="dof050:SI-osrednjeslovenska:2023",
+        admin_region="SI-osrednjeslovenska",
         crs="EPSG:3794", bbox=(460_800.0, 100_352.0, 461_824.0, 101_376.0),
         centroid_lonlat=(14.5, 46.05), spatial_cell_id="epsg3794_10000_46_10",
         split_block_id="epsg3794_20000_23_5", geo_identity="a" * 64,
@@ -634,6 +640,21 @@ corpus.
 REJECTED rows are kept, not dropped: design §5 invariant 5 requires every
 rejection to carry its reason, and a QC report that only counts survivors
 cannot be audited.
+
+Field notes for the two columns whose meaning is not self-evident:
+
+  * `admin_region` is the FIRST-LEVEL SUB-NATIONAL unit the crop falls in -
+    US state, CH canton, DE Landkreis, AT Bundesland, IT/ES provincia, NL
+    provincie, NZ region, SI statistical region (NUTS-3) - written
+    `"<country>-<unit>"`. It is NEVER the country. The allocator caps any one
+    region at 20% of a block's target, so a country-level value would cap a
+    single-country block at 20% of its own target and make it infeasible by
+    construction. `corpus.attribution.admin_region_for` derives it from a
+    tile-id decode where the source carries one and from the crop centroid
+    against an admin boundary layer otherwise, and raises rather than
+    falling back to the country.
+  * `survey_id` is programme x admin_region x acquisition year, so one flight
+    campaign cannot carry a block.
 """
 from __future__ import annotations
 
@@ -866,9 +887,25 @@ git commit -m "corpus: CropCandidate boundary record and its Parquet table (D7, 
 
 ---
 
-### Task 3: Provider, survey and administrative region — resolved or fail-closed
+### Task 3: Provider, survey and **sub-national** administrative region
 
-`CropCandidate` carries `provider`, `survey_id` and `admin_region`, and §7.2's anti-dominance caps are computed over them. None of the three exists in `registry.yaml`'s schema, and none may be invented. This module resolves what it can from evidence and degrades to a conservative, explicitly-labelled `unknown` group otherwise — which makes the cap bind *harder*, never softer.
+`CropCandidate` carries `provider`, `survey_id` and `admin_region`, and §7.2's anti-dominance caps are computed over them. None of the three exists in `registry.yaml`'s schema, and none may be invented.
+
+**`admin_region` MUST be a sub-national unit. A country-level value is a bug, not a fallback.** The selection plan caps any administrative region at ≤20% of a block's target. At country granularity Slovenia would be capped at 2,000 crops against `si_neighbours`'s 10,000, and Niedersachsen at 3,000 against `eu_rest`'s 15,000 — a cap meant to *spread* coverage would make the pilot infeasible by construction. The required granularity, per country, is the first-level sub-national unit, or the next level down where the first level is too coarse to split the source at all:
+
+| Country | Required unit | Where the value comes from |
+|---|---|---|
+| US (NAIP) | state | tile-id decode: NAIP item ids begin `<st>_m_` |
+| CH (swisstopo) | canton | crop-centroid point-in-polygon (STAC items carry no canton) |
+| DE (Niedersachsen) | Landkreis — **not** the Land, which is one unit for the whole source | crop-centroid point-in-polygon |
+| AT (Tirol, Styria) | Bundesland | crop-centroid point-in-polygon |
+| IT (FVG) | provincia — **not** the region, which is one unit | crop-centroid point-in-polygon |
+| ES (PNOA) | provincia — **not** the comunidad autónoma | crop-centroid point-in-polygon |
+| NL (PDOK) | provincie | crop-centroid point-in-polygon |
+| NZ (LINZ) | region | tile-id decode where the survey name carries it, otherwise centroid |
+| SI (GURS DOF) | statistical region (NUTS-3; there are 12) — **not** "Slovenia" | crop-centroid point-in-polygon |
+
+So the centroid point-in-polygon path is the primary mechanism, not a garnish: it is the only one that works for six of the nine sources. This task builds it. When neither a per-source decode nor the boundary layer resolves a unit, `admin_region_for` **raises** — `plan_pool` then records the crop as a refusal (Task 5), which is visible and countable, rather than silently pooling it under a country bucket that would poison the cap.
 
 **Files:**
 - Create: `data/aerial/corpus/attribution.py`
@@ -876,7 +913,7 @@ git commit -m "corpus: CropCandidate boundary record and its Parquet table (D7, 
 
 **Interfaces:**
 - Consumes: `data.aerial.types.SourceTile`.
-- Produces: `UnknownProviderError`, `PROVIDER_BY_SOURCE`, `provider_for(source_id) -> str`, `AdminRegionResolver` (Protocol with `region_for(tile, centroid_lonlat) -> str | None`), `ConstantRegion(region)`, `TileIdPatternRegion(pattern)`, `GeoJsonRegion(features, property_name)`, `ADMIN_RESOLVERS: dict[str, AdminRegionResolver]`, `admin_region_for(source_id, tile, centroid_lonlat, *, country) -> str`, `survey_id_for(product_id, admin_region, acquired_start) -> str`.
+- Produces: `UnknownProviderError`, `AdminRegionUnresolvedError`, `PROVIDER_BY_SOURCE`, `provider_for(source_id) -> str`, `AdminRegionResolver` (Protocol with `region_for(tile, centroid_lonlat) -> str | None`), `TileIdPatternRegion(pattern)`, `StacPropertyRegion(property_name)`, `CentroidRegion(features, property_name)`, `load_admin_boundaries(path, property_name) -> CentroidRegion`, `REQUIRED_GRANULARITY`, `ADMIN_DECODERS: dict[str, AdminRegionResolver]`, `admin_region_for(source_id, tile, centroid_lonlat, *, country, boundaries=None) -> str`, `survey_id_for(product_id, admin_region, acquired_start) -> str`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -885,20 +922,24 @@ Create `data/aerial/tests/test_corpus_attribution.py`:
 ```python
 """provider / survey_id / admin_region derivation (design §7.2 caps).
 
-No network: the GeoJSON polygons are built inline.
+admin_region is SUB-NATIONAL by contract: a country-level value would make
+the 20% region cap infeasible for any single-country block. No network: the
+boundary polygons are built inline.
 
     python -m pytest data/aerial/tests/test_corpus_attribution.py -v
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import date
 
 import pytest
 
 from data.aerial.corpus.attribution import (
-    ADMIN_RESOLVERS, PROVIDER_BY_SOURCE, ConstantRegion, GeoJsonRegion,
-    TileIdPatternRegion, UnknownProviderError, admin_region_for, provider_for,
+    ADMIN_DECODERS, PROVIDER_BY_SOURCE, REQUIRED_GRANULARITY,
+    AdminRegionUnresolvedError, CentroidRegion, TileIdPatternRegion,
+    UnknownProviderError, admin_region_for, load_admin_boundaries, provider_for,
     survey_id_for,
 )
 from data.aerial.types import SourceTile
@@ -913,6 +954,19 @@ def _tile(tile_id="mn_m_4409415_sw_15_060_20220726", source_id="us_naip",
                       href="https://example.invalid/x.tif")
 
 
+def _geojson():
+    """Two toy 'statistical regions' around the Slovenian crop centroid."""
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": "osrednjeslovenska"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[14.0, 45.8], [14.6, 45.8], [14.6, 46.3], [14.0, 46.3], [14.0, 45.8]]]}},
+        {"type": "Feature", "properties": {"name": "gorenjska"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[14.6, 45.8], [15.2, 45.8], [15.2, 46.3], [14.6, 46.3], [14.6, 45.8]]]}},
+    ]}
+
+
+# ── provider ──────────────────────────────────────────────────────────────────
 def test_provider_is_the_organisation_not_the_source_id():
     assert provider_for("us_naip") == "USDA FSA/APFO"
     assert provider_for("si_dof") == "GURS"
@@ -920,12 +974,29 @@ def test_provider_is_the_organisation_not_the_source_id():
 
 
 def test_an_unregistered_source_fails_closed():
-    """A new source must not slip into the corpus with an invented provider:
-    the provider cap is computed over this value."""
     with pytest.raises(UnknownProviderError, match="cn_unknown"):
         provider_for("cn_unknown")
 
 
+# ── the granularity contract ──────────────────────────────────────────────────
+def test_every_source_declares_the_sub_national_unit_it_must_produce():
+    """The cap is only meaningful if the unit is sub-national; the table is
+    the machine-readable statement of that, and it must cover every source
+    that has a provider."""
+    assert set(REQUIRED_GRANULARITY) == set(PROVIDER_BY_SOURCE)
+    for source_id, unit in REQUIRED_GRANULARITY.items():
+        assert unit not in ("country", "nation", ""), source_id
+
+
+def test_slovenia_is_recorded_at_statistical_region_not_country():
+    assert REQUIRED_GRANULARITY["si_dof"] == "statistical_region"
+
+
+def test_niedersachsen_is_recorded_at_landkreis_not_land():
+    assert REQUIRED_GRANULARITY["de_niedersachsen"] == "landkreis"
+
+
+# ── decoders ──────────────────────────────────────────────────────────────────
 def test_tile_id_pattern_resolver_extracts_the_state():
     r = TileIdPatternRegion(re.compile(r"^(?P<region>[a-z]{2})_m_"))
     assert r.region_for(_tile(), (-94.0, 44.0)) == "mn"
@@ -936,58 +1007,91 @@ def test_tile_id_pattern_resolver_returns_none_when_it_does_not_match():
     assert r.region_for(_tile(tile_id="something-else"), (-94.0, 44.0)) is None
 
 
-def test_constant_resolver_returns_its_region():
-    assert ConstantRegion("SI").region_for(_tile(), (14.5, 46.0)) == "SI"
-
-
-def _geojson():
-    return {"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {"name": "west"},
-         "geometry": {"type": "Polygon", "coordinates": [
-             [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]}},
-        {"type": "Feature", "properties": {"name": "east"},
-         "geometry": {"type": "Polygon", "coordinates": [
-             [[10.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 0.0]]]}},
-    ]}
-
-
-def test_geojson_resolver_finds_the_containing_polygon():
-    r = GeoJsonRegion(_geojson(), property_name="name")
-    assert r.region_for(_tile(), (5.0, 5.0)) == "west"
-    assert r.region_for(_tile(), (15.0, 5.0)) == "east"
-
-
-def test_geojson_resolver_returns_none_outside_every_polygon():
-    r = GeoJsonRegion(_geojson(), property_name="name")
-    assert r.region_for(_tile(), (50.0, 50.0)) is None
-
-
-def test_admin_region_uses_the_registered_resolver():
+def test_naip_is_decoded_from_its_tile_id():
     assert admin_region_for("us_naip", _tile(), (-94.0, 44.0), country="US") == "US-MN"
 
 
-def test_admin_region_degrades_to_a_named_unknown_group():
-    """Not a guess and not a crash: one conservative bucket per country, which
-    makes the 20% region cap bind harder rather than softer."""
+# ── centroid point-in-polygon ─────────────────────────────────────────────────
+def test_centroid_resolver_finds_the_containing_region():
+    r = CentroidRegion(_geojson(), property_name="name")
+    assert r.region_for(_tile(), (14.3, 46.0)) == "osrednjeslovenska"
+    assert r.region_for(_tile(), (14.9, 46.0)) == "gorenjska"
+
+
+def test_centroid_resolver_returns_none_outside_every_polygon():
+    r = CentroidRegion(_geojson(), property_name="name")
+    assert r.region_for(_tile(), (50.0, 50.0)) is None
+
+
+def test_load_admin_boundaries_reads_a_geojson_file(tmp_path):
+    path = tmp_path / "si_nuts3.geojson"
+    path.write_text(json.dumps(_geojson()))
+    boundaries = load_admin_boundaries(path, property_name="name")
+    assert boundaries.region_for(_tile(), (14.3, 46.0)) == "osrednjeslovenska"
+
+
+def test_slovenia_resolves_to_a_statistical_region_via_the_centroid():
+    """SI has no per-tile region metadata, so the centroid is the mechanism -
+    and the answer must not be 'SI-SI'."""
+    boundaries = CentroidRegion(_geojson(), property_name="name")
+    got = admin_region_for("si_dof", _tile(source_id="si_dof", product_id="dof050",
+                                           tile_id="D0510"),
+                           (14.3, 46.0), country="SI", boundaries=boundaries)
+    assert got == "SI-osrednjeslovenska"
+    assert got != "SI-SI"
+
+
+def test_two_slovenian_crops_in_different_regions_are_different_units():
+    boundaries = CentroidRegion(_geojson(), property_name="name")
+    tile = _tile(source_id="si_dof", product_id="dof050", tile_id="D0510")
+    a = admin_region_for("si_dof", tile, (14.3, 46.0), country="SI",
+                         boundaries=boundaries)
+    b = admin_region_for("si_dof", tile, (14.9, 46.0), country="SI",
+                         boundaries=boundaries)
+    assert a != b
+
+
+# ── failure is loud ───────────────────────────────────────────────────────────
+def test_an_unresolvable_region_raises_rather_than_falling_back_to_the_country():
+    """A country bucket would silently cap a whole block at 20%; the caller
+    records a refusal instead (design §7.2)."""
+    with pytest.raises(AdminRegionUnresolvedError, match="si_dof"):
+        admin_region_for("si_dof", _tile(source_id="si_dof", product_id="dof050"),
+                         (14.3, 46.0), country="SI", boundaries=None)
+
+
+def test_a_centroid_outside_the_boundary_layer_raises():
+    boundaries = CentroidRegion(_geojson(), property_name="name")
+    with pytest.raises(AdminRegionUnresolvedError, match="centroid"):
+        admin_region_for("si_dof", _tile(source_id="si_dof", product_id="dof050"),
+                         (99.0, 9.0), country="SI", boundaries=boundaries)
+
+
+def test_a_source_with_no_decoder_still_resolves_through_the_centroid():
+    boundaries = CentroidRegion(_geojson(), property_name="name")
+    got = admin_region_for("ch_swisstopo",
+                           _tile(source_id="ch_swisstopo", product_id="swissimage"),
+                           (14.9, 46.0), country="CH", boundaries=boundaries)
+    assert got == "CH-gorenjska"      # toy polygons; the mechanism is the point
+
+
+def test_a_decoder_that_misses_falls_through_to_the_centroid_not_the_country():
+    boundaries = CentroidRegion(_geojson(), property_name="name")
     got = admin_region_for("us_naip", _tile(tile_id="no-state-here"),
-                           (-94.0, 44.0), country="US")
-    assert got == "US-unknown"
+                           (14.3, 46.0), country="US", boundaries=boundaries)
+    assert got == "US-osrednjeslovenska"
 
 
-def test_admin_region_of_a_source_with_no_resolver_is_the_country_unknown_bucket():
-    got = admin_region_for("nowhere", _tile(source_id="nowhere"), (0.0, 0.0),
-                           country="XX")
-    assert got == "XX-unknown"
+def test_every_source_with_a_provider_has_a_declared_decoder_or_centroid_entry():
+    for source_id in PROVIDER_BY_SOURCE:
+        assert source_id in REQUIRED_GRANULARITY
+        # ADMIN_DECODERS is optional per source; the centroid layer covers the
+        # rest, so the only hard requirement is a declared granularity.
+        if source_id in ADMIN_DECODERS:
+            assert ADMIN_DECODERS[source_id] is not None
 
 
-def test_every_registered_provider_source_has_an_admin_resolver_or_is_documented():
-    """A source with a provider but no resolver silently collapses to one
-    region bucket; that is permitted but must be a deliberate entry, not an
-    oversight."""
-    missing = set(PROVIDER_BY_SOURCE) - set(ADMIN_RESOLVERS)
-    assert missing == set(), f"sources with no admin resolver: {sorted(missing)}"
-
-
+# ── survey ────────────────────────────────────────────────────────────────────
 def test_survey_id_is_programme_by_region_by_year():
     assert survey_id_for("naip_visualization", "US-MN", date(2022, 7, 26)) == \
         "naip_visualization:US-MN:2022"
@@ -1008,32 +1112,52 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.att
 Create `data/aerial/corpus/attribution.py`:
 
 ```python
-"""Provider, survey and administrative region (design §7.2).
+"""Provider, survey and SUB-NATIONAL administrative region (design §7.2).
 
-The three anti-dominance caps that are not simple counts - provider <= 50% of
-the block target, survey <= 15%, administrative region <= 20% - are computed
-over values that registry.yaml does not carry. None of them may be invented:
-a fabricated region would make the geographic-spread cap report a spread that
-does not exist.
+Three anti-dominance caps are computed over values registry.yaml does not
+carry: provider <= 50% of the block target, survey <= 15%, administrative
+region <= 20%. None may be invented.
 
-The rules here are therefore:
+    `admin_region` IS SUB-NATIONAL. A COUNTRY-LEVEL VALUE IS A BUG.
 
-  * `provider` is a hand-authored table keyed by source id. A source that is
-    not in the table raises, so a newly added source cannot enter the corpus
-    with a guessed organisation.
-  * `admin_region` is resolved by a per-source resolver over evidence the tile
-    actually carries (an id pattern, a constant, or point-in-polygon against
-    supplied first-level admin polygons). When no resolver fires, the value is
-    the explicit "<country>-unknown" bucket - one bucket per country, which
-    makes the 20% cap bind HARDER than a correct answer would, never softer.
-  * `survey_id` is programme x region x year. An undated tile joins one
-    "undated" survey per region, again the conservative direction.
+At country granularity the 20% region cap makes a single-country block
+infeasible by construction: Slovenia would be capped at 2,000 crops against
+si_neighbours' 10,000 target, and Niedersachsen at 3,000 against eu_rest's
+15,000. The cap exists to force geographic spread INSIDE a country, so the
+unit must be the first-level sub-national division - or the next level down
+where the first level does not split the source at all:
+
+    us_naip           state                 tile-id decode (`<st>_m_...`)
+    si_dof            statistical region    centroid point-in-polygon (NUTS-3;
+                                            "Slovenia" is NOT a valid answer)
+    ch_swisstopo      canton                centroid point-in-polygon
+    at_basemap        Bundesland            centroid point-in-polygon
+    de_niedersachsen  Landkreis             centroid point-in-polygon (the Land
+                                            is one unit for the whole source)
+    es_pnoa           provincia             centroid point-in-polygon (NOT the
+                                            comunidad autonoma)
+    nl_pdok           provincie             centroid point-in-polygon
+    it_fvg            provincia             centroid point-in-polygon (the
+                                            region is one unit)
+    nz_linz           region                survey-name decode, else centroid
+
+The centroid path is therefore the primary mechanism, not a fallback. When
+neither a per-source decode nor the boundary layer resolves a unit,
+`admin_region_for` RAISES: the caller records a refusal, which is countable,
+instead of pooling the crop under a country bucket that would poison the cap.
+
+The boundary layer itself is caller-supplied data, not code: pass any GeoJSON
+FeatureCollection of first-level admin polygons in WGS84 whose licence permits
+this use, and name the property that carries the unit name. Nothing is
+downloaded here.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Mapping, Protocol
 
 from shapely.geometry import Point, shape
@@ -1046,10 +1170,14 @@ class UnknownProviderError(KeyError):
     pass
 
 
+class AdminRegionUnresolvedError(ValueError):
+    """No sub-national unit could be derived. Never downgraded to a country
+    value: see the module docstring."""
+
+
 # Organisation actually responsible for the imagery, as it must appear in the
-# dataset card's attribution. Keyed by registry source id. Wave A ids that are
-# not yet in registry.yaml are listed here so that adding the registry entry
-# does not also require editing this table.
+# dataset card's attribution. Keyed by registry source id. Wave A ids not yet
+# in registry.yaml are listed so adding the registry entry needs no edit here.
 PROVIDER_BY_SOURCE: dict[str, str] = {
     "us_naip": "USDA FSA/APFO",
     "si_dof": "GURS",
@@ -1060,6 +1188,20 @@ PROVIDER_BY_SOURCE: dict[str, str] = {
     "es_pnoa": "Instituto Geografico Nacional",
     "nl_pdok": "Kadaster / PDOK",
     "it_fvg": "Regione Autonoma Friuli Venezia Giulia",
+}
+
+# The unit each source's admin_region must name. Machine-readable so a test
+# can assert no source ever drops to country granularity.
+REQUIRED_GRANULARITY: dict[str, str] = {
+    "us_naip": "state",
+    "si_dof": "statistical_region",
+    "at_basemap": "bundesland",
+    "ch_swisstopo": "canton",
+    "nz_linz": "region",
+    "de_niedersachsen": "landkreis",
+    "es_pnoa": "provincia",
+    "nl_pdok": "provincie",
+    "it_fvg": "provincia",
 }
 
 
@@ -1079,19 +1221,9 @@ class AdminRegionResolver(Protocol):
 
 
 @dataclass(frozen=True)
-class ConstantRegion:
-    """For a product whose whole extent is one first-level admin unit."""
-    region: str
-
-    def region_for(self, tile: SourceTile,
-                   centroid_lonlat: tuple[float, float]) -> str | None:
-        return self.region
-
-
-@dataclass(frozen=True)
 class TileIdPatternRegion:
-    """Region carried by the tile id itself. The pattern must expose a named
-    group `region`; NAIP item ids begin with the two-letter state code."""
+    """Sub-national unit carried by the tile id. The pattern must expose a
+    named group `region`; NAIP item ids begin with the two-letter state code."""
     pattern: re.Pattern
 
     def region_for(self, tile: SourceTile,
@@ -1100,13 +1232,23 @@ class TileIdPatternRegion:
         return m.group("region") if m else None
 
 
-class GeoJsonRegion:
-    """Point-in-polygon against first-level admin polygons in WGS84.
+@dataclass(frozen=True)
+class StacPropertyRegion:
+    """Sub-national unit carried as a STAC item property, copied onto the tile
+    id by the discovery driver as `<region>|<id>`. Present for no Wave A
+    source today; declared so a source that gains one needs no new type."""
+    property_name: str
 
-    `features` is a parsed GeoJSON FeatureCollection; nothing is downloaded
-    here, so the caller decides where the boundary file comes from and the
-    tests build one inline.
-    """
+    def region_for(self, tile: SourceTile,
+                   centroid_lonlat: tuple[float, float]) -> str | None:
+        head, sep, _ = tile.tile_id.partition("|")
+        return head if sep else None
+
+
+class CentroidRegion:
+    """Point-in-polygon of the CROP CENTROID against first-level admin
+    polygons in WGS84. This is how six of the nine Wave A sources get a
+    sub-national unit at all, so it is the primary path, not a fallback."""
 
     def __init__(self, features: Mapping, property_name: str) -> None:
         feats = list(features["features"])
@@ -1123,29 +1265,45 @@ class GeoJsonRegion:
         return None
 
 
-# Per-source admin resolvers. A source present in PROVIDER_BY_SOURCE but
-# absent here would collapse to one region bucket by accident; the test suite
-# asserts the two tables agree, so every entry is deliberate.
-ADMIN_RESOLVERS: dict[str, AdminRegionResolver] = {
+def load_admin_boundaries(path, property_name: str) -> CentroidRegion:
+    """Read a GeoJSON FeatureCollection of admin polygons from disk. The
+    layer's own licence and provenance are the caller's responsibility and
+    belong in the licence manifest alongside the imagery sources."""
+    return CentroidRegion(json.loads(Path(path).read_text()), property_name)
+
+
+# Per-source decodes, where the unit is genuinely carried by the tile itself.
+# Everything else resolves through the centroid boundary layer.
+ADMIN_DECODERS: dict[str, AdminRegionResolver] = {
     "us_naip": TileIdPatternRegion(re.compile(r"^(?P<region>[a-z]{2})_m_")),
-    "si_dof": ConstantRegion("000"),          # SI is a single first-level unit
-    "at_basemap": ConstantRegion("unknown"),  # rendered mosaic, no per-tile Land
-    "ch_swisstopo": ConstantRegion("unknown"),
     "nz_linz": TileIdPatternRegion(re.compile(r"^(?P<region>[a-z-]+?)_\d{4}")),
-    "de_niedersachsen": ConstantRegion("NI"),
-    "es_pnoa": ConstantRegion("unknown"),
-    "nl_pdok": ConstantRegion("unknown"),
-    "it_fvg": ConstantRegion("FVG"),
 }
 
 
 def admin_region_for(source_id: str, tile: SourceTile,
-                     centroid_lonlat: tuple[float, float], *, country: str) -> str:
-    """`<country>-<region>`, or `<country>-unknown` when nothing resolves."""
-    resolver = ADMIN_RESOLVERS.get(source_id)
-    region = resolver.region_for(tile, centroid_lonlat) if resolver is not None else None
+                     centroid_lonlat: tuple[float, float], *, country: str,
+                     boundaries: CentroidRegion | None = None) -> str:
+    """`<country>-<sub-national unit>`.
+
+    Tries the source's own decode first, then the centroid boundary layer.
+    Raises if neither answers - a country-level value is never produced.
+    """
+    decoder = ADMIN_DECODERS.get(source_id)
+    region = decoder.region_for(tile, centroid_lonlat) if decoder is not None else None
+    if not region and boundaries is not None:
+        region = boundaries.region_for(tile, centroid_lonlat)
+        if not region:
+            raise AdminRegionUnresolvedError(
+                f"crop centroid {centroid_lonlat} for source {source_id!r} falls "
+                f"outside every polygon in the admin boundary layer; "
+                f"admin_region must be a {REQUIRED_GRANULARITY.get(source_id, 'sub-national')} "
+                f"unit and is never downgraded to the country")
     if not region:
-        region = "unknown"
+        raise AdminRegionUnresolvedError(
+            f"no {REQUIRED_GRANULARITY.get(source_id, 'sub-national')} unit for "
+            f"source {source_id!r} tile {tile.tile_id!r}: no tile-id decode matched "
+            f"and no admin boundary layer was supplied. A country-level value would "
+            f"cap this whole block at 20% (design §7.2), so this is refused")
     return f"{country}-{region.upper() if len(region) <= 3 else region}"
 
 
@@ -1158,23 +1316,23 @@ def survey_id_for(product_id: str, admin_region: str,
     return f"{product_id}:{admin_region}:{year}"
 ```
 
-Note on `admin_region_for`'s casing rule: NAIP's `mn` becomes `US-MN`; `unknown` (7 characters) stays lowercase, giving `US-unknown`; `FVG` stays `IT-FVG`. This is what the tests pin.
+Casing rule pinned by the tests: a unit of three characters or fewer is upper-cased (NAIP's `mn` -> `US-MN`), longer names keep their source spelling (`SI-osrednjeslovenska`).
 
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `python -m pytest data/aerial/tests/test_corpus_attribution.py -q`
-Expected: PASS, 14 passed.
+Expected: PASS, 21 passed.
 
 - [ ] **Step 5: Run the full suite**
 
 Run: `python -m pytest data/aerial -q`
-Expected: all pass, total up 14.
+Expected: all pass, total up 21.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add data/aerial/corpus/attribution.py data/aerial/tests/test_corpus_attribution.py
-git commit -m "corpus: provider/survey/admin-region derivation, fail-closed (design §7.2)"
+git commit -m "corpus: provider, survey and sub-national admin region; country granularity refused"
 ```
 
 ---
@@ -1331,8 +1489,8 @@ git commit -m "gate: selectable_routes, pinned to release_ready by construction"
 - Test: `data/aerial/tests/test_corpus_plan_pool.py`
 
 **Interfaces:**
-- Consumes: `gate.selectable_routes`, `gate.release_ready`, `gate.DEFAULT_USES`; `lattice.crop_cells_within`, `cell_bbox`, `cell_centre`, `crop_id`, `spatial_cell_id_for`, `split_block_id_for`; `attribution.provider_for`, `admin_region_for`, `survey_id_for`, `UnknownProviderError`; `candidate.BLOCKS`; `types.SourceTile`.
-- Produces: `PILOT_CROPS = 50_000`, `PILOT_BLOCK_SHARES`, `POOL_OVERBUILD = 1.7`, `pool_targets(...) -> dict[str, int]`, `PoolCaps`, `DEFAULT_POOL_CAPS`, `PoolEntry`, `PoolRefusal`, `PoolResult`, `DuplicateProductIdError`, `assert_unique_product_ids(registry)`, `build_pool(...) -> PoolResult`.
+- Consumes: `gate.selectable_routes`, `gate.release_ready`, `gate.DEFAULT_USES`; `lattice.crop_cells_within`, `cell_bbox`, `cell_centre`, `crop_id`, `spatial_cell_id_for`, `split_block_id_for`; `attribution.provider_for`, `admin_region_for`, `survey_id_for`, `UnknownProviderError`, `AdminRegionUnresolvedError`, `CentroidRegion`; `candidate.BLOCKS`; `types.SourceTile`.
+- Produces: `PILOT_CROPS = 50_000`, `PILOT_BLOCK_SHARES`, `POOL_OVERBUILD = 1.7`, `pool_targets(...) -> dict[str, int]`, `PoolCaps`, `DEFAULT_POOL_CAPS`, `PoolEntry`, `PoolRefusal`, `PoolResult`, `DuplicateProductIdError`, `assert_unique_product_ids(registry)`, `build_pool(*, registry, probe_store, tiles_by_product, targets, seed, caps=DEFAULT_POOL_CAPS, boundaries=None, uses=DEFAULT_USES) -> PoolResult`.
 
 `PoolEntry` fields (consumed by Task 6): `crop_id, source_id, product_id, route_id, tile_id, block, provider, survey_id, admin_region, crs, bbox, centroid_lonlat, spatial_cell_id, split_block_id, native_gsd_m, delivered_gsd_m, acquired_start, acquired_end, acquired_precision, licence_ref, route_rendered, geometry, declared_bands, href, tile`.
 
@@ -1355,6 +1513,7 @@ from datetime import date
 
 import pytest
 
+from data.aerial.corpus.attribution import CentroidRegion
 from data.aerial.corpus.lattice import CROP_SIZE_M, crop_cell_from_id
 from data.aerial.corpus.plan_pool import (
     DEFAULT_POOL_CAPS, PILOT_BLOCK_SHARES, PILOT_CROPS, POOL_OVERBUILD,
@@ -1438,6 +1597,26 @@ def _tiles(n, *, source_id="si_dof", product_id="dof050", crs="EPSG:3794",
     return out
 
 
+def _boundaries():
+    """One toy polygon covering every test tile, so the cap arithmetic below
+    is about the caps and not about how the toy layer is drawn. Task 3 already
+    proves two centroids in different polygons yield different units."""
+    return CentroidRegion({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": "toy"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[-180.0, -85.0], [180.0, -85.0], [180.0, 85.0], [-180.0, 85.0],
+              [-180.0, -85.0]]]}}]}, property_name="name")
+
+
+def _tiny_boundaries():
+    """A layer that covers no test tile, so the centroid lookup misses."""
+    return CentroidRegion({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": "elsewhere"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[100.0, 10.0], [101.0, 10.0], [101.0, 11.0], [100.0, 11.0],
+              [100.0, 10.0]]]}}]}, property_name="name")
+
+
 # ── targets ───────────────────────────────────────────────────────────────────
 def test_pilot_constants_match_the_design():
     assert PILOT_CROPS == 50_000
@@ -1469,7 +1648,7 @@ def test_a_product_that_is_not_release_ready_contributes_no_crops(tmp_path):
     reg = _registry(decision="deny")
     res = build_pool(registry=reg, probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(2)},
-                     targets={"si_neighbours": 100}, seed=7)
+                     targets={"si_neighbours": 100}, seed=7, boundaries=_boundaries())
     assert res.entries == ()
     assert any(r.reason.startswith("not_release_ready") for r in res.refusals)
 
@@ -1477,7 +1656,7 @@ def test_a_product_that_is_not_release_ready_contributes_no_crops(tmp_path):
 def test_an_unprobed_product_contributes_no_crops(tmp_path):
     res = build_pool(registry=_registry(), probe_store=ProbeStore(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(2)},
-                     targets={"si_neighbours": 100}, seed=7)
+                     targets={"si_neighbours": 100}, seed=7, boundaries=_boundaries())
     assert res.entries == ()
     assert any("no probe record" in r.reason for r in res.refusals)
 
@@ -1497,7 +1676,7 @@ def test_duplicate_product_ids_across_sources_are_refused():
 def test_entries_sit_on_the_crop_lattice_in_the_tile_crs(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(2)},
-                     targets={"si_neighbours": 20}, seed=7)
+                     targets={"si_neighbours": 20}, seed=7, boundaries=_boundaries())
     assert res.entries
     for e in res.entries:
         product, cell = crop_cell_from_id(e.crop_id)
@@ -1510,11 +1689,11 @@ def test_entries_sit_on_the_crop_lattice_in_the_tile_crs(tmp_path):
 def test_entries_carry_provider_survey_region_and_licence(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(1)},
-                     targets={"si_neighbours": 4}, seed=7)
+                     targets={"si_neighbours": 4}, seed=7, boundaries=_boundaries())
     e = res.entries[0]
     assert e.provider == "GURS"
-    assert e.admin_region == "SI-000"
-    assert e.survey_id == "dof050:SI-000:2023"
+    assert e.admin_region == "SI-toy"
+    assert e.survey_id == "dof050:SI-toy:2023"
     assert e.licence_ref == "lic@2026-07-29"
     assert e.route_id == "cog" and e.route_rendered is False
     assert e.native_gsd_m == 0.5 and e.delivered_gsd_m == 0.5
@@ -1524,7 +1703,7 @@ def test_entries_carry_provider_survey_region_and_licence(tmp_path):
 def test_centroid_is_wgs84_longitude_latitude(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(1)},
-                     targets={"si_neighbours": 1}, seed=7)
+                     targets={"si_neighbours": 1}, seed=7, boundaries=_boundaries())
     lon, lat = res.entries[0].centroid_lonlat
     assert 13.0 < lon < 17.0 and 45.0 < lat < 47.0
 
@@ -1539,9 +1718,21 @@ def test_a_tile_in_a_geographic_crs_is_refused_not_reprojected(tmp_path):
                         href="https://example.invalid/geo.tif")]
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): tiles},
-                     targets={"si_neighbours": 10}, seed=7)
+                     targets={"si_neighbours": 10}, seed=7, boundaries=_boundaries())
     assert res.entries == ()
     assert any(r.reason == "tile_crs_not_projected" for r in res.refusals)
+
+
+def test_a_crop_whose_admin_region_cannot_be_resolved_is_refused_and_counted(tmp_path):
+    """A country-level fallback would cap the whole block at 20% (design
+    §7.2), so an unresolvable region is a counted refusal instead."""
+    res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
+                     tiles_by_product={("si_dof", "dof050"): _tiles(1)},
+                     targets={"si_neighbours": 10}, seed=7,
+                     boundaries=_tiny_boundaries())
+    assert res.entries == ()
+    refusal = [r for r in res.refusals if r.reason.startswith("admin_region_unresolved")]
+    assert refusal and "361" in refusal[0].reason
 
 
 # ── caps ──────────────────────────────────────────────────────────────────────
@@ -1549,7 +1740,7 @@ def test_source_tile_cap_is_four(tmp_path):
     assert DEFAULT_POOL_CAPS.source_tile_max == 4
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(6)},
-                     targets={"si_neighbours": 1000}, seed=7)
+                     targets={"si_neighbours": 1000}, seed=7, boundaries=_boundaries())
     per_tile = Counter(e.tile_id for e in res.entries)
     assert max(per_tile.values()) <= 4
     assert len(res.entries) == 24
@@ -1562,7 +1753,7 @@ def test_spatial_cell_cap_is_thirty_for_si_neighbours(tmp_path):
     caps = PoolCaps(source_tile_max=10_000)
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(1)},
-                     targets={"si_neighbours": 10_000}, caps=caps, seed=7)
+                     targets={"si_neighbours": 10_000}, caps=caps, seed=7, boundaries=_boundaries())
     per_cell = Counter(e.spatial_cell_id for e in res.entries)
     assert max(per_cell.values()) <= 30
     assert res.cap_binds["spatial_cell"] > 0
@@ -1580,7 +1771,7 @@ def test_spatial_cell_cap_is_twelve_outside_si_neighbours(tmp_path):
                      probe_store=_store(tmp_path, [("us_naip", "naip_visualization",
                                                     "cog")]),
                      tiles_by_product={("us_naip", "naip_visualization"): tiles},
-                     targets={"naip": 10_000}, caps=caps, seed=7)
+                     targets={"naip": 10_000}, caps=caps, seed=7, boundaries=_boundaries())
     per_cell = Counter(e.spatial_cell_id for e in res.entries)
     assert max(per_cell.values()) <= 12
 
@@ -1601,7 +1792,7 @@ def test_provider_cap_does_not_apply_to_naip(tmp_path):
                                               product_id="naip_visualization",
                                               crs="EPSG:26915", x0=400_000.0,
                                               y0=4_800_000.0)},
-                     targets={"naip": 100}, seed=7)
+                     targets={"naip": 100}, seed=7, boundaries=_boundaries())
     assert len(res.entries) == 100          # 100 > 50% of the target
     assert res.cap_binds.get("provider", 0) == 0
 
@@ -1613,7 +1804,7 @@ def test_provider_cap_binds_at_half_the_block_target(tmp_path):
     caps = PoolCaps(survey_fraction=1.0, admin_region_fraction=1.0)
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(60)},
-                     targets={"si_neighbours": 100}, caps=caps, seed=7)
+                     targets={"si_neighbours": 100}, caps=caps, seed=7, boundaries=_boundaries())
     assert len(res.entries) == 50           # one provider, capped at 50%
     assert res.cap_binds["provider"] > 0
     assert res.shortfalls["si_neighbours"] == 50
@@ -1623,7 +1814,7 @@ def test_survey_cap_binds_at_fifteen_percent(tmp_path):
     caps = PoolCaps(provider_fraction=1.0, admin_region_fraction=1.0)
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(60)},
-                     targets={"si_neighbours": 100}, caps=caps, seed=7)
+                     targets={"si_neighbours": 100}, caps=caps, seed=7, boundaries=_boundaries())
     assert len(res.entries) == 15
     assert res.cap_binds["survey"] > 0
 
@@ -1632,7 +1823,7 @@ def test_admin_region_cap_binds_at_twenty_percent(tmp_path):
     caps = PoolCaps(provider_fraction=1.0, survey_fraction=1.0)
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(60)},
-                     targets={"si_neighbours": 100}, caps=caps, seed=7)
+                     targets={"si_neighbours": 100}, caps=caps, seed=7, boundaries=_boundaries())
     assert len(res.entries) == 20
     assert res.cap_binds["admin_region"] > 0
 
@@ -1640,7 +1831,7 @@ def test_admin_region_cap_binds_at_twenty_percent(tmp_path):
 def test_shortfall_names_every_underfilled_block(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(1)},
-                     targets={"si_neighbours": 500, "naip": 200}, seed=7)
+                     targets={"si_neighbours": 500, "naip": 200}, seed=7, boundaries=_boundaries())
     assert res.shortfalls["naip"] == 200
     assert res.shortfalls["si_neighbours"] > 0
 
@@ -1650,8 +1841,8 @@ def test_the_same_seed_gives_the_same_pool(tmp_path):
     kw = dict(registry=_registry(), probe_store=_store(tmp_path),
               tiles_by_product={("si_dof", "dof050"): _tiles(6)},
               targets={"si_neighbours": 20})
-    a = build_pool(seed=11, **kw)
-    b = build_pool(seed=11, **kw)
+    a = build_pool(seed=11, boundaries=_boundaries(), **kw)
+    b = build_pool(seed=11, boundaries=_boundaries(), **kw)
     assert [e.crop_id for e in a.entries] == [e.crop_id for e in b.entries]
 
 
@@ -1659,8 +1850,8 @@ def test_a_different_seed_gives_a_different_spread_under_the_same_caps(tmp_path)
     kw = dict(registry=_registry(), probe_store=_store(tmp_path),
               tiles_by_product={("si_dof", "dof050"): _tiles(6)},
               targets={"si_neighbours": 20})
-    a = build_pool(seed=11, **kw)
-    b = build_pool(seed=12, **kw)
+    a = build_pool(seed=11, boundaries=_boundaries(), **kw)
+    b = build_pool(seed=12, boundaries=_boundaries(), **kw)
     assert {e.crop_id for e in a.entries} != {e.crop_id for e in b.entries}
     assert len(a.entries) == len(b.entries)
 
@@ -1668,7 +1859,7 @@ def test_a_different_seed_gives_a_different_spread_under_the_same_caps(tmp_path)
 def test_entries_are_unique(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(6)},
-                     targets={"si_neighbours": 24}, seed=7)
+                     targets={"si_neighbours": 24}, seed=7, boundaries=_boundaries())
     ids = [e.crop_id for e in res.entries]
     assert len(ids) == len(set(ids))
 ```
@@ -1721,7 +1912,8 @@ from pyproj import CRS
 from rasterio.warp import transform_bounds
 
 from data.aerial.corpus.attribution import (
-    UnknownProviderError, admin_region_for, provider_for, survey_id_for,
+    AdminRegionUnresolvedError, UnknownProviderError, admin_region_for,
+    provider_for, survey_id_for,
 )
 from data.aerial.corpus.lattice import (
     cell_bbox, cell_centre, crop_cells_within, crop_id, spatial_cell_id_for,
@@ -1843,7 +2035,8 @@ def _order_key(seed: int, crop_id_value: str) -> str:
                            digest_size=16).hexdigest()
 
 
-def _candidates_for_product(src, prod, route, tiles, refusals) -> list[PoolEntry]:
+def _candidates_for_product(src, prod, route, tiles, refusals,
+                            boundaries) -> list[PoolEntry]:
     out: list[PoolEntry] = []
     country = src.countries[0] if src.countries else "XX"
     try:
@@ -1851,6 +2044,7 @@ def _candidates_for_product(src, prod, route, tiles, refusals) -> list[PoolEntry
     except UnknownProviderError as exc:
         refusals.append(PoolRefusal(src.id, prod.id, f"unknown_provider: {exc}"))
         return out
+    unresolved_region = 0
     for tile in tiles:
         if not CRS.from_user_input(tile.tile_crs).is_projected:
             refusals.append(PoolRefusal(src.id, prod.id, "tile_crs_not_projected"))
@@ -1860,16 +2054,25 @@ def _candidates_for_product(src, prod, route, tiles, refusals) -> list[PoolEntry
             cx, cy = cell_centre(cell)
             lon_min, lat_min, lon_max, lat_max = transform_bounds(
                 tile.tile_crs, "EPSG:4326", *bbox)
-            admin_region = admin_region_for(src.id, tile, ((lon_min + lon_max) / 2.0,
-                                                           (lat_min + lat_max) / 2.0),
-                                            country=country)
+            centroid = ((lon_min + lon_max) / 2.0, (lat_min + lat_max) / 2.0)
+            try:
+                admin_region = admin_region_for(src.id, tile, centroid,
+                                                country=country,
+                                                boundaries=boundaries)
+            except AdminRegionUnresolvedError:
+                # A country-level fallback would cap the whole block at 20%
+                # (design §7.2). Drop the crop and count it instead; the
+                # refusal below names the total so an unusable boundary layer
+                # is impossible to miss.
+                unresolved_region += 1
+                continue
             out.append(PoolEntry(
                 crop_id=crop_id(prod.id, cell),
                 source_id=src.id, product_id=prod.id, route_id=route.id,
                 tile_id=tile.tile_id, block=src.block, provider=provider,
                 survey_id=survey_id_for(prod.id, admin_region, tile.acquired_start),
                 admin_region=admin_region, crs=tile.tile_crs, bbox=bbox,
-                centroid_lonlat=((lon_min + lon_max) / 2.0, (lat_min + lat_max) / 2.0),
+                centroid_lonlat=centroid,
                 spatial_cell_id=spatial_cell_id_for(tile.tile_crs, cx, cy),
                 split_block_id=split_block_id_for(tile.tile_crs, cx, cy),
                 native_gsd_m=tile.native_gsd_m, delivered_gsd_m=route.delivered_gsd_m,
@@ -1878,12 +2081,19 @@ def _candidates_for_product(src, prod, route, tiles, refusals) -> list[PoolEntry
                 licence_ref=prod.licence, route_rendered=route.rendered,
                 geometry=prod.geometry, declared_bands=tuple(prod.bands),
                 href=tile.href, tile=tile))
+    if unresolved_region:
+        refusals.append(PoolRefusal(
+            src.id, prod.id,
+            f"admin_region_unresolved: {unresolved_region} crop(s) had no "
+            f"sub-national administrative unit; a country-level value would cap "
+            f"this block at 20% of its target (design §7.2), so they are refused"))
     return out
 
 
 def build_pool(*, registry: Registry, probe_store, tiles_by_product,
                targets: Mapping[str, int], seed: int,
                caps: PoolCaps = DEFAULT_POOL_CAPS,
+               boundaries=None,
                uses: Sequence[str] = DEFAULT_USES) -> PoolResult:
     """Enumerate candidate crops, deterministically, under the pool caps.
 
@@ -1892,6 +2102,13 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
     only part that touches the network, and keeping it out of here is what
     lets the pool be tested offline and replayed byte-for-byte from a stored
     tile list.
+
+    `boundaries` is a `corpus.attribution.CentroidRegion` over first-level
+    sub-national admin polygons. Six of the nine Wave A sources carry no
+    region field at all, so without it every one of their crops is refused -
+    which is the intended behaviour, not a crash, because the alternative is
+    a country-level `admin_region` that caps a single-country block at 20%
+    of its own target.
     """
     assert_unique_product_ids(registry)
     refusals: list[PoolRefusal] = []
@@ -1912,8 +2129,8 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
             if not tiles:
                 refusals.append(PoolRefusal(src.id, prod.id, "no_tiles_discovered"))
                 continue
-            candidates.extend(
-                _candidates_for_product(src, prod, routes[0], tiles, refusals))
+            candidates.extend(_candidates_for_product(
+                src, prod, routes[0], tiles, refusals, boundaries))
 
     candidates.sort(key=lambda e: (_order_key(seed, e.crop_id), e.crop_id))
 
@@ -1993,7 +2210,7 @@ git commit -m "corpus: deterministic candidate pool behind the release gate, und
 
 **Interfaces:**
 - Consumes: `plan_pool.PoolEntry`; `types.NativeRequest`, `NativeRead`, `Provenance`, `Radiometry`; `grid.resample.grid_for_bbox`, `to_target_grid`, `MIN_VALID_FRACTION`, `ResampleError`; `identity.canonical_crop_hash`, `geo_identity`; `drivers.raster.footprint.split_footprint`, `FootprintBandError`; `candidate.CropCandidate`, `MissingRefetchRecordError`, `_validate_refetch_record`.
-- Produces: `TARGET_GSD_M = 1.0`, `CROP_PX = 1024`, `FETCH_REJECT_REASONS`, `MissingRgbBandsError`, `IngestRecord` (with `.to_candidate(...)`), `FetchOutcome`, `crop_png_path(entry) -> str`, `rgb_from(pixels, band_order) -> np.ndarray`, `fetch_crop(entry, *, raster, transport, out_root) -> FetchOutcome`, `write_ingest_record`, `read_ingest_record`, `load_records(out_root) -> tuple[IngestRecord, ...]`.
+- Produces: `TARGET_GSD_M = 1.0`, `CROP_PX = 1024`, `FETCH_REJECT_REASONS`, `MissingRgbBandsError`, `IngestRecord` (with `.to_candidate(...)`), `FetchOutcome`, `crop_png_path(entry) -> str`, `valid_mask_path(record_or_entry) -> str`, `rgb_from(pixels, band_order) -> np.ndarray`, `fetch_crop(entry, *, raster, transport, out_root) -> FetchOutcome`, `write_ingest_record`, `read_ingest_record`, `load_records(out_root) -> tuple[IngestRecord, ...]`, `load_rgb(out_root, record) -> np.ndarray`, `load_valid_mask(out_root, record) -> np.ndarray`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -2019,7 +2236,7 @@ from rasterio.transform import from_origin
 
 from data.aerial.corpus.fetch import (
     CROP_PX, TARGET_GSD_M, IngestRecord, crop_png_path, fetch_crop, load_records,
-    read_ingest_record, rgb_from,
+    load_rgb, load_valid_mask, read_ingest_record, rgb_from, valid_mask_path,
 )
 from data.aerial.corpus.plan_pool import PoolEntry
 from data.aerial.drivers.raster.cog import CogRaster
@@ -2070,8 +2287,9 @@ def _entry(href, *, tile_id="t000", declared_bands=("R", "G", "B"), native_gsd_m
                       acquired_precision="day", href=href)
     return PoolEntry(
         crop_id=CROP_ID, source_id="si_dof", product_id="dof050", route_id="gurs_cog",
-        tile_id=tile_id, block=block, provider="GURS", survey_id="dof050:SI-000:2023",
-        admin_region="SI-000", crs=CRS, bbox=BBOX, centroid_lonlat=(14.5, 46.05),
+        tile_id=tile_id, block=block, provider="GURS",
+        survey_id="dof050:SI-osrednjeslovenska:2023",
+        admin_region="SI-osrednjeslovenska", crs=CRS, bbox=BBOX, centroid_lonlat=(14.5, 46.05),
         spatial_cell_id="epsg3794_10000_46_10", split_block_id="epsg3794_20000_23_5",
         native_gsd_m=native_gsd_m, delivered_gsd_m=delivered_gsd_m,
         acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
@@ -2245,6 +2463,42 @@ def test_a_driver_failure_is_recorded_not_raised(tmp_path):
     assert "connection reset" in out.detail
 
 
+def test_a_fully_valid_crop_writes_no_mask_sidecar(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    assert not (root / valid_mask_path(out.record)).exists()
+    assert load_valid_mask(root, out.record).all()
+
+
+def test_a_partly_covered_crop_round_trips_its_valid_mask(tmp_path):
+    """QC's missing-pixel and source-border checks need the mask, and an RGB
+    PNG cannot carry it."""
+    a = np.zeros((2048, 2048, 4), np.uint8)
+    a[..., :3] = 100
+    a[..., 3] = 255
+    a[:256, :, 3] = 0
+    href = _write_tif(tmp_path / "src.tif", a)
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    mask = load_valid_mask(root, out.record)
+    assert mask.shape == (CROP_PX, CROP_PX)
+    assert not mask[:120, :].any()
+    assert mask[200:, :].all()
+    assert abs(float(mask.mean()) - out.record.valid_fraction) < 1e-6
+
+
+def test_load_rgb_returns_the_written_pixels(tmp_path):
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry(href), raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    arr = load_rgb(root, out.record)
+    assert arr.shape == (CROP_PX, CROP_PX, 3) and arr.dtype == np.uint8
+
+
 def test_target_grid_constants_are_the_operating_point():
     assert TARGET_GSD_M == 1.0 and CROP_PX == 1024
 ```
@@ -2325,6 +2579,20 @@ def crop_png_path(entry: PoolEntry) -> str:
     """Relative path of the crop's PNG. Sharded by block and 20 km split
     block so no directory holds more than a few thousand files."""
     return f"crops/{entry.block}/{entry.split_block_id}/{entry.crop_id}.png"
+
+
+def valid_mask_path(record_or_entry) -> str:
+    """Relative path of the crop's valid mask, if it has one.
+
+    The mask is written ONLY when the crop is not fully valid, which is the
+    minority case - but it must be written, because QC's missing-pixel and
+    source-border checks need the mask and an RGB PNG cannot carry it. A
+    reader that finds no mask file treats the crop as fully valid, which is
+    exactly what its absence means.
+    """
+    base = (record_or_entry.png_path if hasattr(record_or_entry, "png_path")
+            else crop_png_path(record_or_entry))
+    return base[:-len(".png")] + ".valid.png"
 
 
 def rgb_from(pixels: np.ndarray, band_order: Sequence[str]) -> np.ndarray:
@@ -2454,10 +2722,32 @@ def read_ingest_record(path: Path) -> IngestRecord:
 
 def load_records(out_root: Path) -> tuple[IngestRecord, ...]:
     """Every successfully ingested crop under `out_root`, in sorted path order
-    so a rebuild of the table is deterministic."""
-    root = Path(out_root)
+    so a rebuild of the table is deterministic.
+
+    Scoped to the `crops/` subtree on purpose: the run also writes
+    `ingest_report.json` at the root, and a bare `rglob("*.json")` would try to
+    parse it as a crop record.
+    """
+    root = Path(out_root) / "crops"
+    if not root.exists():
+        return ()
     paths = sorted(p for p in root.rglob("*.json") if not p.name.endswith(".reject.json"))
     return tuple(read_ingest_record(p) for p in paths)
+
+
+def load_rgb(out_root: Path, record: IngestRecord) -> np.ndarray:
+    with Image.open(Path(out_root) / record.png_path) as im:
+        return np.asarray(im.convert("RGB"))
+
+
+def load_valid_mask(out_root: Path, record: IngestRecord) -> np.ndarray:
+    """The crop's valid mask. Absent file means fully valid - see
+    `valid_mask_path`."""
+    path = Path(out_root) / valid_mask_path(record)
+    if not path.exists():
+        return np.ones((CROP_PX, CROP_PX), bool)
+    with Image.open(path) as im:
+        return np.asarray(im.convert("L")) > 0
 
 
 def _sidecar_paths(out_root: Path, entry: PoolEntry) -> tuple[Path, Path, Path]:
@@ -2542,6 +2832,11 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path) -> FetchO
 
     _atomic_write(png_path, lambda p: Image.fromarray(rgb, mode="RGB").save(
         p, format="PNG", compress_level=9))
+    if not result.valid.all():
+        mask_png = Path(out_root) / valid_mask_path(entry)
+        mask_img = Image.fromarray((result.valid * 255).astype(np.uint8), mode="L")
+        _atomic_write(mask_png,
+                      lambda p: mask_img.save(p, format="PNG", compress_level=9))
 
     record = IngestRecord(
         crop_id=entry.crop_id, source_id=entry.source_id, product_id=entry.product_id,
@@ -2568,12 +2863,12 @@ Note: `Image.fromarray(...).save(p, format="PNG")` is given an explicit `format`
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
-Expected: PASS, 15 passed.
+Expected: PASS, 18 passed.
 
 - [ ] **Step 5: Run the full suite**
 
 Run: `python -m pytest data/aerial -q`
-Expected: all pass, total up 15.
+Expected: all pass, total up 18.
 
 - [ ] **Step 6: Commit**
 
@@ -2819,7 +3114,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `python -m pytest data/aerial/tests/test_corpus_fetch.py -q`
-Expected: PASS, 21 passed (15 from Task 6 plus 6).
+Expected: PASS, 24 passed (18 from Task 6 plus 6).
 
 - [ ] **Step 5: Run the full suite**
 
@@ -3752,7 +4047,7 @@ def _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794, crs="EPSG:3794",
     return CropCandidate(
         crop_id=crop_id, source_id=source_id, product_id=product_id, route_id="r",
         tile_id="t", block="si_neighbours", provider="GURS",
-        survey_id="s", admin_region="SI-000", crs=crs, bbox=bbox,
+        survey_id="s", admin_region="SI-osrednjeslovenska", crs=crs, bbox=bbox,
         centroid_lonlat=(14.5, 46.05), spatial_cell_id="epsg3794_10000_46_10",
         split_block_id="epsg3794_20000_23_5",
         geo_identity=f"{crs}|{bbox}|{start}", canonical_crop_hash="c" * 64,
@@ -4029,3 +4324,699 @@ Expected: all pass, total up 13.
 git add data/aerial/corpus/dedup.py data/aerial/tests/test_corpus_dedup.py
 git commit -m "corpus: geographic dedup on geo_identity plus a global ground key (D4 stage 1)"
 ```
+
+---
+
+### Task 11: `dedup.py` — perceptual dedup (D4, stage 2)
+
+**Files:**
+- Modify: `data/aerial/corpus/dedup.py` (append)
+- Test: `data/aerial/tests/test_corpus_dedup.py` (append)
+
+**Interfaces:**
+- Consumes: Task 10's `UnionFind`, `first_wins_key`, `apply_geographic_dedup`.
+- Produces: `PHASH_BANDS = 4`, `PHASH_MAX_DISTANCE = 6`, `EMBED_COSINE_THRESHOLD = 0.985`, `phash_for(rgb) -> int`, `hamming(a, b) -> int`, `phash_buckets(hashes) -> dict`, `default_embedding(rgb) -> np.ndarray`, `cosine(a, b) -> float`, `png_loader(out_root) -> Callable[[CropCandidate], np.ndarray]`, `apply_perceptual_dedup(rows, *, ratings, image_loader, embed=default_embedding, phash_max_distance=PHASH_MAX_DISTANCE, cosine_threshold=EMBED_COSINE_THRESHOLD) -> tuple[CropCandidate, ...]`, `dedup(rows, *, ratings, image_loader, embed=default_embedding) -> tuple[CropCandidate, ...]`.
+
+- [ ] **Step 1: Write the failing test**
+
+Append to `data/aerial/tests/test_corpus_dedup.py`:
+
+```python
+# ── stage 2: perceptual ───────────────────────────────────────────────────────
+import io  # noqa: E402
+
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from data.aerial.corpus.dedup import (  # noqa: E402
+    EMBED_COSINE_THRESHOLD, PHASH_MAX_DISTANCE, cosine, default_embedding, dedup,
+    hamming, phash_for,
+)
+
+M = 128
+
+
+def _scene_a():
+    y, x = np.mgrid[0:M, 0:M].astype(np.float64)
+    base = 110.0 + 40.0 * np.sin(x / 9.0) + 30.0 * np.cos(y / 13.0)
+    return np.clip(np.stack([base + 15.0, base, base - 15.0], axis=2),
+                   0, 255).astype(np.uint8)
+
+
+def _scene_b():
+    y, x = np.mgrid[0:M, 0:M].astype(np.float64)
+    base = 90.0 + 55.0 * np.sin(y / 4.0) * np.cos(x / 31.0)
+    return np.clip(np.stack([base - 20.0, base + 25.0, base], axis=2),
+                   0, 255).astype(np.uint8)
+
+
+def _jpeg(img, quality=30):
+    buf = io.BytesIO()
+    Image.fromarray(img, mode="RGB").save(buf, format="JPEG", quality=quality)
+    buf.seek(0)
+    return np.asarray(Image.open(buf).convert("RGB"))
+
+
+def test_hamming_counts_differing_bits():
+    assert hamming(0b1011, 0b1001) == 1
+    assert hamming(0, 0xFFFF_FFFF_FFFF_FFFF) == 64
+
+
+def test_phash_of_a_recompressed_copy_is_close():
+    assert hamming(phash_for(_scene_a()), phash_for(_jpeg(_scene_a()))) \
+        <= PHASH_MAX_DISTANCE
+
+
+def test_phash_of_a_different_scene_is_far():
+    assert hamming(phash_for(_scene_a()), phash_for(_scene_b())) > PHASH_MAX_DISTANCE
+
+
+def test_the_default_embedding_is_deterministic_and_unit_length():
+    e1, e2 = default_embedding(_scene_a()), default_embedding(_scene_a())
+    assert np.allclose(e1, e2)
+    assert abs(float(np.linalg.norm(e1)) - 1.0) < 1e-9
+
+
+def test_cosine_of_an_image_with_itself_is_one():
+    e = default_embedding(_scene_a())
+    assert abs(cosine(e, e) - 1.0) < 1e-9
+
+
+def test_cosine_separates_two_different_scenes():
+    assert cosine(default_embedding(_scene_a()),
+                  default_embedding(_scene_b())) < EMBED_COSINE_THRESHOLD
+
+
+def _pair_on_different_ground(img_a, img_b):
+    """Two crops far enough apart that stage 1 cannot merge them, so only the
+    perceptual stage can."""
+    a = _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794)
+    b = _row(crop_id="dof050__epsg3794__700_98",
+             bbox=(716_800.0, 100_352.0, 717_824.0, 101_376.0))
+    return [a, b], {a.png_path: img_a, b.png_path: img_b}
+
+
+def test_a_recompressed_copy_of_distant_ground_is_a_perceptual_duplicate():
+    rows, images = _pair_on_different_ground(_scene_a(), _jpeg(_scene_a()))
+    out = dedup(rows, ratings=RATINGS, image_loader=lambda r: images[r.png_path])
+    assert len({r.dedup_group for r in out}) == 1
+    assert sum(r.dedup_survivor for r in out) == 1
+
+
+def test_two_different_scenes_stay_separate():
+    rows, images = _pair_on_different_ground(_scene_a(), _scene_b())
+    out = dedup(rows, ratings=RATINGS, image_loader=lambda r: images[r.png_path])
+    assert len({r.dedup_group for r in out}) == 2
+    assert all(r.dedup_survivor for r in out)
+
+
+def test_perceptual_merging_keeps_the_better_rated_survivor():
+    a = _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794)
+    b = _row(crop_id="swissimage__epsg3794__700_98", source_id="ch_swisstopo",
+             product_id="swissimage",
+             bbox=(716_800.0, 100_352.0, 717_824.0, 101_376.0))
+    images = {a.png_path: _scene_a(), b.png_path: _jpeg(_scene_a())}
+    out = dedup([b, a], ratings=RATINGS, image_loader=lambda r: images[r.png_path])
+    survivor = [r for r in out if r.dedup_survivor][0]
+    assert survivor.source_id == "si_dof"
+
+
+def test_both_stages_run_and_every_row_survives_as_a_row():
+    a = _row(start=date(2020, 6, 1))
+    b = _row(start=date(2023, 5, 4))
+    c = _row(crop_id="dof050__epsg3794__700_98",
+             bbox=(716_800.0, 100_352.0, 717_824.0, 101_376.0))
+    images = {a.png_path: _scene_a(), b.png_path: _scene_a(),
+              c.png_path: _scene_b()}
+    out = dedup([a, b, c], ratings=RATINGS,
+                image_loader=lambda r: images[r.png_path])
+    assert len(out) == 3
+    assert sum(r.dedup_survivor for r in out) == 2   # one geographic pair + one
+    assert all(r.dedup_group for r in out)
+
+
+def test_perceptual_dedup_is_order_independent():
+    a = _row(crop_id="dof050__epsg3794__450_98", bbox=BBOX_3794)
+    b = _row(crop_id="dof050__epsg3794__700_98",
+             bbox=(716_800.0, 100_352.0, 717_824.0, 101_376.0))
+    images = {a.png_path: _scene_a(), b.png_path: _jpeg(_scene_a())}
+    loader = lambda r: images[r.png_path]      # noqa: E731
+    assert dedup([a, b], ratings=RATINGS, image_loader=loader) == \
+        dedup([b, a], ratings=RATINGS, image_loader=loader)
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_dedup.py -q`
+Expected: FAIL — `ImportError: cannot import name 'phash_for' from 'data.aerial.corpus.dedup'`
+
+- [ ] **Step 3: Write the implementation**
+
+Append to `data/aerial/corpus/dedup.py`:
+
+```python
+# ── stage 2: perceptual ───────────────────────────────────────────────────────
+from pathlib import Path  # noqa: E402
+from typing import Callable  # noqa: E402
+
+import imagehash  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+PHASH_BITS = 64
+# Multi-index hashing: two hashes within PHASH_MAX_DISTANCE of each other must
+# agree exactly on at least one of PHASH_BANDS equal slices (pigeonhole), so
+# bucketing on the slices finds every true near-pair without comparing all
+# pairs. At 85,000 candidates the all-pairs alternative is 3.6e9 comparisons.
+PHASH_BANDS = 4
+PHASH_MAX_DISTANCE = 6
+# Deliberately high: an embedding pair is only ever tested when the pHash
+# pre-filter already called it near-identical, so this threshold decides
+# between "near-identical" and "identical enough to be one crop".
+EMBED_COSINE_THRESHOLD = 0.985
+
+EMBED_GRID = 3
+EMBED_COLOUR_BINS = 8
+EMBED_ORIENTATION_BINS = 8
+
+
+def phash_for(rgb: np.ndarray) -> int:
+    return int(str(imagehash.phash(Image.fromarray(rgb, mode="RGB"))), 16)
+
+
+def hamming(a: int, b: int) -> int:
+    return bin(a ^ b).count("1")
+
+
+def phash_buckets(hashes: dict) -> dict:
+    """member -> hash, inverted to (band index, band value) -> [members]."""
+    width = PHASH_BITS // PHASH_BANDS
+    mask = (1 << width) - 1
+    out: dict = {}
+    for member, h in hashes.items():
+        for i in range(PHASH_BANDS):
+            out.setdefault((i, (h >> (i * width)) & mask), []).append(member)
+    return out
+
+
+def default_embedding(rgb: np.ndarray) -> np.ndarray:
+    """A deterministic, model-free crop descriptor: per-cell colour histograms
+    plus a gradient-orientation histogram, on a 3x3 spatial grid, L2
+    normalised.
+
+    Model-free on purpose. Ingest must run offline and reproducibly, and the
+    labelling plan owns RemoteCLIP; any embedding with this signature can be
+    substituted through `dedup(..., embed=...)` without touching this module.
+    """
+    a = rgb.astype(np.float64)
+    l = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+    gy, gx = np.gradient(l)
+    orientation = (np.arctan2(gy, gx) + np.pi) / (2 * np.pi)  # 0..1
+    magnitude = np.hypot(gx, gy)
+
+    h, w = l.shape
+    parts: list[np.ndarray] = []
+    ys = np.linspace(0, h, EMBED_GRID + 1).astype(int)
+    xs = np.linspace(0, w, EMBED_GRID + 1).astype(int)
+    for iy in range(EMBED_GRID):
+        for ix in range(EMBED_GRID):
+            cell = a[ys[iy]:ys[iy + 1], xs[ix]:xs[ix + 1], :]
+            for c in range(3):
+                hist, _ = np.histogram(cell[..., c], bins=EMBED_COLOUR_BINS,
+                                       range=(0.0, 256.0))
+                parts.append(hist.astype(np.float64))
+            o = orientation[ys[iy]:ys[iy + 1], xs[ix]:xs[ix + 1]]
+            m = magnitude[ys[iy]:ys[iy + 1], xs[ix]:xs[ix + 1]]
+            hist, _ = np.histogram(o, bins=EMBED_ORIENTATION_BINS, range=(0.0, 1.0),
+                                   weights=m)
+            parts.append(hist.astype(np.float64))
+
+    vec = np.concatenate(parts)
+    norm = float(np.linalg.norm(vec))
+    return vec / norm if norm > 0 else vec
+
+
+def cosine(a: np.ndarray, b: np.ndarray) -> float:
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return float(np.dot(a, b) / (na * nb))
+
+
+def png_loader(out_root) -> Callable[[CropCandidate], np.ndarray]:
+    root = Path(out_root)
+
+    def load(row: CropCandidate) -> np.ndarray:
+        with Image.open(root / row.png_path) as im:
+            return np.asarray(im.convert("RGB"))
+
+    return load
+
+
+def apply_perceptual_dedup(rows: Sequence[CropCandidate], *,
+                           ratings: Mapping[tuple[str, str], str],
+                           image_loader,
+                           embed=default_embedding,
+                           phash_max_distance: int = PHASH_MAX_DISTANCE,
+                           cosine_threshold: float = EMBED_COSINE_THRESHOLD
+                           ) -> tuple[CropCandidate, ...]:
+    """Merge stage-1 groups whose SURVIVORS are perceptually the same crop.
+
+    Only survivors are hashed and embedded: a stage-1 non-survivor is already
+    accounted for, and re-comparing it would cost 1.7x the work for no new
+    information. When two groups merge, every member of both is re-pointed at
+    the merged group's single survivor.
+    """
+    rows = list(rows)
+    members: dict[str, list[CropCandidate]] = {}
+    for row in rows:
+        members.setdefault(row.dedup_group, []).append(row)
+
+    representatives = {gid: min(group, key=lambda r: first_wins_key(r, ratings))
+                       for gid, group in members.items()}
+    hashes = {gid: phash_for(image_loader(rep))
+              for gid, rep in representatives.items()}
+
+    uf = UnionFind()
+    for gid in members:
+        uf.add(gid)
+    embeddings: dict[str, np.ndarray] = {}
+    for bucket in phash_buckets(hashes).values():
+        for i, a in enumerate(sorted(bucket)):
+            for b in sorted(bucket)[i + 1:]:
+                if uf.find(a) == uf.find(b):
+                    continue
+                if hamming(hashes[a], hashes[b]) > phash_max_distance:
+                    continue
+                for gid in (a, b):
+                    if gid not in embeddings:
+                        embeddings[gid] = embed(image_loader(representatives[gid]))
+                if cosine(embeddings[a], embeddings[b]) >= cosine_threshold:
+                    uf.union(a, b)
+
+    return _annotate(rows, uf, lambda r: r.dedup_group, ratings)
+
+
+def dedup(rows: Sequence[CropCandidate], *,
+          ratings: Mapping[tuple[str, str], str], image_loader,
+          embed=default_embedding) -> tuple[CropCandidate, ...]:
+    """Both stages, in the order design D4 requires: geographic, then
+    perceptual over the geographic survivors."""
+    return apply_perceptual_dedup(
+        apply_geographic_dedup(rows, ratings=ratings),
+        ratings=ratings, image_loader=image_loader, embed=embed)
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_dedup.py -q`
+Expected: PASS, 24 passed (13 from Task 10 plus 11).
+
+If `test_phash_of_a_different_scene_is_far` or `test_cosine_separates_two_different_scenes` fails, change the two synthetic scenes so they differ more, not the thresholds: the thresholds are the shipped contract and moving them changes what the corpus considers a duplicate.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 11.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/dedup.py data/aerial/tests/test_corpus_dedup.py
+git commit -m "corpus: perceptual dedup, pHash bucketing then embedding cosine (D4 stage 2)"
+```
+
+---
+
+### Task 12: `ingest.py` — pool → fetch → QC → dedup → one Parquet table
+
+This is the deliverable the selection/labelling plan consumes: `candidates.parquet` plus the PNGs, plus a machine-readable ingest report naming every refusal, every fetch rejection and every QC rejection reason.
+
+**Files:**
+- Create: `data/aerial/corpus/ingest.py`
+- Test: `data/aerial/tests/test_corpus_ingest.py`
+
+**Interfaces:**
+- Consumes: `plan_pool.build_pool`, `pool_targets`, `DEFAULT_POOL_CAPS`; `fetch.fetch_pool`, `registry_driver_factory`, `DEFAULT_WORKERS`, `load_rgb`, `load_valid_mask`; `qc.run_qc`, `QC_REASONS`, `QC_GAPS`; `dedup.dedup`, `ratings_from_registry`, `png_loader`; `candidate.write_parquet`, `read_parquet`.
+- Produces: `CANDIDATES_FILENAME = "candidates.parquet"`, `REPORT_FILENAME = "ingest_report.json"`, `IngestResult`, `qc_candidates(records, *, out_root) -> tuple[CropCandidate, ...]`, `run_ingest(...) -> IngestResult`, `write_ingest_report(result, path) -> Path`.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `data/aerial/tests/test_corpus_ingest.py`:
+
+```python
+"""End-to-end ingest: pool -> fetch -> QC -> dedup -> Parquet.
+
+Offline: the tiles are real GeoTIFFs in tmp_path, read through CogRaster with
+a local transport stub.
+
+    python -m pytest data/aerial/tests/test_corpus_ingest.py -v
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+
+from data.aerial.corpus.attribution import CentroidRegion
+from data.aerial.corpus.candidate import read_parquet
+from data.aerial.corpus.ingest import (
+    CANDIDATES_FILENAME, REPORT_FILENAME, run_ingest,
+)
+from data.aerial.drivers.raster.cog import CogRaster
+from data.aerial.probe.checks import GATING_CHECKS, CheckResult
+from data.aerial.probe.runner import ProbeRecord, ProbeStore
+from data.aerial.sources.schema import (
+    RIGHTS, AccessRoute, Licence, Product, Registry, Source,
+)
+from data.aerial.types import SourceTile
+
+CRS = "EPSG:3794"
+TILE_BBOX = (460_800.0, 100_352.0, 462_848.0, 101_376.0)   # exactly two crops
+
+
+class _LocalTransport:
+    name = "local"
+
+    def open_path(self, href):
+        return href
+
+    def get(self, href, *, byte_range=None, timeout=60.0):
+        raise AssertionError("no network in tests")
+
+
+def _smooth_tif(path, w=2048, h=1024):
+    y, x = np.mgrid[0:h, 0:w].astype(np.float64)
+    base = (110.0 + 35.0 * np.sin(x / 21.0) + 28.0 * np.cos(y / 17.0)
+            + 9.0 * np.sin((x + y) / 6.0))
+    base = base + np.random.default_rng(2).normal(0.0, 2.0, size=(h, w))
+    bands = [np.clip(base + 10.0, 0, 255), np.clip(base, 0, 255),
+             np.clip(base - 10.0, 0, 255)]
+    with rasterio.open(path, "w", driver="GTiff", height=h, width=w, count=3,
+                       dtype="uint8", crs=CRS,
+                       transform=from_origin(TILE_BBOX[0], TILE_BBOX[3], 1.0, 1.0)) as dst:
+        for i, b in enumerate(bands):
+            dst.write(b.astype(np.uint8), i + 1)
+    return str(path)
+
+
+def _registry():
+    rights = {n: {"decision": "allow", "evidence": ["ev"], "reviewed_on": "2026-07-29"}
+              for n in RIGHTS}
+    rights["redistribute_model_outputs"] = {"decision": "unknown"}
+    rights["redistribute_weights"] = {"decision": "unknown"}
+    lic = Licence(id="lic", instrument="Test Licence", spdx=None,
+                  snapshot_id="lic@2026-07-29", source_url="https://x",
+                  text_sha256="a" * 64,
+                  attribution={"required": True, "string": "(c) Test"}, rights=rights)
+    route = AccessRoute(id="cog", rendered=False, verification="verified_2026-07-29",
+                        delivered_gsd_m=1.0,
+                        discovery={"driver": "stac", "endpoint": "https://x"},
+                        transport={"driver": "https", "auth": "none"},
+                        raster={"driver": "cog"})
+    prod = Product(id="dof050", geometry="ortho", native_gsd_m={"min": 1.0, "max": 1.0},
+                   bands=["R", "G", "B"], bit_depth=8,
+                   compression={"codec": "deflate", "lossy": False},
+                   licence="lic@2026-07-29",
+                   acquisition={"level": "tile", "precision": "day",
+                                "provenance": "ttn5_formula"},
+                   training_suitability={"rating": "preferred", "reasons": ["x"]},
+                   access_routes=[route])
+    return Registry(licences={"lic": lic},
+                    sources=[Source(id="si_dof", name="GURS", block="si_neighbours",
+                                    countries=["SI"], products=[prod])])
+
+
+def _store(tmp_path):
+    store = ProbeStore(tmp_path / "probes")
+    store.write(ProbeRecord(
+        run_id="run_1", source_id="si_dof", product_id="dof050", route_id="cog",
+        started_utc="2026-07-29T00:00:00Z",
+        checks=[CheckResult(name=n, status="pass") for n in GATING_CHECKS],
+        route_probed=True))
+    return store
+
+
+def _boundaries():
+    return CentroidRegion({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": "osrednjeslovenska"},
+         "geometry": {"type": "Polygon", "coordinates": [
+             [[-180.0, -85.0], [180.0, -85.0], [180.0, 85.0], [-180.0, 85.0],
+              [-180.0, -85.0]]]}}]}, property_name="name")
+
+
+def _tiles(href):
+    return [SourceTile(source_id="si_dof", product_id="dof050", tile_id="t000",
+                       bbox=TILE_BBOX, tile_crs=CRS, native_gsd_m=1.0,
+                       acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+                       acquired_precision="day", href=href)]
+
+
+def _run(tmp_path, out_root=None):
+    href = _smooth_tif(tmp_path / "src.tif")
+    return run_ingest(
+        registry=_registry(), probe_store=_store(tmp_path),
+        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        targets={"si_neighbours": 5}, seed=7, boundaries=_boundaries(),
+        out_root=out_root or (tmp_path / "corpus"),
+        driver_for=lambda e: (CogRaster(), _LocalTransport()), workers=2)
+
+
+def test_ingest_writes_a_parquet_table_of_candidates(tmp_path):
+    res = _run(tmp_path)
+    assert res.parquet_path.name == CANDIDATES_FILENAME
+    rows = read_parquet(res.parquet_path)
+    assert len(rows) == 2
+    assert {r.crop_id for r in rows} == {"dof050__epsg3794__450_98",
+                                         "dof050__epsg3794__451_98"}
+
+
+def test_every_candidate_carries_its_refetch_record(tmp_path):
+    rows = read_parquet(_run(tmp_path).parquet_path)
+    for r in rows:
+        assert r.provenance.tile_id == "t000"
+        assert r.provenance.licence_ref == "lic@2026-07-29"
+        assert len(r.provenance.transform) == 6
+
+
+def test_every_candidate_is_qc_scored_and_dedup_grouped(tmp_path):
+    rows = read_parquet(_run(tmp_path).parquet_path)
+    for r in rows:
+        assert r.qc_status in ("pass", "reject")
+        assert (r.qc_reasons == ()) == (r.qc_status == "pass")
+        assert r.dedup_group != ""
+    assert any(r.dedup_survivor for r in rows)
+
+
+def test_a_clean_synthetic_crop_passes_qc(tmp_path):
+    rows = read_parquet(_run(tmp_path).parquet_path)
+    passing = [r for r in rows if r.qc_status == "pass"]
+    assert passing, {r.crop_id: r.qc_reasons for r in rows}
+    assert all(0.0 < r.quality_score <= 1.0 for r in passing)
+
+
+def test_the_report_names_every_refusal_and_rejection_reason(tmp_path):
+    res = _run(tmp_path)
+    payload = json.loads(res.report_path.read_text())
+    assert res.report_path.name == REPORT_FILENAME
+    for key in ("pool_refusals", "cap_binds", "shortfalls", "fetch_rejections",
+                "qc_rejections", "qc_gaps", "counts"):
+        assert key in payload
+    assert payload["counts"]["candidates"] == 2
+    assert any("watermark" in g.lower() for g in payload["qc_gaps"])
+
+
+def test_ingest_is_resumable_and_reproducible(tmp_path):
+    root = tmp_path / "corpus"
+    first = _run(tmp_path, out_root=root)
+    second = _run(tmp_path, out_root=root)
+    assert second.fetch.written == 0 and second.fetch.skipped == 2
+    assert read_parquet(first.parquet_path) == read_parquet(second.parquet_path)
+
+
+def test_nothing_from_an_ungated_product_reaches_the_table(tmp_path):
+    """The gate is called at pool construction; a product with no probe
+    record contributes no rows at all."""
+    href = _smooth_tif(tmp_path / "src.tif")
+    res = run_ingest(
+        registry=_registry(), probe_store=ProbeStore(tmp_path / "empty"),
+        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        targets={"si_neighbours": 5}, seed=7, boundaries=_boundaries(),
+        out_root=tmp_path / "corpus",
+        driver_for=lambda e: (CogRaster(), _LocalTransport()), workers=2)
+    assert read_parquet(res.parquet_path) == ()
+    assert res.pool.refusals
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_ingest.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'data.aerial.corpus.ingest'`
+
+- [ ] **Step 3: Write the implementation**
+
+Create `data/aerial/corpus/ingest.py`:
+
+```python
+"""One run of the ingest half: pool -> fetch -> QC -> dedup -> Parquet.
+
+The output is what the selection/labelling half consumes: `candidates.parquet`
+(one `CropCandidate` per candidate crop, rejections included), the crop PNGs,
+and `ingest_report.json` naming every pool refusal, every cap that bound,
+every fetch rejection reason and every QC rejection reason.
+
+Nothing here decides what ships. Selection is a separate stage over this
+table (design §1).
+"""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+from data.aerial.corpus.candidate import CropCandidate, write_parquet
+from data.aerial.corpus.dedup import dedup, png_loader, ratings_from_registry
+from data.aerial.corpus.fetch import (
+    DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
+    load_valid_mask, registry_driver_factory,
+)
+from data.aerial.corpus.plan_pool import (
+    DEFAULT_POOL_CAPS, PoolCaps, PoolResult, build_pool, pool_targets,
+)
+from data.aerial.corpus.qc import QC_GAPS, run_qc
+from data.aerial.gate import DEFAULT_USES
+from data.aerial.sources.schema import Registry
+
+CANDIDATES_FILENAME = "candidates.parquet"
+REPORT_FILENAME = "ingest_report.json"
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    pool: PoolResult
+    fetch: FetchReport
+    candidates: tuple[CropCandidate, ...]
+    qc_rejections: dict
+    parquet_path: Path
+    report_path: Path
+
+
+def qc_candidates(records: Sequence[IngestRecord], *,
+                  out_root: Path) -> tuple[CropCandidate, ...]:
+    """Run the full §9 check suite over every ingested crop and turn each into
+    a `CropCandidate`. Dedup fields are left blank for the dedup stage."""
+    out: list[CropCandidate] = []
+    for record in records:
+        rgb = load_rgb(out_root, record)
+        valid = load_valid_mask(out_root, record)
+        verdict = run_qc(rgb, valid, geometry=record.geometry,
+                         provenance=record.provenance, bbox=record.bbox)
+        out.append(record.to_candidate(
+            qc_status=verdict.status, qc_reasons=verdict.reasons,
+            quality_score=verdict.score, dedup_group="", dedup_survivor=False))
+    return tuple(out)
+
+
+def write_ingest_report(result: IngestResult, path: Path) -> Path:
+    payload = {
+        "pool_refusals": [{"source_id": r.source_id, "product_id": r.product_id,
+                           "reason": r.reason} for r in result.pool.refusals],
+        "cap_binds": dict(result.pool.cap_binds),
+        "shortfalls": dict(result.pool.shortfalls),
+        "fetch_rejections": dict(result.fetch.rejections),
+        "qc_rejections": dict(result.qc_rejections),
+        "qc_gaps": list(QC_GAPS),
+        "counts": {
+            "pool_entries": len(result.pool.entries),
+            "fetch_written": result.fetch.written,
+            "fetch_skipped": result.fetch.skipped,
+            "fetch_rejected": result.fetch.rejected,
+            "candidates": len(result.candidates),
+            "qc_pass": sum(1 for c in result.candidates if c.qc_status == "pass"),
+            "dedup_survivors": sum(1 for c in result.candidates if c.dedup_survivor),
+        },
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
+               out_root: Path, seed: int,
+               targets: Mapping[str, int] | None = None,
+               caps: PoolCaps = DEFAULT_POOL_CAPS,
+               boundaries=None, driver_for=None,
+               workers: int = DEFAULT_WORKERS,
+               uses: Sequence[str] = DEFAULT_USES) -> IngestResult:
+    out_root = Path(out_root)
+    pool = build_pool(registry=registry, probe_store=probe_store,
+                      tiles_by_product=tiles_by_product,
+                      targets=dict(targets) if targets is not None else pool_targets(),
+                      seed=seed, caps=caps, boundaries=boundaries, uses=uses)
+
+    if driver_for is None:
+        driver_for = registry_driver_factory(registry)
+    report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
+                        workers=workers)
+
+    candidates = qc_candidates(report.records, out_root=out_root)
+    candidates = dedup(candidates, ratings=ratings_from_registry(registry),
+                       image_loader=png_loader(out_root))
+
+    qc_rejections = Counter(reason for c in candidates for reason in c.qc_reasons)
+    parquet_path = write_parquet(candidates, out_root / CANDIDATES_FILENAME)
+    result = IngestResult(pool=pool, fetch=report, candidates=candidates,
+                          qc_rejections=dict(qc_rejections),
+                          parquet_path=parquet_path,
+                          report_path=out_root / REPORT_FILENAME)
+    write_ingest_report(result, result.report_path)
+    return result
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+Run: `python -m pytest data/aerial/tests/test_corpus_ingest.py -q`
+Expected: PASS, 7 passed.
+
+If `test_a_clean_synthetic_crop_passes_qc` fails, the assertion prints the
+per-crop reasons. Read them: the fixture is a smooth, textured, correlated-
+channel frame that every §9 check is calibrated to accept, so a failure means
+either a check is mis-calibrated (fix the check, with the measured value in
+the commit message) or the fixture is not as clean as intended (fix the
+fixture). Do not loosen a threshold to make this pass.
+
+- [ ] **Step 5: Run the full suite**
+
+Run: `python -m pytest data/aerial -q`
+Expected: all pass, total up 7.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add data/aerial/corpus/ingest.py data/aerial/tests/test_corpus_ingest.py
+git commit -m "corpus: end-to-end ingest to candidates.parquet with a full rejection report"
+```
+
+---
+
+## Definition of done
+
+- `python -m pytest data/aerial -q` passes, with roughly **+160 tests** over the 413 baseline and no existing test modified.
+- `data/aerial/corpus/` contains `lattice.py`, `candidate.py`, `attribution.py`, `plan_pool.py`, `fetch.py`, `qc.py`, `dedup.py`, `ingest.py`.
+- `run_ingest` on a gated registry produces `candidates.parquet` conforming to `CANDIDATE_SCHEMA`, one lossless 8-bit RGB PNG per ingested crop, a valid-mask sidecar for every partly covered crop, and `ingest_report.json` naming every refusal, cap bind, shortfall, fetch rejection and QC rejection reason.
+- Nothing enters the pool from a product `gate.release_ready` refuses; nothing is upsampled; no crop below `MIN_VALID_FRACTION` is written; no candidate lacks a re-fetch record; no `admin_region` is country-level.
+
+## Known gaps, recorded not hidden
+
+1. **Watermark / label / overlay detection is unavailable** (three failed attempts, unresolved). Parent §9 lists it. No check depends on it; `qc.QC_GAPS` states it and `ingest_report.json` republishes it. Consequence: a **rendered** route cannot be admitted on QC evidence alone. Wave A uses only unrendered native routes, so the pilot is unaffected.
+2. **Orthorectification is only partly checked.** `check_orthorectification` measures georeferencing displacement. Building lean and mosaic smear need a reference image and are not detected.
+3. **`source_file_sha256` is `None` for windowed range reads.** The re-fetch record is still complete (href + window + transform + level reconstruct the window), but exact file identity is unavailable for COG routes that never fetch the whole file.
+4. **A featureless snowfield is rejected as cloud.** `check_cloud`'s texture term separates textured snow from cloud; genuinely flat white ground cannot be distinguished in one crop. Conservative direction, declared.
+5. **The admin boundary layer is caller-supplied data.** Its own licence and provenance must be recorded in the licence manifest alongside the imagery sources; without it, six of the nine Wave A sources produce zero pooled crops by design.
+6. **`canonical_native_window_hash` is not stored per crop.** Registry design §7.3 defines four identifiers; the `CropCandidate` boundary interface carries three of them (`source_file_sha256` inside the re-fetch record, `canonical_crop_hash`, `geo_identity`). The fourth detects a provider re-encoding the same window and is a probe-time signal about a route, not a property of a crop, so it stays in the probe records where it already lives.
