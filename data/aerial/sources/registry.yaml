@@ -173,6 +173,116 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_swisstopo_ogd_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  es_ign_ccby40:
+    id: es_ign_ccby40
+    instrument: Licencia de uso de los productos y servicios del IGN (CC-BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: es_ign_ccby40@2026-07-30
+    source_url: https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf
+    text_sha256: a865d36521121b3f3847f66b0c280e044cd91e11b321bd24dc87a037845b7af4
+    attribution:
+      required: true
+      # Crops cut from PNOA are a "obra derivada", so clause 4 of the archived
+      # instrument applies, not the plain product form: "Obra derivada de
+      # <identificador del producto> <fecha> CC-BY 4.0 <atribución de
+      # productores>", worked example "Obra derivada de PNOA 2010-2013 CC-BY
+      # scne.es". [date-range] is the acquisition range of the mosaic elements
+      # actually used, read from OI.MosaicElement (ev_es_ign_ccby_01).
+      string: "Obra derivada de PNOA [date-range] CC-BY 4.0 scne.es"
+      condition: >
+        The instrument requires the DERIVED-work form for anything cut or
+        modified from PNOA, and requires the date (or date range) of the
+        source mosaic; a bare "PNOA CC-BY 4.0 scne.es" without "Obra derivada
+        de" and without the date does not satisfy clause 4
+        (ev_es_ign_ccby_01). Clause 5 additionally requires the same string in
+        the derived dataset's own abstract, lineage and access-constraints
+        metadata.
+    rights:
+      # CC-BY-4.0 evidence from the CNIG licence instrument itself. The
+      # in-band <AccessConstraints> string is recorded separately as
+      # ev_es_pnoa_inband_01 and cited on the transport, not here: a
+      # capabilities field is evidence that the service declares the licence,
+      # not the licence text that grants the right.
+      train_research:             {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_es_ign_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  nl_beeldmateriaal_ccby40:
+    id: nl_beeldmateriaal_ccby40
+    instrument: Creative Commons Naamsvermelding 4.0 Internationaal (CC BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: nl_beeldmateriaal_ccby40@2026-07-30
+    source_url: https://www.nationaalgeoregister.nl/geonetwork/srv/dut/xml.metadata.get?uuid=7b424340-25c5-4c95-8dbf-bf1d87888566
+    text_sha256: 82f9e35ba364983b0648b2db1cb270754b6040884107b81fe9946cfef1b823e7
+    attribution:
+      required: true
+      # The archived ISO 19115 record's own constraint: "Naamsvermelding
+      # verplicht, Beeldmateriaal.nl" anchored to the CC BY 4.0 deed. The
+      # named party is the Beeldmateriaal partnership, NOT PDOK - PDOK is the
+      # distribution platform (ev_nl_pdok_ccby_01).
+      string: "Beeldmateriaal.nl / CC BY 4.0"
+      condition: >
+        The instrument makes attribution MANDATORY ("Naamsvermelding
+        verplicht"). The WMTS capabilities' <ows:Fees>none</ows:Fees> and
+        <ows:AccessConstraints>none</ows:AccessConstraints> say the service is
+        free to call, not that the data is public domain, and are recorded as
+        ev_nl_pdok_keyless_01 on the transport rather than cited under rights.
+    rights:
+      # CC-BY-4.0 evidence from the ISO 19115 record linked by the service's
+      # own MetadataURL. Not the capabilities' Fees/AccessConstraints fields:
+      # "no access conditions" is not a licence.
+      train_research:             {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_nl_pdok_ccby_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  it_iodl20:
+    id: it_iodl20
+    instrument: Italian Open Data Licence v2.0 (IODL 2.0)
+    # IODL 2.0 has no SPDX identifier. Leaving this null is a statement that
+    # none exists, not an omission; mapping it to CC-BY-4.0 would assert an
+    # equivalence this repo has not established.
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: it_iodl20@2026-07-30
+    source_url: https://www.dati.gov.it/content/italian-open-data-license-v20
+    text_sha256: 8df678f54c1b26daf91f245d013bcfd59c18378c07565cebea26e8c7819fde0c
+    attribution:
+      required: true
+      # IODL 2.0 §2's only substantive condition: "indicare la fonte delle
+      # Informazioni e il nome del Licenziante, includendo, se possibile, una
+      # copia di questa licenza o un collegamento (link) ad essa"
+      # (ev_it_iodl_grant_01). The Licenziante here is the Region, named as
+      # the data owner by DGR 2626/2014 §7 (ev_it_fvg_dgr_01).
+      string: "Regione Autonoma Friuli Venezia Giulia - IRDAT FVG, IODL 2.0 (https://www.dati.gov.it/content/italian-open-data-license-v20)"
+      condition: >
+        The instrument requires BOTH the source and the Licenziante's name,
+        with a link to the licence where possible, AND forbids reuse that
+        suggests official character or regional endorsement
+        (ev_it_iodl_grant_01). A dataset card carrying these crops must
+        therefore state that the Region does not endorse the derived work.
+    rights:
+      # Four evidence records, because the chain has four links and each is
+      # archived separately: the derivative-work grant (IODL 2.0 §2), the
+      # explicit commercial permission (§3), the FVG catalogue's declaration
+      # that IODL 2.0 is its standard licence, and the regional rules
+      # (DGR 2626/2014 Allegato 1 §7) that mandate it and independently state
+      # commercial reuse is permitted. No capabilities field is cited: this
+      # service's <AccessConstraints>NONE</AccessConstraints> is not a grant.
+      train_research:             {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      train_commercial:           {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_examples:      {decision: allow, evidence: [ev_it_iodl_grant_01, ev_it_iodl_commercial_01, ev_it_fvg_adoption_01, ev_it_fvg_dgr_01], reviewed_on: "2026-07-30"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -491,6 +601,212 @@ sources:
             # 4x bandwidth saving is forfeited on measurement, not assumed
             # away.
             raster: {driver: cog, overview_fidelity: unusable}
+  - id: es_pnoa
+    name: Instituto Geográfico Nacional - PNOA Máxima Actualidad
+    block: eu_rest
+    countries: [ES]
+    notes: >
+      Keyless WMS serving natively in ETRS89/UTM (EPSG:25828-25831), 4096 px
+      per request, ~505,000 km2 of national coverage. Three measured traps.
+      (1) WMS 1.3.0 axis order: sending the BBOX northing-first to a projected
+      CRS returns HTTP 200 with a pure white image of identical byte count,
+      not an error - measured 2026-07-30, per-band std 0.0, mean 255.0. Every
+      probe on this route asserts non-blank pixels.
+      (2) PNOA MA is a MIXED-RESOLUTION mosaic (0.15 / 0.25 / 0.50 m by zone),
+      so delivered_gsd_m is pinned to the coarsest value, 0.5 m, and the route
+      can never upsample.
+      (3) The imagery layer substitutes Sentinel-2 at 10 m below roughly
+      1:70,000, and Melilla is Pleiades Neo (c) Airbus DS, not aerial. Probing
+      at 0.5 m/px keeps every request far inside the aerial regime, and the
+      per-element check below records the resolution the service itself
+      reports for each window.
+      Spain is one country but many autonomous communities; design §7.2's
+      administrative-region cap (<=20% of the block target) has to be
+      evaluated per community, so AOIs are drawn across at least four.
+    products:
+      - id: pnoa_ma
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.15, max: 0.5}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The WMS delivers image/tiff uncompressed on the wire, but the
+        # underlying PNOA MA mosaic is a lossy compressed product and the
+        # service re-renders it per request; neither the codec nor its quality
+        # is declared anywhere this route can read. Recorded as unknown+lossy
+        # rather than guessed - a rendered WMS response is never lossless.
+        compression: {codec: unknown, lossy: true}
+        licence: es_ign_ccby40@2026-07-30
+        acquisition:
+          level: tile
+          precision: month
+          provenance: wms_getfeatureinfo   # OI.MosaicElement, "Fecha (año-mes)"
+          seam_source: OI.MosaicElement
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, native ETRS89/UTM at up to 4096 px per request"
+            - "month-precision acquisition dates per mosaic element via GetFeatureInfo"
+            - "rendered mosaic of mixed 0.15/0.25/0.50 m sources; delivered pinned to 0.5 m so it never upsamples"
+            - "largest single-country pool in eu_rest, ~505,000 km2"
+        access_routes:
+          - id: ign_wms
+            rendered: true
+            verification: verified_2026-07-30   # measure_es_pnoa.py, run_2026-07-30T09-08-50Z
+            delivered_gsd_m: 0.5
+            preference: 1
+            discovery: {driver: ogc_wms_caps, endpoint: "https://www.ign.es/wms-inspire/pnoa-ma"}
+            transport:
+              driver: https
+              auth: none
+              host_pin: "www.ign.es"
+              evidence: [ev_es_pnoa_inband_01]
+            raster: {driver: wms_getmap}
+
+  - id: nl_pdok
+    name: PDOK / Samenwerkingsverband Beeldmateriaal - Luchtfoto RGB
+    block: eu_rest
+    countries: [NL]
+    notes: >
+      Keyless WMTS, ~41,500 km2, vintages 2016-2026. Four measured facts.
+      (1) The service publishes a genuine EPSG:28992 (Amersfoort / RD New)
+      TileMatrixSet - 20 levels, TopLeftCorner -285401.92 903401.92, 256 px
+      tiles - alongside EPSG:3857, and every layer links it. This route takes
+      the native RD matrix; taking the Mercator one would resample an
+      already-rendered mosaic a second time for no reason. WmtsTileRaster was
+      Web-Mercator-only until Wave A Task 11 made the tile grid a parameter.
+      (2) The RD matrix has no 0.25 m level: level 13 is 0.42 m and level 14
+      is 0.21 m. Level 14 would interpolate this 0.25 m product UP, so the
+      route pins level 13 and delivers 0.42 m - a real downsample, never an
+      upsample.
+      (3) The route pins the dated 2024_ortho25 layer, not Actueel_ortho25.
+      Actueel is a moving alias whose content changes yearly, which would make
+      both the probe record and the product's acquisition year unreproducible.
+      (4) Licence: the WMTS capabilities declare <ows:Fees>none</ows:Fees> and
+      <ows:AccessConstraints>none</ows:AccessConstraints>, which is NOT a
+      public-domain grant. The ISO 19115 record the capabilities link to makes
+      attribution to Beeldmateriaal.nl mandatory under CC BY 4.0
+      (ev_nl_pdok_ccby_01). Any characterisation of PDOK as CC0-grade is
+      wrong.
+      Bulk file downloads are not offered by PDOK (ev_pdok_nobulk_01), so the
+      rendered tile service is the only programmatic route.
+      The Netherlands has 12 provinces; design §7.2's administrative-region
+      cap (<=20% of the block target) has to be evaluated per province, so
+      AOIs are drawn across four.
+    products:
+      - id: ortho25
+        geometry: rendered_mosaic
+        native_gsd_m: {min: 0.25, max: 0.25}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The tile service's only advertised format is image/jpeg; the cache
+        # is JPEG at rest, so this is lossy at source, not merely in transit.
+        compression: {codec: jpeg, lossy: true}
+        licence: nl_beeldmateriaal_ccby40@2026-07-30
+        acquisition:
+          level: product
+          precision: year
+          provenance: layer_identifier      # the pinned "2024_ortho25" layer name
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, native EPSG:28992 tile matrix (not Web Mercator)"
+            - "eleven archived vintages 2016-2026 give real temporal spread"
+            - "rendered JPEG tile cache; delivered 0.42 m from a 0.25 m source, never upsampled"
+            - "acquisition is year precision from the pinned layer name, so season is unknown per design §7.4"
+        access_routes:
+          - id: pdok_wmts_rd
+            rendered: true
+            verification: verified_2026-07-30   # measure_nl_pdok.py, run_2026-07-30T09-18-47Z
+            delivered_gsd_m: 0.42
+            preference: 1
+            discovery:
+              driver: ogc_wmts_caps
+              endpoint: "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?service=WMTS&request=GetCapabilities"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "service.pdok.nl"
+              evidence: [ev_nl_pdok_keyless_01, ev_pdok_nobulk_01]
+            raster: {driver: wmts_tile, level: 13}
+
+  - id: it_fvg
+    name: Regione Autonoma Friuli Venezia Giulia - TrueOrtofoto FVG 2017-2020
+    block: si_neighbours
+    countries: [IT]
+    notes: >
+      Slovenia's direct western neighbour, ~7,932 km2 of 0.2 m true-ortho over
+      a keyless GeoServer WMS. Added because si_neighbours would otherwise
+      land on EXACTLY its 10,000-crop target from SI and CH alone, both
+      clipped by the 50% provider cap, leaving zero slack for QC and dedup
+      attrition (design §7.3).
+      Three measured traps.
+      (1) CRS. The layer advertises only EPSG:3045 and CRS:84. EPSG:3045 is
+      ETRS89/UTM 33N in the authority's NORTHING-FIRST axis order - its own
+      BoundingBox proves it, minx="5047935.0" - and WmsGetMapRaster flips the
+      BBOX only for geographic CRSs, so a route pinned to EPSG:3045 would send
+      easting-first and receive HTTP 200 with a pure WHITE 4-band raster.
+      Measured 2026-07-30. This route therefore pins EPSG:32633, which the
+      server honours and echoes in the response GeoTIFF and which returns the
+      same scene as a correctly-ordered EPSG:3045 request.
+      (2) The blank response has a DIFFERENT band count (4, alpha 255
+      everywhere) from the good one (3), so it passes every shape check and
+      the footprint fold leaves valid all-True. Only pixel statistics catch
+      it, and the probe asserts them.
+      (3) The declared layer CRS list is narrower than what the server serves,
+      so discovery records it as a finding rather than asserting the requested
+      CRS appears in it.
+      Licence binding is catalogue-level, NOT layer-level: the WMS declares
+      <AccessConstraints>NONE</AccessConstraints>, which is not a grant, and
+      per-dataset IRDAT metadata records carry no licence field. The IRDAT
+      catalogue that serves this WMS declares IODL 2.0 as the Region's
+      standard licence (ev_it_fvg_adoption_01) and the regional rules it links
+      mandate it and permit commercial reuse (ev_it_fvg_dgr_01). That is a
+      weaker chain than an in-band per-layer declaration and is recorded here
+      as such.
+      FVG has four provinces (Gorizia, Pordenone, Trieste, Udine); design
+      §7.2's administrative-region cap is evaluated at province granularity
+      for Italy, so a crop's region attribute must be its province, not the
+      region.
+    products:
+      - id: trueorto_1720
+        geometry: true_ortho
+        native_gsd_m: {min: 0.2, max: 0.2}
+        bands: [R, G, B]
+        bit_depth: 8
+        # The layer's own KeywordList names ECW, a lossy wavelet format, as
+        # the underlying store; the WMS re-renders from it per request.
+        # Neither the wavelet rate nor the render quality is declared, so the
+        # codec is recorded as what the service names and the lossiness as
+        # what ECW is - not guessed at as lossless because the response
+        # happens to arrive as a GeoTIFF.
+        compression: {codec: ecw, lossy: true}
+        licence: it_iodl20@2026-07-30
+        acquisition:
+          level: product
+          precision: range                # 2017-2020 survey composite
+          provenance: layer_identifier    # "trueorto_FVG_1720" == 17-20
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, IODL 2.0, native EPSG:32633 at 0.2 m true-ortho"
+            - "direct Slovenian border neighbour; gives si_neighbours its only slack"
+            - "true-ortho, so building lean is corrected - structurally unlike SI DOF's ortho"
+            - "acquisition is a 2017-2020 range, so season is unknown per design §7.4"
+        access_routes:
+          - id: irdat_wms
+            rendered: true
+            verification: verified_2026-07-30   # measure_it_fvg.py, run_2026-07-30T09-30-01Z
+            delivered_gsd_m: 0.2
+            preference: 1
+            discovery:
+              driver: ogc_wms_caps
+              endpoint: "https://irdat-ortofoto.regione.fvg.it/geoserver/ortofoto/ows"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "irdat-ortofoto.regione.fvg.it"
+              evidence: [ev_it_fvg_adoption_01]
+            raster: {driver: wms_getmap}
 
 stratification_sources:
   - id: esa_worldcover
@@ -506,7 +822,11 @@ stratification_sources:
 pending_candidates:
   - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"
   - "de_nrw: DOP20 believed dl-de/zero; instrument unconfirmed"
-  - "it_fvg: FVG + Veneto WMS endpoints exist; licence entirely unverified"
+  # it_fvg was listed here as "licence entirely unverified". Wave A Task 12
+  # promoted it to a real source with an archived IODL 2.0 chain and a live
+  # probe, so the line is removed rather than left to contradict the registry's
+  # own evidence. Veneto remains unverified and is tracked separately.
+  - "it_veneto: WMS endpoints exist; licence entirely unverified"
   - "dk_sdfi: nothing verified"
   - "fi_nls: nothing verified"
   - "ee_maaamet: nothing verified"

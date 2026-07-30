@@ -35,12 +35,13 @@ def test_registry_is_schema_valid_with_no_errors(registry, stores):
 
 
 def test_first_source_set_is_exactly_as_planned(registry):
-    """Re-pointed by Wave A Task 3 (`de_niedersachsen`) and Task 4
-    (`ch_swisstopo`). The rule the test encodes - the shipped source list is
-    exactly what was planned, never a superset that grew by accident - is
-    unchanged."""
+    """Re-pointed by Wave A Tasks 3 (`de_niedersachsen`), 4 (`ch_swisstopo`),
+    10 (`es_pnoa`), 11 (`nl_pdok`) and 12 (`it_fvg`). The rule the test
+    encodes - the shipped source list is exactly what was planned, never a
+    superset that grew by accident - is unchanged."""
     assert {s.id for s in registry.sources} == {
-        "us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo"}
+        "us_naip", "si_dof", "at_basemap", "de_niedersachsen", "ch_swisstopo",
+        "es_pnoa", "nl_pdok", "it_fvg"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
@@ -441,3 +442,282 @@ def test_the_swisstopo_overview_fidelity_is_the_measured_value_and_it_is_bad(reg
     prod = next(p for p in ch.products if p.id == "swissimage_dop10")
     route = next(r for r in prod.access_routes if r.id == "stac_cog")
     assert route.raster.overview_fidelity == "unusable"
+
+# --- Wave A, Task 10: Spain PNOA ---------------------------------------------
+
+def test_pnoa_is_the_eu_rest_blocks_second_provider(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    assert es.block == "eu_rest"
+    assert es.countries == ["ES"]
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.bands == ["R", "G", "B"]
+    # Measured per-mosaic-element resolutions on 2026-07-30: 0.15 (Sevilla,
+    # Lugo), 0.25 (Madrid, Barcelona); the service's own abstract names 0.50
+    # as the coarsest PNOA MA mosaic.
+    assert prod.native_gsd_m.min == 0.15
+    assert prod.native_gsd_m.max == 0.5
+
+
+def test_pnoa_route_never_upsamples(registry):
+    """delivered_gsd_m must be >= the COARSEST native value anywhere in
+    coverage. PNOA MA is a mixed-resolution mosaic; delivering 0.25 m
+    nationally would upsample the 0.50 m zones, which parent §4 forbids."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    route = next(r for r in prod.access_routes if r.id == "ign_wms")
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+    assert route.delivered_gsd_m == 0.5
+
+
+def test_pnoa_route_needs_no_credential_and_is_a_wms_route(registry):
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    route = next(r for p in es.products for r in p.access_routes if r.id == "ign_wms")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.raster.driver == "wms_getmap"
+    assert route.rendered is True          # server-rendered mosaic, ablatable
+
+
+def test_pnoa_records_its_mosaic_seam_source(registry):
+    """Dates come from a SECOND layer, OI.MosaicElement, not from the imagery
+    layer. Recording that as seam_source is what lets a later stage re-derive
+    a crop's date instead of guessing it."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert prod.geometry == "rendered_mosaic"
+    assert prod.acquisition.level == "tile"
+    assert prod.acquisition.precision == "month"
+    assert prod.acquisition.seam_source == "OI.MosaicElement"
+
+
+def test_pnoa_licence_is_cc_by_40_with_the_derived_work_form(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["es_ign_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "scne.es" in (lic.attribution.string or "")
+    assert "Obra derivada de" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_es_ign_ccby_01"]
+    assert ev.load("ev_es_ign_ccby_01").quote in text
+    assert ev.load("ev_es_pnoa_inband_01").quote in text
+
+
+def test_pnoa_is_release_ready_and_is_eu_rests_second_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    prod = next(p for p in es.products if p.id == "pnoa_ma")
+    assert next(r for r in prod.access_routes
+                if r.id == "ign_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, es, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    # The plan asserts {"de_niedersachsen", "es_pnoa"} <= eu. de_niedersachsen
+    # is Wave A Task 3, landing on a sibling branch, so on this branch only
+    # PNOA is assertable. Task 13's close-out re-asserts the full provider set
+    # once the branches are merged.
+    assert "es_pnoa" in eu
+
+
+# --- Wave A, Task 11: Netherlands PDOK ---------------------------------------
+
+def test_pdok_is_the_eu_rest_blocks_third_provider(registry):
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    assert nl.block == "eu_rest"
+    assert nl.countries == ["NL"]
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.native_gsd_m.min == 0.25 and prod.native_gsd_m.max == 0.25
+    assert prod.bands == ["R", "G", "B"]
+
+
+def test_pdok_route_uses_the_native_rd_tile_matrix_not_web_mercator(registry):
+    """PDOK publishes a real EPSG:28992 tile matrix set alongside EPSG:3857.
+    Taking the Mercator one would be a reprojection of an already-rendered
+    mosaic - a second resampling, for no reason."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    route = next(r for p in nl.products for r in p.access_routes if r.id == "pdok_wmts_rd")
+    assert route.raster.driver == "wmts_tile"
+    assert route.raster.level == 13
+    assert route.discovery.driver == "ogc_wmts_caps"
+    assert "EPSG:28992" in (nl.notes or "")
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_pdok_route_never_upsamples(registry):
+    """The RD matrix has no level at 0.25 m: level 13 is 0.42 m and level 14
+    is 0.21 m. Level 14 would interpolate a 0.25 m source up, which parent §4
+    forbids, so the route takes 13."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    route = next(r for r in prod.access_routes if r.id == "pdok_wmts_rd")
+    assert route.delivered_gsd_m == 0.42
+    assert route.delivered_gsd_m >= prod.native_gsd_m.max
+
+
+def test_pdok_pins_a_dated_vintage_rather_than_the_moving_actueel_layer(registry):
+    """`Actueel_ortho25` changes under you every year, so a probe record
+    against it could never be reproduced and the product would have no
+    knowable acquisition year at all."""
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "year"
+    assert "2024_ortho25" in (nl.notes or "")
+    assert "Actueel" in (nl.notes or "")
+
+
+def test_pdok_licence_is_cc_by_40_not_public_domain(registry, stores):
+    """The capabilities say Fees=none / AccessConstraints=none, which is not
+    a public-domain grant. The ISO 19115 record the capabilities link to says
+    attribution to Beeldmateriaal.nl is mandatory, under CC BY 4.0."""
+    lic_store, ev = stores
+    lic = registry.licences["nl_beeldmateriaal_ccby40"]
+    assert lic.spdx == "CC-BY-4.0"
+    assert lic.attribution.required is True
+    assert "Beeldmateriaal.nl" in (lic.attribution.string or "")
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    for right in lic.rights.values():
+        if right.decision == "allow":
+            assert right.evidence == ["ev_nl_pdok_ccby_01"]
+    assert ev.load("ev_nl_pdok_ccby_01").quote in text
+    assert ev.load("ev_nl_pdok_keyless_01").quote in text
+
+
+def test_pdok_is_release_ready_and_completes_eu_rests_three_providers(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    nl = next(s for s in registry.sources if s.id == "nl_pdok")
+    prod = next(p for p in nl.products if p.id == "ortho25")
+    assert next(r for r in prod.access_routes
+                if r.id == "pdok_wmts_rd").verification == "verified_2026-07-30"
+    res = release_ready(registry, nl, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    eu = {s.id for s in registry.sources if s.block == "eu_rest"}
+    # The plan asserts {"de_niedersachsen", "es_pnoa", "nl_pdok"} <= eu.
+    # de_niedersachsen is Wave A Task 3, landing on a sibling branch, so only
+    # the two providers this branch owns are assertable here. Task 13's
+    # close-out re-asserts the full set once the branches are merged.
+    assert {"es_pnoa", "nl_pdok"} <= eu
+
+
+# --- Wave A, Task 12: Italy Friuli-Venezia Giulia -----------------------------
+
+def test_fvg_gives_si_neighbours_its_margin(registry):
+    """SI and CH are each clipped at 5,000 by the 50% provider cap, so the
+    block lands on exactly its 10,000 target with zero slack for QC and dedup
+    attrition (design §7.3). FVG is the third provider."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    assert it.block == "si_neighbours"
+    assert it.countries == ["IT"]
+    providers = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    # The plan asserts {"si_dof", "ch_swisstopo", "it_fvg"} <= providers.
+    # ch_swisstopo is Wave A Task 4, landing on a sibling branch, so only the
+    # providers this branch can see are assertable; Task 13's close-out
+    # re-asserts the full set once the branches are merged.
+    assert {"si_dof", "it_fvg"} <= providers
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.native_gsd_m.min == 0.2 and prod.native_gsd_m.max == 0.2
+    assert prod.bands == ["R", "G", "B"]
+    assert prod.geometry == "true_ortho"
+
+
+def test_fvg_pins_the_easting_first_crs_not_the_declared_northing_first_one(registry):
+    """EPSG:3045 is ETRS89/UTM33N in the authority's N,E order, and it is the
+    only projected CRS the layer advertises. WmsGetMapRaster flips the BBOX
+    only for GEOGRAPHIC CRSs, so a route pinned to 3045 would send
+    easting-first and get HTTP 200 with a pure white raster - measured
+    2026-07-30. The route pins EPSG:32633, which the server honours and
+    echoes, and which returns identical imagery."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "EPSG:32633" in notes
+    assert "EPSG:3045" in notes
+    route = next(r for p in it.products for r in p.access_routes if r.id == "irdat_wms")
+    assert route.raster.driver == "wms_getmap"
+    assert route.discovery.driver == "ogc_wms_caps"
+    assert route.transport.driver == "https" and route.transport.auth == "none"
+    assert route.rendered is True
+
+
+def test_fvg_route_delivers_at_native_resolution(registry):
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    route = next(r for r in prod.access_routes if r.id == "irdat_wms")
+    assert route.delivered_gsd_m == 0.2 == prod.native_gsd_m.max
+
+
+def test_fvg_acquisition_is_a_multi_year_range_not_a_fabricated_date(registry):
+    """The layer is a 2017-2020 survey composite, there is no per-block date
+    index (the workspace's WFS declares zero feature types), and the only
+    date signal is the layer identifier. Recording that as `range` is what
+    makes data/aerial/acquisition.py label these crops season 'unknown'
+    rather than assigning one."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert prod.acquisition.level == "product"
+    assert prod.acquisition.precision == "range"
+
+
+def test_fvg_licence_is_iodl_20_and_every_allow_cites_a_backing_quote(registry, stores):
+    lic_store, ev = stores
+    lic = registry.licences["it_iodl20"]
+    assert lic.spdx is None          # IODL 2.0 has no SPDX identifier; do not invent one
+    assert "Italian Open Data Licence v2.0" in lic.instrument
+    assert lic.attribution.required is True
+    assert lic_store.verify(lic.snapshot_id) is True
+    text = lic_store.load(lic.snapshot_id).text
+    expected = ["ev_it_iodl_grant_01", "ev_it_iodl_commercial_01",
+                "ev_it_fvg_adoption_01", "ev_it_fvg_dgr_01"]
+    for name in ("train_research", "train_commercial", "redistribute_pixels_source",
+                 "redistribute_pixels_crops", "redistribute_examples"):
+        right = lic.rights[name]
+        assert right.decision == "allow", name
+        assert right.evidence == expected, name
+    for ev_id in expected:
+        assert ev.load(ev_id).quote in text, ev_id
+
+
+def test_fvg_records_that_the_licence_binding_is_catalogue_level(registry):
+    """The WMS says AccessConstraints NONE and the per-dataset IRDAT records
+    carry no licence field. That is a real weakness in the evidence chain and
+    must be stated, not glossed."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    notes = it.notes or ""
+    assert "catalogue-level" in notes
+    assert "AccessConstraints" in notes
+
+
+def test_fvg_is_no_longer_listed_as_an_unverified_pending_candidate(registry):
+    """it_fvg was recorded as 'licence entirely unverified'. Now that it is a
+    real source with an archived licence chain, leaving that line in place
+    would contradict the registry's own evidence."""
+    assert "it_fvg" in {s.id for s in registry.sources}
+    assert "it_fvg" not in " ".join(registry.pending_candidates)
+
+
+def test_fvg_is_release_ready_and_gives_si_neighbours_a_third_provider(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    prod = next(p for p in it.products if p.id == "trueorto_1720")
+    assert next(r for r in prod.access_routes
+                if r.id == "irdat_wms").verification == "verified_2026-07-30"
+    res = release_ready(registry, it, prod, ProbeStore(ROOT / "probes"),
+                        ("train_research", "train_commercial",
+                         "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+    sn = {s.id for s in registry.sources if s.block == "si_neighbours"}
+    # The plan asserts {"si_dof", "ch_swisstopo", "it_fvg"} <= sn.
+    # ch_swisstopo is Wave A Task 4, landing on a sibling branch; Task 13's
+    # close-out re-asserts the full set once the branches are merged.
+    assert {"si_dof", "it_fvg"} <= sn

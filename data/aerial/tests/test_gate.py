@@ -253,13 +253,17 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     Re-pointed by Wave A Task 1: the enumeration used to read
     [("si_dof", "dof050")] alone, which was true only while si_dof/gurs_wms
     was the registry's single verified route. us_naip/naip_pc/pc_blob_cog is
-    now verified_2026-07-30 against a live probe, so it joins the list.
-    Re-pointed again by Wave A Task 3 for de_niedersachsen/dop20/stac_cog
-    (probe run_2026-07-30T09-05-13Z) and Task 4 for
-    ch_swisstopo/swissimage_dop10/stac_cog (probe run_2026-07-30T09-14-45Z),
-    both verified_2026-07-30. The RULE this test exists for is unchanged and
-    is asserted directly as well as through the enumeration: a `pending`
-    route stays unusable however good its probe record."""
+    now verified_2026-07-30 against a live probe, so it joins the list. The
+    RULE this test exists for is unchanged and is asserted directly as well
+    as through the enumeration: a `pending` route stays unusable however good
+    its probe record.
+
+    Re-pointed by every Wave A source task that verified a route against a
+    live probe: Task 3 (de_niedersachsen/dop20/stac_cog), Task 4
+    (ch_swisstopo/swissimage_dop10/stac_cog), Task 10 (es_pnoa/pnoa_ma/
+    ign_wms), Task 11 (nl_pdok/ortho25/pdok_wmts_rd) and Task 12
+    (it_fvg/trueorto_1720/irdat_wms). The enumeration grows with every
+    verified route by design - it is the inventory, not the rule."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -274,6 +278,9 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     got = usable_products(reg, store, DEFAULT_USES)
     assert sorted((s.id, p.id) for s, p in got) == [("ch_swisstopo", "swissimage_dop10"),
                                                     ("de_niedersachsen", "dop20"),
+                                                    ("es_pnoa", "pnoa_ma"),
+                                                    ("it_fvg", "trueorto_1720"),
+                                                    ("nl_pdok", "ortho25"),
                                                     ("si_dof", "dof050"),
                                                     ("us_naip", "naip_pc")]
 
