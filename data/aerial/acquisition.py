@@ -17,6 +17,7 @@ yields "unknown". Never a guess, and never winter.
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Sequence
 
 SEASONS = ("winter", "spring", "summer", "autumn", "unknown")
 
@@ -60,6 +61,43 @@ def trust_date(start: date | None, end: date | None, precision: str, *,
         year = start.year
         return date(year, 1, 1), date(year, 12, 31), "year"
     return start, end, precision
+
+
+def merge_acquisition(
+    items: Sequence[tuple[date | None, date | None, str]],
+) -> tuple[date | None, date | None, str]:
+    """The date a crop assembled from several source tiles may honestly claim.
+
+    A crop cell can be mosaicked from adjacent tiles, and adjacent tiles can
+    come from different flights - different days, different years. Three
+    outcomes, and no fourth:
+
+      * every tile agrees on (start, end, precision): that value, unchanged.
+        A crop whose tiles were all flown on one day IS a day-precision crop
+        and must not be widened.
+      * the tiles disagree but all carry dates: the SPAN they cover, at
+        `range` precision. `season_for` then sees the real span and returns
+        "unknown" for anything longer than a season - which is what stops a
+        multi-flight crop from filling a parent §8 season quota.
+      * any tile has no date: no dates at all, at `range` precision - the
+        established "we do not know" value (see `discovery.s3_prefix`).
+        Keeping the dated tiles' span would claim the crop was flown then
+        when an unknown share of its pixels was not.
+
+    Taking the first tile's date instead - the tempting shortcut - would be
+    exactly the fabricated precision parent §9 forbids.
+    """
+    items = list(items)
+    if not items:
+        raise ValueError("no acquisitions to merge; a crop has at least one tile")
+    first = items[0]
+    if all(i == first for i in items):
+        return first
+    starts = [s for s, _, _ in items]
+    ends = [e for _, e, _ in items]
+    if any(s is None for s in starts) or any(e is None for e in ends):
+        return (None, None, "range")
+    return (min(starts), max(ends), "range")
 
 
 def _season_of(d: date, latitude: float) -> str:

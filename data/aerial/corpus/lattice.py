@@ -23,10 +23,20 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from typing import Sequence
 
 CROP_SIZE_M = 1024.0
 SPATIAL_CELL_SIZE_M = 10_000.0
 SPLIT_BLOCK_SIZE_M = 20_000.0
+
+# Most source tiles a single crop may be assembled from (`crop_cells_covered`).
+# A 1024 m cell laid over a 1 km tile grid spans at most three tile columns and
+# three tile rows whatever the alignment, so 9 covers the smallest tiles any
+# Wave A source publishes (swisstopo, 1 km) with nothing to spare. Anything
+# needing more is a product whose tiles are so small that one crop would mean
+# ten-plus requests, and that is a decision for a human, not a silent default:
+# such cells are REPORTED, never truncated to the first nine.
+MAX_TILES_PER_CROP = 9
 
 _CRS_RE = re.compile(r"^EPSG:(\d+)$")
 _CELL_ID_RE = re.compile(r"^epsg(\d+)_(\d+)_(-?\d+)_(-?\d+)$")
@@ -114,6 +124,110 @@ def crop_cells_within(crs: str, bbox: tuple[float, float, float, float],
     return [Cell(crs=crs, size_m=size_m, ix=ix, iy=iy)
             for ix in range(ix0, ix1)
             for iy in range(iy0, iy1)]
+
+
+@dataclass(frozen=True)
+class CellCover:
+    """One crop cell and the source tiles that supply its ground.
+
+    `tile_indices` indexes the sequence the caller passed in, ordered by the
+    ground each tile supplies (most first) so the leading entry is the crop's
+    primary tile. Ties keep the caller's own order, which is what makes the
+    pool reproducible.
+    """
+    cell: Cell
+    tile_indices: tuple[int, ...]
+
+
+def _clip(box: tuple[float, float, float, float],
+          cell: tuple[float, float, float, float]):
+    xmin, ymin = max(box[0], cell[0]), max(box[1], cell[1])
+    xmax, ymax = min(box[2], cell[2]), min(box[3], cell[3])
+    if xmax - xmin <= 0.0 or ymax - ymin <= 0.0:
+        return None
+    return (xmin, ymin, xmax, ymax)
+
+
+def _union_area(rects: list[tuple[float, float, float, float]]) -> float:
+    """Exact area of the union of a few axis-aligned rectangles.
+
+    Coordinate compression rather than inclusion-exclusion: the rectangles
+    here are tile footprints clipped to one cell, so there are at most a
+    handful and overlaps are common (adjacent survey tiles often share a
+    metre or two). Summing areas would double-count that overlap and call a
+    cell covered when it has a hole.
+    """
+    xs = sorted({v for r in rects for v in (r[0], r[2])})
+    ys = sorted({v for r in rects for v in (r[1], r[3])})
+    area = 0.0
+    for i in range(len(xs) - 1):
+        x0, x1 = xs[i], xs[i + 1]
+        cx = (x0 + x1) / 2.0
+        for j in range(len(ys) - 1):
+            y0, y1 = ys[j], ys[j + 1]
+            cy = (y0 + y1) / 2.0
+            if any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects):
+                area += (x1 - x0) * (y1 - y0)
+    return area
+
+
+def crop_cells_covered(crs: str, bboxes: Sequence[tuple[float, float, float, float]],
+                       *, size_m: float = CROP_SIZE_M,
+                       max_tiles: int = MAX_TILES_PER_CROP,
+                       ) -> tuple[tuple[CellCover, ...], tuple[tuple[Cell, int], ...]]:
+    """Every cell FULLY COVERED by the union of `bboxes`, and the tiles that
+    cover it, in ascending (ix, iy) order.
+
+    `crop_cells_within` asks whether ONE tile holds a whole cell. A product
+    whose tiles are smaller than the cell can never answer yes - swisstopo
+    publishes 1 km items against the 1024 m cell - and its ground would be
+    unreachable for ever. This asks the question that actually matters:
+    is this cell's ground available, from however many tiles?
+
+    Fully covered, not merely intersected, exactly as `crop_cells_within`
+    requires: a hole in the middle of the union is a source border, which
+    parent §9 rejects. The valid mask still governs downstream; this only
+    decides which cells are worth attempting.
+
+    Returns `(covers, refused)`. `refused` names every cell that IS covered
+    but needs more than `max_tiles` source tiles, with the count it needed -
+    silently assembling from the first few, or silently dropping it, would
+    both hide real ground behind a number nobody chose.
+    """
+    if size_m <= 0:
+        raise LatticeError(f"size_m must be positive, got {size_m!r}")
+    by_cell: dict[tuple[int, int], list[int]] = {}
+    for i, box in enumerate(bboxes):
+        xmin, ymin, xmax, ymax = box
+        if xmax <= xmin or ymax <= ymin:
+            continue
+        for ix in range(math.floor(xmin / size_m), math.ceil(xmax / size_m)):
+            for iy in range(math.floor(ymin / size_m), math.ceil(ymax / size_m)):
+                by_cell.setdefault((ix, iy), []).append(i)
+
+    covers: list[CellCover] = []
+    refused: list[tuple[Cell, int]] = []
+    cell_area = size_m * size_m
+    for (ix, iy), indices in sorted(by_cell.items()):
+        cell = Cell(crs=crs, size_m=size_m, ix=ix, iy=iy)
+        box = cell_bbox(cell)
+        clipped = [(i, c) for i, c in ((i, _clip(bboxes[i], box)) for i in indices)
+                   if c is not None]
+        if not clipped:
+            continue
+        # A relative tolerance, not an exact compare: tile bounds arrive as
+        # floats from a service and a cell 1 part in 10^9 short of covered is
+        # covered.
+        if _union_area([c for _, c in clipped]) < cell_area * (1.0 - 1e-9):
+            continue
+        ordered = sorted(clipped,
+                         key=lambda ic: (-(ic[1][2] - ic[1][0]) * (ic[1][3] - ic[1][1]),
+                                         ic[0]))
+        if len(ordered) > max_tiles:
+            refused.append((cell, len(ordered)))
+            continue
+        covers.append(CellCover(cell=cell, tile_indices=tuple(i for i, _ in ordered)))
+    return tuple(covers), tuple(refused)
 
 
 def spatial_cell_id_for(crs: str, x: float, y: float) -> str:

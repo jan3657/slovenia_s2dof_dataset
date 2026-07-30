@@ -588,3 +588,176 @@ def test_a_whole_file_crop_records_the_window_it_was_cut_from(tmp_path):
     assert windows["dof050__epsg3794__453_98"] == (6144, 0, 2048, 2048)
     origins = {r.crop_id: r.provenance.transform[2] for r in report.records}
     assert origins["dof050__epsg3794__453_98"] == BBOX[0] + 3 * 1024.0
+
+
+# ── a crop cell assembled from several source tiles ───────────────────────────
+# BBOX is crop cell (450, 98). These sheets are 1 km squares on a grid offset
+# from the 1024 m lattice - the swisstopo shape - so no sheet holds the cell
+# and it can only be cut by mosaicking four of them.
+from data.aerial.corpus.lattice import (  # noqa: E402
+    MAX_TILES_PER_CROP, cell_bbox, crop_cells_covered, crop_id,
+)
+
+MOSAIC_X0, MOSAIC_Y0, KM = 460_300.0, 99_900.0, 1000.0
+SEAM_COL = int(MOSAIC_X0 + KM - BBOX[0])          # 500: the north-south seam
+SEAM_ROW = int(BBOX[3] - (MOSAIC_Y0 + KM))        # 476: the east-west seam
+QUADRANT_VALUE = {(0, 0): 110, (1, 0): 160, (0, 1): 10, (1, 1): 60}
+
+
+def _km_tiles(tmp_path, nx, ny, *, value_fn=None, gsd=0.5):
+    """`nx` x `ny` abutting 1 km sheets, each a real single-valued GeoTIFF."""
+    tiles = []
+    for i in range(nx):
+        for j in range(ny):
+            v = (10 + 25 * len(tiles)) if value_fn is None else value_fn(i, j)
+            n = int(round(KM / gsd))
+            href = _write_tif(tmp_path / f"km{i}_{j}.tif",
+                              np.full((n, n, 3), v, np.uint8), gsd=gsd,
+                              origin=(MOSAIC_X0 + i * KM, MOSAIC_Y0 + (j + 1) * KM))
+            tiles.append(SourceTile(
+                source_id="si_dof", product_id="dof050", tile_id=f"km{i}_{j}",
+                bbox=(MOSAIC_X0 + i * KM, MOSAIC_Y0 + j * KM,
+                      MOSAIC_X0 + (i + 1) * KM, MOSAIC_Y0 + (j + 1) * KM),
+                tile_crs=CRS, native_gsd_m=gsd,
+                acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+                acquired_precision="day", href=href))
+    return tiles
+
+
+def _mosaic_entries(tiles):
+    """Entries for every cell these tiles cover, built through the pool's own
+    geometry rather than hand-placed, so the fetch tests exercise what
+    `build_pool` actually emits."""
+    covers, refused = crop_cells_covered(CRS, [t.bbox for t in tiles])
+    assert refused == ()
+    out = []
+    for cover in covers:
+        chosen = [tiles[i] for i in cover.tile_indices]
+        base = _entry(chosen[0].href, tile_id=chosen[0].tile_id)
+        out.append(dataclasses.replace(
+            base, crop_id=crop_id("dof050", cover.cell),
+            bbox=cell_bbox(cover.cell), tile=chosen[0],
+            extra_tiles=tuple(chosen[1:]), href=chosen[0].href))
+    return out
+
+
+def test_a_1024_m_cell_assembles_from_a_two_by_two_set_of_one_km_tiles(tmp_path):
+    """The blocker in full: 1 km items, a 1024 m cell. Four sheets, one crop,
+    and the seam pixels must carry each sheet's own value - no blend, no black
+    line, no shifted quadrant."""
+    tiles = _km_tiles(tmp_path, 2, 2, value_fn=lambda i, j: QUADRANT_VALUE[(i, j)])
+    entries = _mosaic_entries(tiles)
+    assert len(entries) == 1 and len(entries[0].tiles) == 4
+    out = fetch_crop(entries[0], raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "written", (out.reason, out.detail)
+    assert out.record.valid_fraction == 1.0
+    arr = load_rgb(tmp_path / "corpus", out.record)
+    assert arr.shape == (CROP_PX, CROP_PX, 3)
+    r, c = SEAM_ROW, SEAM_COL
+    assert (arr[:r, :c] == 10).all()          # NW sheet
+    assert (arr[:r, c:] == 60).all()          # NE
+    assert (arr[r:, :c] == 110).all()         # SW
+    assert (arr[r:, c:] == 160).all()         # SE
+    # the four pixels that meet at the seam, each from its own sheet
+    assert [int(arr[r - 1, c - 1, 0]), int(arr[r - 1, c, 0]),
+            int(arr[r, c - 1, 0]), int(arr[r, c, 0])] == [10, 60, 110, 160]
+
+
+def test_a_mosaicked_crop_records_every_contributing_tile(tmp_path):
+    """Parent §6: the re-fetch record must be enough to reconstruct the crop.
+    One tile id out of four is not."""
+    tiles = _km_tiles(tmp_path, 2, 2)
+    entry = _mosaic_entries(tiles)[0]
+    root = tmp_path / "corpus"
+    out = fetch_crop(entry, raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    assert out.status == "written", out.reason
+    rec = out.record
+    assert len(rec.provenances) == 4
+    assert {p.tile_id for p in rec.provenances} == {t.tile_id for t in entry.tiles}
+    assert rec.provenance == rec.provenances[0]         # the primary tile
+    assert rec.provenance.tile_id == entry.tile_id
+    # each names the window IT was cut from, or a re-fetch could not rebuild it
+    assert len({p.native_window for p in rec.provenances}) > 1
+    assert len({p.transform for p in rec.provenances}) == 4
+    for p in rec.provenances:
+        assert p.licence_ref == "si_gurs_ccby40@2026-07-29"
+        assert p.source_id == "si_dof" and p.crs == CRS
+    assert read_ingest_record((root / rec.png_path).with_suffix(".json")) == rec
+
+
+def test_a_mosaicked_crop_the_tiles_do_not_cover_is_rejected_not_padded(tmp_path):
+    """Half the sheets missing is 48.8% coverage - below the minimum, so the
+    crop is rejected. Partial coverage at a survey edge must never be filled
+    in from the neighbours it does have."""
+    tiles = _km_tiles(tmp_path, 2, 2)
+    entry = _mosaic_entries(tiles)[0]
+    west = [t for t in entry.tiles if t.bbox[0] == MOSAIC_X0]
+    assert len(west) == 2
+    partial = dataclasses.replace(entry, tile=west[0], extra_tiles=(west[1],),
+                                  href=west[0].href)
+    root = tmp_path / "corpus"
+    out = fetch_crop(partial, raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=root)
+    assert out.status == "rejected"
+    assert out.reason == "valid_fraction_below_minimum"
+    assert "0.48" in out.detail
+    assert not (root / crop_png_path(partial)).exists()
+
+
+def test_a_crop_over_the_source_tile_cap_is_rejected_with_a_reason(tmp_path):
+    """Fetch is the last line: silent truncation to the first nine tiles would
+    ship a crop with a hole in it."""
+    tiles = _km_tiles(tmp_path, 2, 2)
+    entry = _mosaic_entries(tiles)[0]
+    too_many = dataclasses.replace(
+        entry, extra_tiles=tuple(entry.tiles[1:]) * 5)      # 1 + 15
+    out = fetch_crop(too_many, raster=CogRaster(), transport=_LocalTransport(),
+                     out_root=tmp_path / "corpus")
+    assert out.status == "rejected" and out.reason == "too_many_source_tiles"
+    assert str(MAX_TILES_PER_CROP) in out.detail and "16" in out.detail
+
+
+def test_a_mosaicked_crop_of_one_tile_set_costs_one_fetch_per_tile(tmp_path):
+    """The counting stub reports per TILE, so four tiles must read four times -
+    it is structurally able to report more than one."""
+    tiles = _km_tiles(tmp_path, 2, 2)
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(_mosaic_entries(tiles),
+                        driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.written == 1, report.rejections
+    assert raster.reads == 4
+
+
+def test_overlapping_mosaic_crops_still_fetch_each_tile_exactly_once(tmp_path):
+    """The one-fetch-per-tile guarantee under mosaicking. A 3 x 3 km block
+    yields four crops that SHARE tiles - the centre sheet is needed by all
+    four - so grouping by tile alone cannot hold any more. Nine sheets, nine
+    reads: a tile is dropped only when the last work item needing it is done.
+    """
+    tiles = _km_tiles(tmp_path, 3, 3)
+    entries = _mosaic_entries(tiles)
+    assert len(entries) == 4
+    centre = [e for e in entries if any(t.tile_id == "km1_1" for t in e.tiles)]
+    assert len(centre) == 4                      # every crop needs the centre
+    raster = _CountingWholeFileRaster()
+    report = fetch_pool(entries, driver_for=lambda e: (raster, _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=4)
+    assert report.written == 4, report.rejections
+    assert raster.reads == 9
+    assert report.cache_stats.bytes_held == 0    # every sheet released at the end
+
+
+def test_a_mosaicked_crop_still_writes_one_png_and_one_sidecar(tmp_path):
+    tiles = _km_tiles(tmp_path, 2, 2)
+    entry = _mosaic_entries(tiles)[0]
+    root = tmp_path / "corpus"
+    first = fetch_crop(entry, raster=CogRaster(), transport=_LocalTransport(),
+                       out_root=root)
+    second = fetch_crop(entry, raster=CogRaster(), transport=_LocalTransport(),
+                        out_root=root)
+    assert first.status == "written" and second.status == "skipped"
+    assert second.record == first.record
+    assert load_records(root) == (first.record,)

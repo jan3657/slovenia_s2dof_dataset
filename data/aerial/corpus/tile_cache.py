@@ -7,13 +7,19 @@ of real data for the si_neighbours block.
 
 Two mechanisms fix that, and they are deliberately separate:
 
-  * `fetch.fetch_pool` GROUPS work by tile, so one sheet is read once and all
-    its crops are cut from that read. Since `lattice.crop_cells_within` only
-    emits cells fully inside a tile, each crop belongs to exactly one tile -
-    so grouping makes one-fetch-per-tile a guarantee, not a cache-timing
-    gamble.
+  * `fetch.fetch_pool` GROUPS work by the crop's whole TILE SET, so one sheet
+    is read once and all the crops over that set are cut from that read.
   * `NativeReadCache` covers what grouping cannot: a resumed run, a second
     product or route over the same sheet, and direct `fetch_crop` callers.
+
+Grouping used to be per tile, on the reasoning that `crop_cells_within` only
+emits cells fully inside a tile, so a crop belonged to exactly one tile. That
+stopped being true when crops began to be assembled from several tiles: one
+sheet can now be needed by several groups, and dropping it when the first of
+them finished would re-fetch it for the next. `fetch_pool` therefore counts
+the groups outstanding for each tile (`entry_tile_keys`) and releases a sheet
+only when the last of them is done - the guarantee is preserved by
+bookkeeping, not by an assumption about geometry that no longer holds.
 
 The cache is bounded in BYTES, not entries: one decoded DOF sheet is ~108 MB
 (27.0 Mpx uint8 RGB + a bool valid mask) while a WMS tile is a few hundred KB,
@@ -60,14 +66,48 @@ class CacheStats:
     bytes_held: int
 
 
-def tile_cache_key(entry) -> str:
+def tile_cache_key_for(entry, tile) -> str:
     """Identity of one source tile as delivered by one route.
 
     Route id is part of the key because two routes can serve the same tile at
     different resolutions or with different rendering; source and product ids
     are included because tile id spaces are only unique within a product.
     """
-    return f"{entry.source_id}/{entry.product_id}/{entry.route_id}/{entry.tile_id}"
+    return f"{entry.source_id}/{entry.product_id}/{entry.route_id}/{tile.tile_id}"
+
+
+def tile_cache_key(entry) -> str:
+    """The key of the entry's PRIMARY tile."""
+    return tile_cache_key_for(entry, entry.tile)
+
+
+def entry_tile_keys(entry) -> tuple[str, ...]:
+    """The cache key of every tile the crop is assembled from, deduplicated
+    and ordered so two crops over the same tiles group together."""
+    return tuple(sorted({tile_cache_key_for(entry, t) for t in entry.tiles}))
+
+
+def crop_group_key(entry) -> str:
+    """The work-item key a crop belongs to: its whole TILE SET, not one tile.
+
+    A crop cut from one tile keys exactly as it always did. A crop mosaicked
+    from four keys on all four, so every crop needing the same set is cut in
+    one work item from one set of reads. Tiles shared BETWEEN sets are still
+    fetched once - `fetch.fetch_pool` counts how many work items need each
+    tile and releases it only when the last of them is done.
+    """
+    return "|".join(entry_tile_keys(entry))
+
+
+def bbox_overlap(a: tuple[float, float, float, float],
+                 b: tuple[float, float, float, float]):
+    """The ground `a` and `b` share, or None if they share none. Touching
+    along an edge is None: a zero-width window has no pixels."""
+    xmin, ymin = max(a[0], b[0]), max(a[1], b[1])
+    xmax, ymax = min(a[2], b[2]), min(a[3], b[3])
+    if xmax - xmin <= 0.0 or ymax - ymin <= 0.0:
+        return None
+    return (xmin, ymin, xmax, ymax)
 
 
 def _read_nbytes(read: NativeRead) -> int:

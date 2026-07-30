@@ -9,7 +9,15 @@ Three rules shape this module.
     `MIN_VALID_FRACTION` is REJECTED, never padded.
   * A CROP WITH NO RE-FETCH RECORD IS A BUG. The record is validated before
     anything is written, and a missing field raises rather than degrading the
-    crop.
+    crop. A crop assembled from several tiles records EVERY one of them: one
+    tile id out of four cannot rebuild it (parent §6).
+
+A crop cell is 1024 m and some products publish smaller tiles (swisstopo: 1 km
+items), so a crop may be MOSAICKED from up to `MAX_TILES_PER_CROP` adjacent
+tiles of one product, in that product's one native CRS. Each tile is read only
+for the ground it owns and the reads are merged by `to_target_grid`; the valid
+mask still governs, so a mosaic the tiles do not really cover is rejected and
+never padded.
 
 Resumability is per crop and lock-free: each crop writes a `<crop_id>.json`
 sidecar beside its PNG on success, or a `<crop_id>.reject.json` on rejection.
@@ -31,10 +39,12 @@ import numpy as np
 from PIL import Image
 
 from data.aerial.corpus.candidate import CropCandidate, _validate_refetch_record
+from data.aerial.corpus.lattice import MAX_TILES_PER_CROP
 from data.aerial.corpus.plan_pool import PoolEntry
 from data.aerial.corpus.tile_cache import (
     DEFAULT_CACHE_BYTES, WHOLE_FILE_RASTER_DRIVERS, CacheStats, NativeReadCache,
-    TileWindowError, tile_cache_key, window_native_read,
+    TileWindowError, bbox_overlap, crop_group_key, entry_tile_keys,
+    tile_cache_key_for, window_native_read,
 )
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
 from data.aerial.grid.resample import (
@@ -56,6 +66,7 @@ FETCH_REJECT_REASONS = (
     "valid_fraction_below_minimum",  # design §5 invariant 3
     "missing_rgb_bands",
     "wrong_crop_size",
+    "too_many_source_tiles",        # over MAX_TILES_PER_CROP; never truncated
 )
 
 
@@ -124,6 +135,13 @@ class IngestRecord:
     licence_ref: str
     route_rendered: bool
     geometry: str
+    # EVERY contributing tile's record, primary first. `provenance` is the
+    # primary one alone because `CropCandidate` and the shipped table carry a
+    # single re-fetch record per crop (a frozen contract), but a crop
+    # mosaicked from four tiles cannot be rebuilt from one of them, so the
+    # full set is written to the crop's own sidecar. Defaulted for records
+    # written before crops could span tiles.
+    provenances: tuple[Provenance, ...] = ()
 
     def to_candidate(self, *, qc_status: str, qc_reasons: tuple[str, ...],
                      quality_score: float, dedup_group: str,
@@ -170,23 +188,35 @@ def _atomic_write(path: Path, write_fn) -> None:
         raise
 
 
+def _provenance_to_json(p: Provenance) -> dict:
+    d = dataclasses.asdict(p)
+    d["native_window"] = list(p.native_window)
+    d["transform"] = list(p.transform)
+    return d
+
+
+def _provenance_from_json(d: dict) -> Provenance:
+    return Provenance(**{**d, "native_window": tuple(d["native_window"]),
+                         "transform": tuple(d["transform"])})
+
+
 def _record_to_json(rec: IngestRecord) -> dict:
     d = {f.name: getattr(rec, f.name) for f in dataclasses.fields(rec)}
     d["bbox"] = list(rec.bbox)
     d["centroid_lonlat"] = list(rec.centroid_lonlat)
     d["acquired_start"] = rec.acquired_start.isoformat() if rec.acquired_start else None
     d["acquired_end"] = rec.acquired_end.isoformat() if rec.acquired_end else None
-    prov = dataclasses.asdict(rec.provenance)
-    prov["native_window"] = list(rec.provenance.native_window)
-    prov["transform"] = list(rec.provenance.transform)
-    d["provenance"] = prov
+    d["provenance"] = _provenance_to_json(rec.provenance)
+    d["provenances"] = [_provenance_to_json(p) for p in rec.provenances]
     return d
 
 
 def _record_from_json(d: dict) -> IngestRecord:
-    prov = dict(d["provenance"])
-    prov["native_window"] = tuple(prov["native_window"])
-    prov["transform"] = tuple(prov["transform"])
+    provenance = _provenance_from_json(d["provenance"])
+    # A record written before crops could span tiles has one provenance and no
+    # list; it describes one tile and that is the truth about it.
+    provenances = tuple(_provenance_from_json(p) for p in d.get("provenances") or
+                        [d["provenance"]])
     return IngestRecord(
         **{**d,
            "bbox": tuple(d["bbox"]),
@@ -195,7 +225,7 @@ def _record_from_json(d: dict) -> IngestRecord:
            if d["acquired_start"] else None,
            "acquired_end": date.fromisoformat(d["acquired_end"])
            if d["acquired_end"] else None,
-           "provenance": Provenance(**prov)})
+           "provenance": provenance, "provenances": provenances})
 
 
 def write_ingest_record(rec: IngestRecord, path: Path) -> Path:
@@ -250,34 +280,58 @@ def _reject(entry: PoolEntry, reject_path: Path, reason: str,
     payload = json.dumps({"crop_id": entry.crop_id, "reason": reason,
                           "detail": detail, "source_id": entry.source_id,
                           "product_id": entry.product_id, "tile_id": entry.tile_id,
+                          # every tile that was to have supplied the crop, so a
+                          # rejection over a mosaic names all of the suspects
+                          "tile_ids": [t.tile_id for t in entry.tiles],
                           "block": entry.block}, indent=2, sort_keys=True) + "\n"
     _atomic_write(reject_path, lambda p: p.write_text(payload))
     return FetchOutcome(entry.crop_id, "rejected", reason, detail)
 
 
-def _read_crop(entry: PoolEntry, raster, transport, tile_cache) -> NativeRead:
-    """The crop's native pixels, however the route delivers them.
+def _read_crop(entry: PoolEntry, raster, transport,
+               tile_cache) -> list[NativeRead]:
+    """The crop's native pixels, one read per contributing source tile.
 
-    A range-read driver is asked for the crop window directly. A whole-file
-    driver downloads the entire sheet whatever window it is given, so it is
-    asked ONCE for the whole tile and the crop is cut out of that read - the
-    difference between ~19 GB and ~1 TB for the si_neighbours block.
+    A range-read driver is asked for the window each tile owes the crop. A
+    whole-file driver downloads the entire sheet whatever window it is given,
+    so it is asked ONCE for the whole tile and the crop's share is cut out of
+    that read - the difference between ~19 GB and ~1 TB for the si_neighbours
+    block.
+
+    Each read is clipped to the ground ITS OWN TILE declares, never to the
+    whole crop. Two things depend on that. A tile that only overlaps part of
+    the crop must not answer for the rest (drivers pad boundless reads, and
+    padding is not ground). And `to_target_grid` sums coverage across reads,
+    which is only sound when the reads partition the crop rather than
+    double-claiming it.
     """
-    if getattr(raster, "name", "") not in WHOLE_FILE_RASTER_DRIVERS:
-        return raster.read_native(
-            NativeRequest(tile=entry.tile, bbox_native=entry.bbox,
-                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
-            transport=transport)
+    whole_file = getattr(raster, "name", "") in WHOLE_FILE_RASTER_DRIVERS
+    reads: list[NativeRead] = []
+    for tile in entry.tiles:
+        window = bbox_overlap(entry.bbox, tile.bbox)
+        if window is None:
+            raise TileWindowError(
+                f"tile {tile.tile_id!r} covers {tile.bbox} which shares no ground "
+                f"with crop {entry.crop_id!r} at {entry.bbox}; it can supply the "
+                f"crop nothing and must not have been paired with it")
+        if not whole_file:
+            reads.append(raster.read_native(
+                NativeRequest(tile=tile, bbox_native=window,
+                              delivered_gsd_m=entry.delivered_gsd_m, level=None),
+                transport=transport))
+            continue
 
-    def load():
-        return raster.read_native(
-            NativeRequest(tile=entry.tile, bbox_native=entry.tile.bbox,
-                          delivered_gsd_m=entry.delivered_gsd_m, level=None),
-            transport=transport)
+        def load(t=tile):
+            return raster.read_native(
+                NativeRequest(tile=t, bbox_native=t.bbox,
+                              delivered_gsd_m=entry.delivered_gsd_m, level=None),
+                transport=transport)
 
-    whole = (tile_cache.get_or_load(tile_cache_key(entry), load)
-             if tile_cache is not None else load())
-    return window_native_read(whole, entry.bbox)
+        key = tile_cache_key_for(entry, tile)
+        whole = (tile_cache.get_or_load(key, load)
+                 if tile_cache is not None else load())
+        reads.append(window_native_read(whole, window))
+    return reads
 
 
 def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
@@ -292,8 +346,14 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
         return FetchOutcome(entry.crop_id, "skipped", prior["reason"],
                             prior.get("detail", ""))
 
+    if len(entry.tiles) > MAX_TILES_PER_CROP:
+        return _reject(entry, reject_path, "too_many_source_tiles",
+                       f"crop needs {len(entry.tiles)} source tiles, over the cap of "
+                       f"{MAX_TILES_PER_CROP}; assembling it from the first "
+                       f"{MAX_TILES_PER_CROP} would ship a crop with a hole in it")
+
     try:
-        read = _read_crop(entry, raster, transport, tile_cache)
+        reads = _read_crop(entry, raster, transport, tile_cache)
     except TileWindowError as exc:
         return _reject(entry, reject_path, "tile_window_error", str(exc))
     except Exception as exc:            # noqa: BLE001 - one bad tile must not
@@ -301,27 +361,34 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
         # retried by deleting its reject sidecar.
         return _reject(entry, reject_path, "read_failed", repr(exc))
 
-    if read.radiometry.bit_depth != SUPPORTED_BIT_DEPTH:
-        return _reject(entry, reject_path, "unsupported_bit_depth",
-                       f"bit_depth={read.radiometry.bit_depth}; rescaling would be "
-                       f"dataset-level radiometric harmonisation (parent §5)")
+    natives: list[NativeRead] = []
+    for tile, read in zip(entry.tiles, reads):
+        if read.radiometry.bit_depth != SUPPORTED_BIT_DEPTH:
+            return _reject(entry, reject_path, "unsupported_bit_depth",
+                           f"bit_depth={read.radiometry.bit_depth}; rescaling would "
+                           f"be dataset-level radiometric harmonisation (parent §5)")
+        try:
+            pixels, footprint_valid = split_footprint(read.pixels,
+                                                      entry.declared_bands)
+        except FootprintBandError as exc:
+            return _reject(entry, reject_path, "band_identity_unresolved", str(exc))
+        # Per tile, not per crop: a re-fetch record naming one tile of four
+        # cannot rebuild the crop, which parent §6 requires it to.
+        prov = dataclasses.replace(
+            read.provenance, source_id=entry.source_id, product_id=entry.product_id,
+            route_id=entry.route_id, tile_id=tile.tile_id,
+            licence_ref=entry.licence_ref, route_rendered=entry.route_rendered,
+            delivered_gsd_m=entry.delivered_gsd_m)
+        _validate_refetch_record(prov)
+        natives.append(NativeRead(
+            pixels=pixels, valid=read.valid & footprint_valid,
+            radiometry=dataclasses.replace(read.radiometry,
+                                           band_order=tuple(entry.declared_bands)),
+            provenance=prov))
 
-    try:
-        pixels, footprint_valid = split_footprint(read.pixels, entry.declared_bands)
-    except FootprintBandError as exc:
-        return _reject(entry, reject_path, "band_identity_unresolved", str(exc))
-
-    provenance = dataclasses.replace(
-        read.provenance, source_id=entry.source_id, product_id=entry.product_id,
-        route_id=entry.route_id, tile_id=entry.tile_id,
-        licence_ref=entry.licence_ref, route_rendered=entry.route_rendered,
-        delivered_gsd_m=entry.delivered_gsd_m)
-    _validate_refetch_record(provenance)
-
-    radiometry = dataclasses.replace(read.radiometry,
-                                     band_order=tuple(entry.declared_bands))
-    native = NativeRead(pixels=pixels, valid=read.valid & footprint_valid,
-                        radiometry=radiometry, provenance=provenance)
+    radiometry = natives[0].radiometry
+    provenances = tuple(n.provenance for n in natives)
+    provenance = provenances[0]
 
     target = grid_for_bbox(entry.crs, entry.bbox, TARGET_GSD_M)
     if (target.width, target.height) != (CROP_PX, CROP_PX):
@@ -329,7 +396,7 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
                        f"grid is {target.width}x{target.height}, expected "
                        f"{CROP_PX}x{CROP_PX}")
     try:
-        result = to_target_grid([native], target)
+        result = to_target_grid(natives, target)
     except ResampleError as exc:
         return _reject(entry, reject_path, "coarser_than_target", str(exc))
 
@@ -367,7 +434,7 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
         acquired_precision=entry.acquired_precision, valid_fraction=valid_fraction,
         png_path=crop_png_path(entry), provenance=provenance,
         licence_ref=entry.licence_ref, route_rendered=entry.route_rendered,
-        geometry=entry.geometry)
+        geometry=entry.geometry, provenances=provenances)
     write_ingest_record(record, sidecar_path)
     return FetchOutcome(entry.crop_id, "written", record=record)
 
@@ -431,23 +498,31 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                tile_cache: NativeReadCache | None = None,
                max_cache_bytes: int = DEFAULT_CACHE_BYTES,
                discard_after_group: bool = True) -> FetchReport:
-    """Ingest every entry, resumably and in parallel, ONE SOURCE TILE AT A TIME.
+    """Ingest every entry, resumably and in parallel, ONE SOURCE TILE SET AT A TIME.
 
-    Work is grouped by tile and dispatched per group, not per crop. Every crop
-    from a tile is cut from a single read, which is what makes one-fetch-per-
-    tile a guarantee rather than a cache-timing gamble: `crop_cells_within`
-    only emits cells fully inside a tile, so a crop belongs to exactly one
-    tile and no group can steal another's work.
+    Work is grouped by the crop's whole TILE SET and dispatched per group, not
+    per crop. Every crop over the same tiles is cut from a single set of reads,
+    which is what makes one-fetch-per-tile a guarantee rather than a
+    cache-timing gamble.
 
-    `discard_after_group` drops a tile as soon as its group is finished, so
-    peak memory is bounded by `workers x tile size` (~0.85 GiB at 8 workers on
-    SI DOF) rather than by the cache bound. Pass False to keep a cache warm
-    across calls - a resumed run, or two products over one sheet.
+    Mosaicking breaks the old shortcut that a crop belongs to exactly one tile,
+    so one tile is now needed by several groups (in a 3x3 km block of 1 km
+    sheets, the centre sheet is needed by all four crops). Grouping alone
+    would then re-fetch it once per group. The fix is to count how many groups
+    still need each tile and release it only when the last of them is done -
+    `discard_after_group` means "as soon as nothing else needs it", which for
+    a crop cut from one tile is exactly what it meant before.
+
+    Peak memory is therefore bounded by the tiles the in-flight groups need
+    together rather than by `workers x tile size`; the cache's own byte bound
+    still backstops it, at the cost of a re-read if a tile is evicted before
+    its last group runs (`cache_stats.evictions` reports that).
 
     Resumability is carried entirely by the per-crop sidecars, so this needs
     no shared mutable state beyond the cache and an interrupted run is
     restarted by calling it again with the same entries.
     """
+    import threading
     from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
 
@@ -456,13 +531,21 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
 
     groups: dict[str, list[PoolEntry]] = {}
     for entry in entries:
-        groups.setdefault(tile_cache_key(entry), []).append(entry)
+        groups.setdefault(crop_group_key(entry), []).append(entry)
     ordered = [(key, sorted(groups[key], key=lambda e: e.crop_id))
                for key in sorted(groups)]
 
+    # Work items still to come that need each source tile. Sorting the groups
+    # by their key keeps crops over neighbouring tiles adjacent in the queue,
+    # so a shared tile's last consumer usually runs soon after its first.
+    outstanding: Counter = Counter()
+    for _, group in ordered:
+        outstanding.update(entry_tile_keys(group[0]))
+    counter_lock = threading.Lock()
+
     def one_group(item) -> list[FetchOutcome]:
         key, group = item
-        # One driver pair per tile, not per crop: a rasterio handle and an
+        # One driver pair per group, not per crop: a rasterio handle and an
         # HTTP session are not safe to share across threads, but a group runs
         # entirely in one thread.
         raster, transport = driver_for(group[0])
@@ -472,7 +555,11 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                     for entry in group]
         finally:
             if discard_after_group:
-                tile_cache.discard(key)
+                with counter_lock:
+                    for tile_key in entry_tile_keys(group[0]):
+                        outstanding[tile_key] -= 1
+                        if outstanding[tile_key] <= 0:
+                            tile_cache.discard(tile_key)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         outcomes = [o for chunk in pool.map(one_group, ordered) for o in chunk]

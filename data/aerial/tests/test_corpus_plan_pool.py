@@ -247,9 +247,15 @@ def test_source_tile_cap_is_four(tmp_path):
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),
                      tiles_by_product={("si_dof", "dof050"): _tiles(6)},
                      targets={"si_neighbours": 1000}, seed=7, boundaries=_boundaries())
-    per_tile = Counter(e.tile_id for e in res.entries)
+    per_tile = Counter(t.tile_id for e in res.entries for t in e.tiles)
     assert max(per_tile.values()) <= 4
-    assert len(res.entries) == 24
+    # Six tiles at four crops each is 24 CROP-SLOTS, and all 24 are spent.
+    # They buy 23 crops, not 24, because one accepted crop straddles the seam
+    # between two abutting tiles - ground no single tile holds, so it was
+    # unreachable before assembly and now costs both tiles' budgets.
+    assert sum(per_tile.values()) == 24
+    assert len(res.entries) == 23
+    assert sum(1 for e in res.entries if len(e.tiles) > 1) == 1
     assert res.cap_binds["source_tile"] > 0
 
 
@@ -405,3 +411,114 @@ def test_tiles_that_do_hold_crop_cells_raise_no_no_crop_cells_refusal(tmp_path):
                         boundaries=_boundaries())
     assert result.entries
     assert not any(r.reason.startswith("no_crop_cells") for r in result.refusals)
+
+
+# --- cells assembled from several small tiles (smoke build, 2026-07-30) ------
+# ch_swisstopo publishes 1 km items. No 1024 m cell fits inside one, so before
+# this the product could contribute NOTHING - 5,000 of the si_neighbours
+# block's 10,000 crops and 41,291 km2 of reachable ground, permanently out of
+# reach. A cell is admissible when the tiles around it COVER it.
+def _grid_tiles(nx, ny, *, size_m=1000.0, x0=460_300.0, y0=99_900.0,
+                crs="EPSG:3794", days=None):
+    """`nx` x `ny` abutting square tiles, west to east then south to north."""
+    out = []
+    for i in range(nx):
+        for j in range(ny):
+            n = len(out)
+            day = 4 if days is None else days[n % len(days)]
+            xmin, ymin = x0 + i * size_m, y0 + j * size_m
+            out.append(SourceTile(
+                source_id="si_dof", product_id="dof050", tile_id=f"m{i}_{j}",
+                bbox=(xmin, ymin, xmin + size_m, ymin + size_m), tile_crs=crs,
+                native_gsd_m=0.5, acquired_start=date(2023, 5, day),
+                acquired_end=date(2023, 5, day), acquired_precision="day",
+                href=f"https://example.invalid/m{i}_{j}.tif"))
+    return out
+
+
+def _pool_over(tiles, tmp_path, **kw):
+    return build_pool(registry=_registry(), probe_store=_store(tmp_path),
+                      tiles_by_product={("si_dof", "dof050"): tiles},
+                      targets=kw.pop("targets", {"si_neighbours": 100}),
+                      seed=kw.pop("seed", 7), boundaries=_boundaries(), **kw)
+
+
+def test_a_crop_cell_is_assembled_from_a_two_by_two_block_of_one_km_tiles(tmp_path):
+    res = _pool_over(_grid_tiles(2, 2), tmp_path)
+    assert len(res.entries) == 1
+    e = res.entries[0]
+    assert e.crop_id == "dof050__epsg3794__450_98"
+    assert e.bbox == (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    assert len(e.tiles) == 4
+    assert {t.tile_id for t in e.tiles} == {"m0_0", "m0_1", "m1_0", "m1_1"}
+    assert not any(r.reason.startswith("no_crop_cells") for r in res.refusals)
+
+
+def test_the_primary_tile_is_the_one_supplying_most_of_the_crop(tmp_path):
+    """`tile_id` is one column in the shipped table and cannot hold four
+    values, so it names the tile the crop is mostly made of - and the full
+    list travels with it."""
+    res = _pool_over(_grid_tiles(2, 2), tmp_path)
+    e = res.entries[0]
+    assert e.tiles[0] is e.tile
+    assert e.tile_id == e.tile.tile_id == "m1_0"      # the largest overlap
+    assert e.href == e.tile.href
+
+
+def test_tiles_that_cannot_be_assembled_into_any_cell_are_still_refused(tmp_path):
+    """A 3 x 1 km strip is 1000 m tall against a 1024 m cell: assembling more
+    tiles cannot help, and the product must still say so out loud."""
+    res = _pool_over(_grid_tiles(3, 1), tmp_path)
+    assert res.entries == ()
+    assert any(r.reason.startswith("no_crop_cells: 3 of 3 projected tile(s)")
+               for r in res.refusals), [r.reason for r in res.refusals]
+
+
+def test_a_crop_needing_more_tiles_than_the_cap_is_refused_and_counted(tmp_path):
+    """Silent truncation is forbidden. 350 m tiles need a 4 x 4 block for one
+    cell, which is over the cap of 9."""
+    res = _pool_over(_grid_tiles(4, 4, size_m=350.0, x0=460_750.0, y0=100_250.0),
+                     tmp_path)
+    assert res.entries == ()
+    reason = [r.reason for r in res.refusals if r.reason.startswith("too_many_source_tiles")]
+    assert reason, [r.reason for r in res.refusals]
+    assert "16" in reason[0] and "9" in reason[0]
+
+
+def test_a_mosaicked_crop_of_one_flight_keeps_its_day_precision(tmp_path):
+    res = _pool_over(_grid_tiles(2, 2), tmp_path)
+    e = res.entries[0]
+    assert e.acquired_precision == "day"
+    assert e.acquired_start == e.acquired_end == date(2023, 5, 4)
+
+
+def test_a_mosaicked_crop_of_several_flights_widens_its_acquisition(tmp_path):
+    """Adjacent tiles can come from different flights. Recording the first
+    tile's day for the whole crop would be a fabricated precision (parent §9);
+    the honest answer is the span, at `range`."""
+    res = _pool_over(_grid_tiles(2, 2, days=[4, 9, 21, 4]), tmp_path)
+    e = res.entries[0]
+    assert e.acquired_precision == "range"
+    assert e.acquired_start == date(2023, 5, 4)
+    assert e.acquired_end == date(2023, 5, 21)
+    assert e.survey_id == "dof050:SI-TOY:2023"
+
+
+def test_the_source_tile_cap_charges_every_contributing_tile(tmp_path):
+    """§7.2 caps how many crops one source tile may carry. A mosaicked crop is
+    carried by all of its tiles, so all of them are charged - otherwise a tile
+    could appear in unlimited crops as long as it was never the largest."""
+    caps = PoolCaps(source_tile_max=1)
+    res = _pool_over(_grid_tiles(4, 4), tmp_path, caps=caps)
+    assert res.entries
+    used = [t.tile_id for e in res.entries for t in e.tiles]
+    assert len(used) == len(set(used)), Counter(used)
+    assert res.cap_binds["source_tile"] > 0
+
+
+def test_a_mosaicked_pool_is_deterministic(tmp_path):
+    tiles = _grid_tiles(4, 4)
+    a = _pool_over(tiles, tmp_path, seed=3)
+    b = _pool_over(tiles, tmp_path, seed=3)
+    assert [(e.crop_id, tuple(t.tile_id for t in e.tiles)) for e in a.entries] \
+        == [(e.crop_id, tuple(t.tile_id for t in e.tiles)) for e in b.entries]
