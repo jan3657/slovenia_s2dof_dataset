@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_naip_pc_anon_01",
+  "url": "https://naipeuwest.blob.core.windows.net/naip/",
+  "quote": "The container is anonymously readable.",
+  "retrieved_on": "2026-07-30",
+  "sha256": "ee6183006bea63fc18c0cdc7ac61d215efda46f2272a66f0b1fcf5e40d80e922",
+  "archived_path": "data/aerial/sources/evidence/ev_naip_pc_anon_01.txt"
+}

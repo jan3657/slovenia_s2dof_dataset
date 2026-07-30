@@ -1,0 +1,8 @@
+{
+  "evidence_id": "ev_naip_attrib_usda_01",
+  "url": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip",
+  "quote": "\"name\": \"USDA Farm Service Agency\",",
+  "retrieved_on": "2026-07-30",
+  "sha256": "3e2e0203f23273180edc2b7af663a412d51bc4c3217dd7e0ba5d738967133e04",
+  "archived_path": "data/aerial/sources/evidence/ev_naip_attrib_usda_01.txt"
+}

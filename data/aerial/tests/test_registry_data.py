@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -103,9 +104,15 @@ def test_austria_transport_pins_a_single_host(registry):
 
 
 def test_every_product_native_gsd_is_within_the_admission_band(registry):
+    """Parent §4 (V1.3): admission binds on native GSD being 1.0 m or finer,
+    with deliberately NO lower bound - the V1.2 0.25 m floor was withdrawn
+    because it rejected imagery *sharper* than 0.25 m while admitting a
+    rendered Web-Mercator copy of the same photography. `native_gsd_m` must
+    still be strictly greater than 0; a non-positive GSD is a corrupt record,
+    not fine imagery."""
     for src in registry.sources:
         for prod in src.products:
-            assert 0.25 <= prod.native_gsd_m.min <= prod.native_gsd_m.max <= 1.0, prod.id
+            assert 0.0 < prod.native_gsd_m.min <= prod.native_gsd_m.max <= 1.0, prod.id
 
 
 def test_weights_and_output_rights_are_unknown_everywhere(registry):
@@ -136,3 +143,86 @@ def test_every_licence_snapshot_file_exists_and_verifies(registry, stores):
 def test_every_route_declares_a_delivered_gsd(registry):
     for _, _, route in iter_routes(registry):
         assert route.delivered_gsd_m > 0
+
+
+# --- Wave A, Task 1: NAIP Planetary Computer ---------------------------------
+
+def test_naip_has_an_anonymous_planetary_computer_product(registry):
+    naip = next(s for s in registry.sources if s.id == "us_naip")
+    pc = next(p for p in naip.products if p.id == "naip_pc")
+    route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
+    assert route.transport.driver == "https"
+    assert route.transport.auth == "none"
+    assert route.transport.host_pin == "naipeuwest.blob.core.windows.net"
+    assert route.preference == 1
+    assert route.raster.driver == "cog"
+    assert route.discovery.driver == "stac"
+
+
+def test_the_requester_pays_naip_routes_are_retained_but_demoted(registry):
+    """They 403 anonymously; they stay recorded, ranked below the PC route."""
+    naip = next(s for s in registry.sources if s.id == "us_naip")
+    rp = [(p.id, r) for p in naip.products for r in p.access_routes
+          if r.transport.auth == "requester_pays"]
+    assert {p for p, _ in rp} == {"naip_visualization", "naip_analytic", "naip_source"}
+    for prod_id, route in rp:
+        assert route.preference == 2, prod_id
+
+
+def test_naip_attribution_names_usda_not_the_aws_registry_template(registry):
+    """registry.opendata.aws auto-generates 'NAIP on AWS was accessed on DATE
+    from ...' for every dataset; the upstream naip.yaml has no Citation field,
+    so that string is not USDA-authored and is wrong for a Microsoft-hosted
+    fetch."""
+    lic = registry.licences["us_naip_pd_attrib"]
+    assert "NAIP on AWS" not in (lic.attribution.string or "")
+    assert "USDA Farm Service Agency" in (lic.attribution.string or "")
+    assert "Aerial Photography Field Office" in (lic.attribution.string or "")
+
+
+def test_naip_pc_route_evidence_is_recorded(registry, stores):
+    _, ev = stores
+    naip = next(s for s in registry.sources if s.id == "us_naip")
+    pc = next(p for p in naip.products if p.id == "naip_pc")
+    route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
+    assert set(route.transport.evidence) == {"ev_naip_pc_anon_01", "ev_naip_attrib_usda_01"}
+    for ev_id in route.transport.evidence:
+        assert ev.exists(ev_id)
+        assert ev.load(ev_id).quote.strip()
+
+
+def test_naip_pc_evidence_quotes_appear_verbatim_in_their_own_archives(stores):
+    """An evidence id is worth citing only if the archived snapshot it names
+    actually contains the quoted words and still hashes to the recorded
+    digest. A quote that is not a literal substring of its own archive is an
+    unbacked claim, however plausible it reads."""
+    _, ev = stores
+    for ev_id in ("ev_naip_pc_anon_01", "ev_naip_attrib_usda_01"):
+        rec = ev.load(ev_id)
+        assert rec.archived_path, ev_id
+        raw = Path(rec.archived_path).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == rec.sha256, ev_id
+        assert rec.quote in raw.decode("utf-8"), ev_id
+
+
+def test_naip_pc_route_is_verified_and_release_ready(registry):
+    from data.aerial.gate import release_ready
+    from data.aerial.probe.runner import ProbeStore
+    naip = next(s for s in registry.sources if s.id == "us_naip")
+    pc = next(p for p in naip.products if p.id == "naip_pc")
+    route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
+    assert route.verification == "verified_2026-07-30"
+    res = release_ready(registry, naip, pc, ProbeStore(ROOT / "probes"),
+                        ("train_research", "redistribute_pixels_crops"))
+    assert res.ok, res.reasons
+
+
+def test_the_naip_pc_overview_fidelity_is_the_measured_value_not_unknown(registry):
+    """Design §8.2: overview fidelity is measured per route, never assumed.
+    Probe run_2026-07-30T08-47-15Z measured 44.47 / 44.52 / 54.79 dB across
+    the three AOIs, so the conservative route-level classification is
+    `lossy` - the worst window sits just under the 45 dB `safe` threshold."""
+    naip = next(s for s in registry.sources if s.id == "us_naip")
+    pc = next(p for p in naip.products if p.id == "naip_pc")
+    route = next(r for r in pc.access_routes if r.id == "pc_blob_cog")
+    assert route.raster.overview_fidelity == "lossy"

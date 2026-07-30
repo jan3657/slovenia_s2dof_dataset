@@ -1,0 +1,35 @@
+Microsoft Planetary Computer NAIP - anonymous access, observed 2026-07-30
+=========================================================================
+
+POST https://planetarycomputer.microsoft.com/api/stac/v1/search
+body {"collections":["naip"],"bbox":[-119.8,36.7,-119.7,36.8],"limit":1}
+-> HTTP 200, 3420 bytes, no Authorization header, no subscription key
+
+item id            ca_m_3611919_nw_11_060_20220702
+properties.gsd     0.6
+properties.proj:epsg 26911
+assets.image.href  https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/
+                   ca_060cm_2022/36119/m_3611919_nw_11_060_20220702.tif
+
+HEAD https://naipeuwest.blob.core.windows.net/naip/v002/co/2023/co_030cm_2023/
+     39105/m_3910524_ne_13_030_20230925_20240104.tif      (NO SAS token)
+-> HTTP 200 OK, Content-Length: 1950569945, Content-Type: image/tiff
+
+GET same URL with Range: bytes=0-33554431                 (NO SAS token)
+-> HTTP 206, 33554432 bytes, first four bytes 49492a00 (II*\0, little-endian TIFF)
+
+rasterio.open("/vsicurl/" + the ca_m_3611919_nw_11_060_20220702 href), again
+with no token of any kind:
+-> 10310 x 12490, 4 bands, uint8, EPSG:26911, res (0.6, 0.6), nodata None,
+   compress=deflate, tiled, block 512x512, overviews(1) = [2, 4, 8, 16, 32],
+   bounds (254088.0, 4063374.0, 260274.0, 4070868.0),
+   colorinterp (red, green, blue, undefined)
+
+The container is anonymously readable. The SAS endpoint
+(/api/sas/v1/token/naip) also answers anonymously - a plain GET returned
+HTTP 200 with a JSON {"msft:expiry", "token"} body and no credential
+presented - but it is redundant for this container. The probe harness
+deliberately never calls it: Planetary Computer documents its SAS API, not
+blob storage itself, as the rate-limited surface, so calling a token
+endpoint that this route does not need would import a rate limit for
+nothing.

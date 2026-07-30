@@ -11,7 +11,7 @@ from data.aerial.gate import (
 )
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
 from data.aerial.probe.runner import ProbeRecord, ProbeStore
-from data.aerial.sources.loader import DEFAULT_REGISTRY_PATH, load_registry
+from data.aerial.sources.loader import DEFAULT_REGISTRY_PATH, iter_routes, load_registry
 from data.aerial.sources.schema import RIGHTS, AccessRoute, Licence, Product, Registry, Source
 
 
@@ -243,12 +243,20 @@ def test_real_registry_with_no_probes_has_nothing_usable(tmp_path):
     assert usable_products(reg, store, DEFAULT_USES) == []
 
 
-def test_real_registry_only_the_verified_and_probed_route_is_usable(tmp_path):
+def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
     """Give every declared route on every product a passing probe record -
-    the pending ones (three NAIP routes, si_dof/jgp_bulk, at_basemap/wmts_z19)
-    must still stay unusable because compute_route_probed fails closed on
-    verification, so only si_dof/dof050 (via its verified gurs_wms route)
-    comes back."""
+    the pending ones (the three NAIP requester-pays routes, si_dof/jgp_bulk,
+    at_basemap/wmts_z19) must still stay unusable because
+    compute_route_probed fails closed on verification, so only products
+    holding a verified route come back.
+
+    Re-pointed by Wave A Task 1: the enumeration used to read
+    [("si_dof", "dof050")] alone, which was true only while si_dof/gurs_wms
+    was the registry's single verified route. us_naip/naip_pc/pc_blob_cog is
+    now verified_2026-07-30 against a live probe, so it joins the list. The
+    RULE this test exists for is unchanged and is now asserted directly as
+    well as through the enumeration: a `pending` route stays unusable however
+    good its probe record."""
     reg = load_registry(DEFAULT_REGISTRY_PATH)
     store = ProbeStore(tmp_path)
     for src in reg.sources:
@@ -261,7 +269,15 @@ def test_real_registry_only_the_verified_and_probed_route_is_usable(tmp_path):
                     route_probed=True))
 
     got = usable_products(reg, store, DEFAULT_USES)
-    assert [(s.id, p.id) for s, p in got] == [("si_dof", "dof050")]
+    assert sorted((s.id, p.id) for s, p in got) == [("si_dof", "dof050"),
+                                                    ("us_naip", "naip_pc")]
+
+    # The rule itself, not merely today's enumeration of it.
+    pending = [(src, prod, route) for src, prod, route in iter_routes(reg)
+               if route.verification == "pending"]
+    assert pending, "the fixture only means something while pending routes exist"
+    for src, prod, route in pending:
+        assert not route_usable(route, store, src.id, prod.id).ok, f"{prod.id}/{route.id}"
 
 
 # ── fix round 1 (Task 17 review): probe re-derivation ──────────────────────────

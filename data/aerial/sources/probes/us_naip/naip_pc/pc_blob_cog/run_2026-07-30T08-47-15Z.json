@@ -1,0 +1,317 @@
+{
+  "checks": [
+    {
+      "detail": "POST https://planetarycomputer.microsoft.com/api/stac/v1/search over collection 'naip' returned 0.6 m items for every AOI; sample tile ca_m_3611918_ne_11_060_20220620 in EPSG:26911 acquired 2022-06-20 (day)",
+      "metrics": {
+        "collection": "naip",
+        "endpoint": "https://planetarycomputer.microsoft.com/api/stac/v1",
+        "per_aoi_counts": {
+          "ca_fresno": 8,
+          "ia_des_moines": 4,
+          "me_portland": 4
+        },
+        "sample_crs": "EPSG:26911",
+        "sample_href": "https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/ca_060cm_2022/36119/m_3611918_ne_11_060_20220620.tif",
+        "sample_tile_id": "ca_m_3611918_ne_11_060_20220620"
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "anonymous ranged GET to https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/ca_060cm_2022/36119/m_3611918_ne_11_060_20220620.tif returned 1024 bytes beginning 49492a00 (TIFF). No credential of any kind is used by this harness: no SAS token, no Azure subscription key, no AWS access key. The blob container naipeuwest/naip is anonymously readable (ev_naip_pc_anon_01). The SAS endpoint at /api/sas/v1/token/naip is deliberately NOT called - it is redundant for this container and is the only rate-limited part of the service.",
+      "metrics": {
+        "bytes": 1024,
+        "href": "https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/ca_060cm_2022/36119/m_3611918_ne_11_060_20220620.tif",
+        "magic": "49492a00"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "ca_fresno: ",
+      "metrics": {
+        "aoi": "ca_fresno",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          853,
+          853,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "ca_fresno: [35.314946715103595, 30.734078668378196, 30.16644746640056, 33.86774342223254]",
+      "metrics": {
+        "aoi": "ca_fresno",
+        "band_std": [
+          35.314946715103595,
+          30.734078668378196,
+          30.16644746640056,
+          33.86774342223254
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "ca_fresno: 148.13279659817292",
+      "metrics": {
+        "aoi": "ca_fresno",
+        "dark_fraction": 6.871822641006365e-07,
+        "mean": 148.13279659817292,
+        "saturated_fraction": 4.1230935846038184e-06,
+        "std": 33.30204149095597
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "ca_fresno: ",
+      "metrics": {
+        "aoi": "ca_fresno",
+        "codec": "deflate",
+        "max_corner_delta_m": 0.20000000018626451,
+        "response_crs": "EPSG:26911"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "ia_des_moines: ",
+      "metrics": {
+        "aoi": "ia_des_moines",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          853,
+          853,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "ia_des_moines: [43.2085605426253, 37.12632197257427, 35.2031384944373, 53.00515955801726]",
+      "metrics": {
+        "aoi": "ia_des_moines",
+        "band_std": [
+          43.2085605426253,
+          37.12632197257427,
+          35.2031384944373,
+          53.00515955801726
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "ia_des_moines: 128.85144665610238",
+      "metrics": {
+        "aoi": "ia_des_moines",
+        "dark_fraction": 0.0,
+        "mean": 128.85144665610238,
+        "saturated_fraction": 0.0,
+        "std": 44.13596308334834
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "ia_des_moines: ",
+      "metrics": {
+        "aoi": "ia_des_moines",
+        "codec": "deflate",
+        "max_corner_delta_m": 0.20000000018626451,
+        "response_crs": "EPSG:26915"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "me_portland: ",
+      "metrics": {
+        "aoi": "me_portland",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          853,
+          853,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "me_portland: [3.783445605050044, 4.641903498027748, 3.7905792304547044, 0.6841695059075031]",
+      "metrics": {
+        "aoi": "me_portland",
+        "band_std": [
+          3.783445605050044,
+          4.641903498027748,
+          3.7905792304547044,
+          0.6841695059075031
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "me_portland: 57.764938655239284",
+      "metrics": {
+        "aoi": "me_portland",
+        "dark_fraction": 0.24970451162643673,
+        "mean": 57.764938655239284,
+        "saturated_fraction": 0.0,
+        "std": 35.446390640781864
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "me_portland: ",
+      "metrics": {
+        "aoi": "me_portland",
+        "codec": "deflate",
+        "max_corner_delta_m": 0.20000000018626451,
+        "response_crs": "EPSG:26919"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "ca_fresno: PSNR 44.47 dB, SSIM 0.9989 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Measured live 2026-07-30 on us_naip/naip_pc, the UNSNAPPED comparison scored PSNR 27.28 dB / SSIM 0.9438 -> 'unusable' on ca_fresno, while the snapped comparison of the same file scored 44.47 dB / 0.9989. The unsnapped verdict was a false negative that would have forfeited a 4x bandwidth saving on the largest source in the corpus.",
+      "metrics": {
+        "aoi": "ca_fresno",
+        "classification": "lossy",
+        "compared_shape": [
+          427,
+          427
+        ],
+        "max_value": 255.0,
+        "psnr_db": 44.472901508899234,
+        "snapped_bbox": [
+          251338.8,
+          4067024.4,
+          251851.19999999998,
+          4067536.8
+        ],
+        "ssim": 0.9989260518194428,
+        "target_gsd_m": 1.2
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "ia_des_moines: PSNR 44.52 dB, SSIM 0.9994 -> lossy. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Measured live 2026-07-30 on us_naip/naip_pc, the UNSNAPPED comparison scored PSNR 27.28 dB / SSIM 0.9438 -> 'unusable' on ca_fresno, while the snapped comparison of the same file scored 44.47 dB / 0.9989. The unsnapped verdict was a false negative that would have forfeited a 4x bandwidth saving on the largest source in the corpus.",
+      "metrics": {
+        "aoi": "ia_des_moines",
+        "classification": "lossy",
+        "compared_shape": [
+          427,
+          427
+        ],
+        "max_value": 255.0,
+        "psnr_db": 44.51917253363449,
+        "snapped_bbox": [
+          450276.0,
+          4604614.8,
+          450788.4,
+          4605127.2
+        ],
+        "ssim": 0.9993979534158232,
+        "target_gsd_m": 1.2
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "me_portland: PSNR 54.79 dB, SSIM 0.9999 -> safe. The overview comparison window is SNAPPED onto the overview's own pixel grid before either read is issued. A window whose corners fall between pixels is read boundlessly, and the full-resolution and overview reads then round that window in two different pixel grids, so the same requested bbox can come back up to half an overview pixel apart; comparing those two measures registration error, not overview fidelity. Measured live 2026-07-30 on us_naip/naip_pc, the UNSNAPPED comparison scored PSNR 27.28 dB / SSIM 0.9438 -> 'unusable' on ca_fresno, while the snapped comparison of the same file scored 44.47 dB / 0.9989. The unsnapped verdict was a false negative that would have forfeited a 4x bandwidth saving on the largest source in the corpus.",
+      "metrics": {
+        "aoi": "me_portland",
+        "classification": "safe",
+        "compared_shape": [
+          427,
+          427
+        ],
+        "max_value": 255.0,
+        "psnr_db": 54.79098995464902,
+        "snapped_bbox": [
+          401485.19999999995,
+          4834187.4,
+          401997.6,
+          4834699.800000001
+        ],
+        "ssim": 0.9999159180030779,
+        "target_gsd_m": 1.2
+      },
+      "name": "overview_fidelity",
+      "status": "pass"
+    },
+    {
+      "detail": "single 8 MiB ranged GET of https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/ca_060cm_2022/36119/m_3611918_ne_11_060_20220620.tif: 8388608 bytes in 0.670 s. km2_per_hour uses ONE probe window's ground area (0.262144 km^2) and is NOT a bulk ingest rate.",
+      "metrics": {
+        "bytes": 8388608,
+        "href": "https://naipeuwest.blob.core.windows.net/naip/v002/ca/2022/ca_060cm_2022/36119/m_3611918_ne_11_060_20220620.tif",
+        "km2_per_hour": 1407.6620719709863,
+        "mb_per_s": 12.512551750853213,
+        "seconds": 0.6704154489852954
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "db36ec6873b49b46a074226d3f4e255696e84ad15c9ee49a97e120bf93ce6d5c"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "Per-asset acquisition day comes from STAC properties.datetime (RFC3339, normalised to UTC before truncation).",
+      "metrics": {
+        "precision": "day"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "This route is attributed to USDA Farm Service Agency / Aerial Photography Field Office (APFO), naming the access route used, NOT with the AWS Open Data Registry's 'NAIP on AWS was accessed on DATE from ...' string. That string is auto-generated by the registry site template for every dataset (the upstream awslabs/open-data-registry naip.yaml has no Citation field), so it is not USDA-authored, and it names a host this route does not use. The PC STAC item's own properties.providers entry names USDA Farm Service Agency with roles [producer, licensor] (ev_naip_attrib_usda_01).",
+      "metrics": {
+        "attribution_evidence": "ev_naip_attrib_usda_01"
+      },
+      "name": "attribution_note",
+      "status": "skip"
+    },
+    {
+      "detail": "No credential of any kind is used by this harness: no SAS token, no Azure subscription key, no AWS access key. The blob container naipeuwest/naip is anonymously readable (ev_naip_pc_anon_01). The SAS endpoint at /api/sas/v1/token/naip is deliberately NOT called - it is redundant for this container and is the only rate-limited part of the service.",
+      "metrics": {
+        "access_evidence": "ev_naip_pc_anon_01"
+      },
+      "name": "anonymous_access_note",
+      "status": "skip"
+    },
+    {
+      "detail": "NAIP is a growing-season programme. Over 525 items sampled 2026-07-30 across ten geographically spread CONUS sites (Fresno CA, Des Moines IA, Portland ME, Austin TX, Spokane WA, Orlando FL, Denver CO, Duluth MN, Atlanta GA, New York NY; +/-0.05 deg bbox, limit 100 each) the acquisition-month histogram was Jan 6, May 18, Jun 86, Jul 163, Aug 73, Sep 103, Oct 46, Nov 24, Dec 6 - Jun-Aug is 61%, and Dec-Feb is 12 items in 525. Parent \u00a78 requires season quotas WITHIN each block, so the naip block can offer leaf-on vs late-season but not four seasons. This is recorded as a measured shortfall, not resolved by loosening \u00a78.",
+      "metrics": {
+        "ca_fresno": 6,
+        "ia_des_moines": 8,
+        "me_portland": 10
+      },
+      "name": "season_skew_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "naip_pc",
+  "route_id": "pc_blob_cog",
+  "route_probed": true,
+  "run_id": "run_2026-07-30T08-47-15Z",
+  "source_id": "us_naip",
+  "started_utc": "2026-07-30T08:47:22Z"
+}
