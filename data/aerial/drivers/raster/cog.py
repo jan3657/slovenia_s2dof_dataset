@@ -13,16 +13,27 @@ import numpy as np
 import rasterio
 from rasterio.windows import from_bounds
 
+from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
-
-_BAND_NAMES = ("R", "G", "B", "N", "B5", "B6")
 
 
 class CogRaster:
     name = "cog"
 
-    def __init__(self, max_range_bytes: int | None = None) -> None:
+    def __init__(self, max_range_bytes: int | None = None,
+                 band_order: tuple[str, ...] = ("R", "G", "B")) -> None:
+        """`band_order` is the product's DECLARED band order, from the registry.
+
+        Band identity is never inferred from position or band count. This
+        driver used to slice a fixed ("R","G","B","N","B5","B6") tuple by the
+        file's band count, so a 4-band file was labelled as carrying NIR
+        whatever its 4th band actually held. One extra band beyond the
+        declared order is now read as the footprint/alpha channel it is and
+        drives `valid`; any other mismatch is refused rather than guessed at
+        (see `drivers/raster/footprint.split_footprint`).
+        """
         self.max_range_bytes = max_range_bytes
+        self.band_order = tuple(band_order)
 
     def choose_overview_level(
         self, native_gsd_m: float, target_gsd_m: float, overview_gsds: Sequence[float]
@@ -40,9 +51,19 @@ class CogRaster:
             with rasterio.open(path, overview_level=req.level) as src:
                 window = from_bounds(*req.bbox_native, transform=src.transform)
                 arr = src.read(window=window, boundless=True, fill_value=0)
-                mask = src.read_masks(1, window=window, boundless=True)
                 pixels = np.transpose(arr, (1, 2, 0))
-                valid = mask.astype(bool)
+                pixels, valid = split_footprint(pixels, self.band_order)
+                # A COG's internal mask is authoritative about absent data even
+                # when no band value encodes it; reading pixels without it
+                # silently ingests padding at tile edges as real ground. It is
+                # per-dataset, unlike read_masks, and boundless=True is what
+                # makes it cover the same padded window the pixels came from.
+                window_mask = src.dataset_mask(window=window, boundless=True)
+                if window_mask is not None:
+                    valid &= window_mask.astype(bool)
+                nodata = src.nodata
+                if nodata is not None:
+                    valid &= ~np.all(pixels == nodata, axis=2)
                 win_transform = src.window_transform(window)
                 prov = Provenance(
                     source_id=req.tile.source_id, product_id=req.tile.product_id,
@@ -57,8 +78,8 @@ class CogRaster:
                     delivered_gsd_m=req.delivered_gsd_m)
                 rad = Radiometry(
                     dtype=str(pixels.dtype), bit_depth=8 * pixels.dtype.itemsize,
-                    nodata=src.nodata, band_order=_BAND_NAMES[:pixels.shape[2]],
-                    colour_space="sRGB", scale=(1.0,) * pixels.shape[2],
-                    offset=(0.0,) * pixels.shape[2],
+                    nodata=nodata, band_order=self.band_order,
+                    colour_space="sRGB", scale=(1.0,) * len(self.band_order),
+                    offset=(0.0,) * len(self.band_order),
                     codec=str(src.profile.get("compress", "none")))
         return NativeRead(pixels=pixels, valid=valid, radiometry=rad, provenance=prov)
