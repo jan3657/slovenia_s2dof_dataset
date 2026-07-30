@@ -321,6 +321,35 @@ def test_unimplemented_but_valid_driver_is_accepted_by_schema():
     assert "tile_index" not in IMPLEMENTED_DRIVERS["discovery"]
 
 
+# ── per-request size ceiling (data, not a magic number) ──────────────────────
+def test_raster_max_request_px_defaults_to_undeclared():
+    """Absent means "no measured ceiling", which must keep the single-request
+    behaviour every other WMS route relies on. It must NOT default to a
+    plausible-looking 4096 - that would be a fabricated measurement."""
+    assert _route().raster.max_request_px is None
+
+
+def test_raster_max_request_px_is_declarable_on_a_wms_route():
+    r = _route(rendered=True, raster={"driver": "wms_getmap", "max_request_px": 4096},
+               discovery={"driver": "ogc_wms_caps", "endpoint": "https://x"},
+               transport={"driver": "https", "auth": "none"})
+    assert r.raster.max_request_px == 4096
+
+
+def test_raster_max_request_px_must_be_positive():
+    with pytest.raises(ValidationError):
+        _route(rendered=True, raster={"driver": "wms_getmap", "max_request_px": 0},
+               discovery={"driver": "ogc_wms_caps", "endpoint": "https://x"},
+               transport={"driver": "https", "auth": "none"})
+
+
+def test_raster_max_request_px_is_refused_for_a_driver_that_ignores_it():
+    """A ceiling declared on a COG route would be silently inert. The schema
+    is `extra="forbid"` precisely so that declarations mean something."""
+    with pytest.raises(ValidationError, match="max_request_px"):
+        _route(raster={"driver": "cog", "max_request_px": 4096})
+
+
 def test_verification_pending_is_a_valid_state():
     assert _route(verification="pending").verification == "pending"
 

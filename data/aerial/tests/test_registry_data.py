@@ -502,6 +502,37 @@ def test_pnoa_route_needs_no_credential_and_is_a_wms_route(registry):
     assert route.rendered is True          # server-rendered mosaic, ablatable
 
 
+def test_pnoa_declares_the_request_ceiling_its_capabilities_publish(registry):
+    """<MaxWidth>4096</MaxWidth><MaxHeight>4096</MaxHeight> in the live
+    GetCapabilities, confirmed by request: 4096x4096 returns 50,364,884 bytes
+    of image/tiff and 4097x4097 returns a ServiceExceptionReport, "Image size
+    out of range, WIDTH and HEIGHT must be between 1 and 4096 pixels"
+    (measured 2026-07-30). Declared so the driver splits rather than being
+    refused; at this route's 0.5 m a 1024 m crop is 2048 px and needs no
+    split, but nothing in the pipeline guarantees the crop size."""
+    es = next(s for s in registry.sources if s.id == "es_pnoa")
+    route = next(r for p in es.products for r in p.access_routes if r.id == "ign_wms")
+    assert route.raster.max_request_px == 4096
+
+
+def test_fvg_declares_a_request_ceiling_its_capabilities_do_not_publish(registry):
+    """This service publishes NO MaxWidth/MaxHeight. Its real ceiling is
+    GeoServer's render-memory budget - measured 2026-07-30, 4729x4729 serves
+    (67,095,439 bytes) and 4730x4730 answers HTTP 200 with
+    <ServiceException code="MaxMemoryExceeded">, "Rendering request would use
+    65545KB, whilst the maximum memory allowed is 65536KB". A 1024 m crop at
+    the declared 0.2 m is 5120x5120 and was refused for "76800KB" on the first
+    live corpus run: 16 of 16 crops lost. 4096 is declared rather than the
+    measured 4729 because 4096x4096 = 49,152 KB sits well inside the budget
+    and was itself measured to serve."""
+    it = next(s for s in registry.sources if s.id == "it_fvg")
+    route = next(r for p in it.products for r in p.access_routes if r.id == "irdat_wms")
+    assert route.raster.max_request_px == 4096
+    # The declared GSD is what the service delivers and is NOT lowered to dodge
+    # the ceiling; the fix is more requests, not less fidelity.
+    assert route.delivered_gsd_m == 0.2
+
+
 def test_pnoa_records_its_mosaic_seam_source(registry):
     """Dates come from a SECOND layer, OI.MosaicElement, not from the imagery
     layer. Recording that as seam_source is what lets a later stage re-derive
