@@ -100,3 +100,137 @@ def test_family_totals_are_the_parent_shares():
 def test_an_odd_total_still_sums_exactly():
     cells = quota_table(1_001, FAMILY_SHARES)
     assert sum(c.target for c in cells) == 1_001
+
+
+# --- caps ---------------------------------------------------------------
+import math
+from dataclasses import dataclass, replace
+
+from data.aerial.corpus.allocate import CAP_NAMES, CapLedger, Caps
+
+_M_PER_DEG = math.pi * 6_371_007.181 / 180.0
+
+# Caps deliberately out of the way, for tests about fill logic rather than
+# caps. The share caps are fractions OF THE BLOCK TARGET, and these unit tests
+# use targets of 5-20 crops, where int(0.15 * 5) == 0 would block everything.
+LOOSE = Caps(provider_share=Fraction(10), survey_share=Fraction(10),
+             admin_region_share=Fraction(10), per_source_tile=999,
+             per_spatial_cell_default=999)
+
+
+@dataclass(frozen=True)
+class C:
+    """The subset of CropCandidate the allocator reads. Kept local so that a
+    cap test states its own inputs; end-to-end tests use corpus_factory."""
+    crop_id: str
+    block: str = "naip"
+    provider: str = "usda"
+    survey_id: str = "s0"
+    admin_region: str = "R0"
+    tile_id: str = "t0"
+    spatial_cell_id: str = "c0"
+    centroid_lonlat: tuple = (15.0, 46.0)
+    quality_score: float = 0.9
+    qc_status: str = "pass"
+    dedup_survivor: bool = True
+
+
+def test_cap_names_are_the_documented_six():
+    assert CAP_NAMES == ("provider", "survey", "admin_region", "source_tile",
+                         "spatial_cell", "min_separation")
+
+
+def test_default_caps_are_the_design_numbers():
+    caps = Caps()
+    assert caps.provider_share == Fraction(50, 100)
+    assert caps.survey_share == Fraction(15, 100)
+    assert caps.admin_region_share == Fraction(20, 100)
+    assert caps.per_source_tile == 4
+    assert caps.min_separation_m == 2_000.0
+
+
+def test_provider_cap_binds_at_half_the_block_target():
+    ledger = CapLedger(Caps(), {"eu_rest": 15_000})
+    assert ledger.limit("provider", "eu_rest") == 7_500
+    assert ledger.limit("survey", "eu_rest") == 2_250
+    assert ledger.limit("admin_region", "eu_rest") == 3_000
+
+
+def test_provider_cap_is_not_applied_to_naip_or_southern():
+    """Design §7.2: parent §3 DEFINES those blocks as single programmes."""
+    assert Caps().provider_cap_exempt_blocks == frozenset({"naip", "southern"})
+    ledger = CapLedger(replace(LOOSE, provider_share=Fraction(50, 100)), {"naip": 4})
+    for i in range(4):
+        c = C(crop_id=f"x{i}", block="naip", tile_id=f"t{i}",
+              spatial_cell_id=f"c{i}", centroid_lonlat=(15.0 + i * 0.1, 46.0))
+        assert ledger.blocking_cap(c) != "provider"
+        ledger.admit(c)
+
+
+def test_provider_cap_does_apply_to_the_other_two_blocks():
+    ledger = CapLedger(replace(LOOSE, provider_share=Fraction(50, 100)),
+                       {"eu_rest": 4})
+    for i in range(2):
+        ledger.admit(C(crop_id=f"x{i}", block="eu_rest", tile_id=f"t{i}",
+                       spatial_cell_id=f"c{i}",
+                       centroid_lonlat=(15.0 + i * 0.1, 46.0)))
+    blocked = C(crop_id="x9", block="eu_rest", tile_id="t9",
+                spatial_cell_id="c9", centroid_lonlat=(16.0, 46.0))
+    assert ledger.blocking_cap(blocked) == "provider"
+
+
+def test_source_tile_cap_is_four():
+    ledger = CapLedger(replace(LOOSE, per_source_tile=4), {"naip": 1000})
+    for i in range(4):
+        ledger.admit(C(crop_id=f"x{i}", tile_id="same", spatial_cell_id=f"c{i}",
+                       centroid_lonlat=(15.0 + i * 0.1, 46.0)))
+    blocked = C(crop_id="x4", tile_id="same", spatial_cell_id="c9",
+                centroid_lonlat=(15.9, 46.0))
+    assert ledger.blocking_cap(blocked) == "source_tile"
+
+
+def test_spatial_cell_cap_is_thirty_for_si_neighbours_and_twelve_elsewhere():
+    """Design §7.2: parent §3 draws si_neighbours at ~30% sampling density, so
+    a 12-crop cap there would contradict the parent spec, not tighten it."""
+    caps = Caps()
+    assert caps.spatial_cell_limit("si_neighbours") == 30
+    assert caps.spatial_cell_limit("eu_rest") == 12
+    assert caps.spatial_cell_limit("naip") == 12
+    assert caps.spatial_cell_limit("southern") == 12
+
+
+def test_minimum_separation_blocks_a_near_neighbour():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    ledger.admit(C(crop_id="a", tile_id="t1", spatial_cell_id="c1",
+                   centroid_lonlat=(15.0, 46.0)))
+    near = C(crop_id="b", tile_id="t2", spatial_cell_id="c2",
+             centroid_lonlat=(15.0, 46.0 + 1_500.0 / _M_PER_DEG))
+    far = C(crop_id="c", tile_id="t3", spatial_cell_id="c3",
+            centroid_lonlat=(15.0, 46.0 + 2_500.0 / _M_PER_DEG))
+    assert ledger.blocking_cap(near) == "min_separation"
+    assert ledger.blocking_cap(far) is None
+
+
+def test_release_undoes_admit():
+    """The entropy repair swaps crops in and out, so the ledger must be
+    reversible or a swap would leak a count."""
+    ledger = CapLedger(replace(LOOSE, per_source_tile=4), {"naip": 1000})
+    c = C(crop_id="a", tile_id="t1", spatial_cell_id="c1")
+    ledger.admit(c)
+    ledger.release(c)
+    assert ledger.count("source_tile", "t1") == 0
+    assert ledger.blocking_cap(C(crop_id="b", tile_id="t1",
+                                 spatial_cell_id="c1")) is None
+
+
+def test_releasing_a_crop_that_was_never_admitted_is_an_error():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    with pytest.raises(KeyError):
+        ledger.release(C(crop_id="ghost"))
+
+
+def test_admit_refuses_a_blocked_candidate():
+    ledger = CapLedger(LOOSE, {"naip": 1000})
+    ledger.admit(C(crop_id="a", tile_id="t1", spatial_cell_id="c1"))
+    with pytest.raises(ValueError, match="min_separation"):
+        ledger.admit(C(crop_id="b", tile_id="t2", spatial_cell_id="c2"))

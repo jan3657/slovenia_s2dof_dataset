@@ -19,10 +19,13 @@ that is a bug nobody would find.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Mapping
+
+from data.aerial.corpus.proximity import SpatialIndex
 
 BLOCKS = ("si_neighbours", "eu_rest", "naip", "southern")
 BLOCK_SHARES: Mapping[str, Fraction] = MappingProxyType({
@@ -71,3 +74,108 @@ def quota_table(total: int, family_shares: Mapping[str, Fraction]
         for family in family_shares:
             cells.append(QuotaCell(block, family, per_family[family]))
     return tuple(cells)
+
+
+# Evaluation order. `blocking_cap` names the FIRST cap that would be violated;
+# the fill loop counts rejections per cap, so a cell blocked by two caps shows
+# both in aggregate in the shortfall report.
+CAP_NAMES = ("provider", "survey", "admin_region", "source_tile",
+             "spatial_cell", "min_separation")
+
+
+@dataclass(frozen=True)
+class Caps:
+    """Design §7.2. Hard upper bounds, evaluated incrementally.
+
+    Two calibrations must not be silently changed:
+
+    * `si_neighbours` gets 30 crops per 10 km cell, not 12. Parent §3 states
+      that block is drawn at "~30% sampling density"; a 12% cap would be
+      stricter than the parent spec's own design for the block, which is a
+      contradiction, not rigour.
+    * The provider cap does NOT apply to `naip` or `southern`. Parent §3
+      DEFINES those blocks as single programmes (USDA NAIP; NZ LINZ and
+      verified-open southern), so a provider cap makes them infeasible by
+      construction. Anti-dominance there is carried by the survey,
+      administrative-region, source-tile, spatial-cell and separation caps,
+      which the dataset card states explicitly rather than leaving implicit.
+    """
+    provider_share: Fraction = Fraction(50, 100)
+    survey_share: Fraction = Fraction(15, 100)
+    admin_region_share: Fraction = Fraction(20, 100)
+    per_source_tile: int = 4
+    per_spatial_cell_default: int = 12
+    per_spatial_cell_by_block: Mapping[str, int] = field(
+        default_factory=lambda: MappingProxyType({"si_neighbours": 30}))
+    min_separation_m: float = 2_000.0
+    provider_cap_exempt_blocks: frozenset = frozenset({"naip", "southern"})
+
+    def spatial_cell_limit(self, block: str) -> int:
+        return self.per_spatial_cell_by_block.get(block, self.per_spatial_cell_default)
+
+
+class CapLedger:
+    """Incremental cap state. `blocking_cap` never mutates; `admit` and
+    `release` are exact inverses, which the entropy repair (Task 10) relies on
+    when it swaps a crop out to try another in."""
+
+    _SHARE_CAPS = ("provider", "survey", "admin_region")
+
+    def __init__(self, caps: Caps, block_targets: Mapping[str, int]) -> None:
+        self.caps = caps
+        self.block_targets = dict(block_targets)
+        self._counts: dict[str, dict] = {
+            name: defaultdict(int) for name in
+            ("provider", "survey", "admin_region", "source_tile", "spatial_cell")}
+        self._sep = SpatialIndex(caps.min_separation_m)
+
+    def limit(self, name: str, block: str) -> int:
+        share = {"provider": self.caps.provider_share,
+                 "survey": self.caps.survey_share,
+                 "admin_region": self.caps.admin_region_share}[name]
+        return int(Fraction(share) * self.block_targets.get(block, 0))
+
+    @staticmethod
+    def _keys(c) -> dict[str, object]:
+        return {"provider": (c.block, c.provider),
+                "survey": (c.block, c.survey_id),
+                "admin_region": (c.block, c.admin_region),
+                "source_tile": c.tile_id,
+                "spatial_cell": c.spatial_cell_id}
+
+    def blocking_cap(self, c) -> str | None:
+        keys = self._keys(c)
+        if c.block not in self.caps.provider_cap_exempt_blocks:
+            if self._counts["provider"][keys["provider"]] >= self.limit("provider", c.block):
+                return "provider"
+        for name in ("survey", "admin_region"):
+            if self._counts[name][keys[name]] >= self.limit(name, c.block):
+                return name
+        if self._counts["source_tile"][keys["source_tile"]] >= self.caps.per_source_tile:
+            return "source_tile"
+        if (self._counts["spatial_cell"][keys["spatial_cell"]]
+                >= self.caps.spatial_cell_limit(c.block)):
+            return "spatial_cell"
+        lon, lat = c.centroid_lonlat
+        if self._sep.any_within(lon, lat, exclude=c.crop_id) is not None:
+            return "min_separation"
+        return None
+
+    def admit(self, c) -> None:
+        blocking = self.blocking_cap(c)
+        if blocking is not None:
+            raise ValueError(f"{c.crop_id} is blocked by the {blocking} cap")
+        for name, key in self._keys(c).items():
+            self._counts[name][key] += 1
+        lon, lat = c.centroid_lonlat
+        self._sep.add(c.crop_id, lon, lat)
+
+    def release(self, c) -> None:
+        if c.crop_id not in self._sep:
+            raise KeyError(f"{c.crop_id} was never admitted")
+        for name, key in self._keys(c).items():
+            self._counts[name][key] -= 1
+        self._sep.remove(c.crop_id)
+
+    def count(self, name: str, key) -> int:
+        return self._counts[name][key]
