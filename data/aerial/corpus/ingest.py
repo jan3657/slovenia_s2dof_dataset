@@ -1,0 +1,143 @@
+"""One run of the ingest half: pool -> fetch -> QC -> dedup -> Parquet.
+
+The output is what the selection/labelling half consumes: `candidates.parquet`
+(one `CropCandidate` per candidate crop, rejections included), the crop PNGs,
+and `ingest_report.json` naming every pool refusal, every cap that bound,
+every fetch rejection reason and every QC rejection reason.
+
+Nothing here decides what ships. Selection is a separate stage over this
+table (design §1).
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+from data.aerial.corpus.candidate import CropCandidate, write_parquet
+from data.aerial.corpus.dedup import (
+    DEDUP_GAPS, DedupReport, dedup_with_report, png_loader,
+    ratings_from_registry,
+)
+from data.aerial.corpus.fetch import (
+    DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
+    load_valid_mask, registry_driver_factory,
+)
+from data.aerial.corpus.plan_pool import (
+    DEFAULT_POOL_CAPS, PoolCaps, PoolResult, build_pool, pool_targets,
+)
+from data.aerial.corpus.qc import QC_GAPS, run_qc
+from data.aerial.gate import DEFAULT_USES
+from data.aerial.sources.schema import Registry
+
+CANDIDATES_FILENAME = "candidates.parquet"
+REPORT_FILENAME = "ingest_report.json"
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    pool: PoolResult
+    fetch: FetchReport
+    candidates: tuple[CropCandidate, ...]
+    qc_rejections: dict
+    dedup: DedupReport | None
+    parquet_path: Path
+    report_path: Path
+
+
+def qc_candidates(records: Sequence[IngestRecord], *,
+                  out_root: Path) -> tuple[CropCandidate, ...]:
+    """Run the full §9 check suite over every ingested crop and turn each into
+    a `CropCandidate`. Dedup fields are left blank for the dedup stage."""
+    out: list[CropCandidate] = []
+    for record in records:
+        rgb = load_rgb(out_root, record)
+        valid = load_valid_mask(out_root, record)
+        verdict = run_qc(rgb, valid, geometry=record.geometry,
+                         provenance=record.provenance, bbox=record.bbox)
+        out.append(record.to_candidate(
+            qc_status=verdict.status, qc_reasons=verdict.reasons,
+            quality_score=verdict.score, dedup_group="", dedup_survivor=False))
+    return tuple(out)
+
+
+def write_ingest_report(result: IngestResult, path: Path) -> Path:
+    cache = result.fetch.cache_stats
+    payload = {
+        "pool_refusals": [{"source_id": r.source_id, "product_id": r.product_id,
+                           "reason": r.reason} for r in result.pool.refusals],
+        "cap_binds": dict(result.pool.cap_binds),
+        "shortfalls": dict(result.pool.shortfalls),
+        "fetch_rejections": dict(result.fetch.rejections),
+        "qc_rejections": dict(result.qc_rejections),
+        "qc_gaps": list(QC_GAPS),
+        "dedup": (result.dedup.as_dict() if result.dedup is not None
+                  else {"geographic": None, "perceptual": None,
+                        "total_removed": 0}),
+        "dedup_gaps": list(DEDUP_GAPS),
+        # `FetchReport.cache_stats` is required, not optional: one fetch per
+        # source tile is a guarantee this pipeline makes, and the only way an
+        # auditor can check it is the hit/miss ledger reaching the report.
+        "cache": dataclasses.asdict(cache) if cache is not None else {},
+        "counts": {
+            "pool_entries": len(result.pool.entries),
+            "fetch_written": result.fetch.written,
+            "fetch_skipped": result.fetch.skipped,
+            "fetch_rejected": result.fetch.rejected,
+            "candidates": len(result.candidates),
+            "qc_pass": sum(1 for c in result.candidates if c.qc_status == "pass"),
+            "dedup_survivors": sum(1 for c in result.candidates if c.dedup_survivor),
+        },
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
+               out_root: Path, seed: int,
+               targets: Mapping[str, int] | None = None,
+               caps: PoolCaps = DEFAULT_POOL_CAPS,
+               boundaries=None, driver_for=None,
+               workers: int = DEFAULT_WORKERS,
+               uses: Sequence[str] = DEFAULT_USES) -> IngestResult:
+    out_root = Path(out_root)
+    if boundaries is None:
+        # Six of the nine Wave A sources carry no region field of any kind, so
+        # without a resolver `admin_region_for` refuses every one of their
+        # crops - loudly and countably, but the pool comes back empty. The
+        # licensed layers are the production default; pass `boundaries=`
+        # explicitly only to substitute a different resolver.
+        from data.aerial.corpus import boundaries as boundaries_module
+        boundaries = boundaries_module.load_wave_a_boundaries()
+
+    pool = build_pool(registry=registry, probe_store=probe_store,
+                      tiles_by_product=tiles_by_product,
+                      targets=dict(targets) if targets is not None else pool_targets(),
+                      seed=seed, caps=caps, boundaries=boundaries, uses=uses)
+
+    if driver_for is None:
+        driver_for = registry_driver_factory(registry)
+    report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
+                        workers=workers)
+
+    candidates = qc_candidates(report.records, out_root=out_root)
+    dedup_report: DedupReport | None = None
+    if candidates:
+        candidates, dedup_report = dedup_with_report(
+            candidates, ratings=ratings_from_registry(registry),
+            image_loader=png_loader(out_root))
+
+    qc_rejections = Counter(reason for c in candidates for reason in c.qc_reasons)
+    parquet_path = write_parquet(candidates, out_root / CANDIDATES_FILENAME)
+    result = IngestResult(pool=pool, fetch=report, candidates=candidates,
+                          qc_rejections=dict(qc_rejections),
+                          dedup=dedup_report,
+                          parquet_path=parquet_path,
+                          report_path=out_root / REPORT_FILENAME)
+    write_ingest_report(result, result.report_path)
+    return result
