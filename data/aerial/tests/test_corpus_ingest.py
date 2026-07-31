@@ -290,6 +290,47 @@ def test_the_report_accounts_for_the_dedup_stages(tmp_path, key):
                                          "total_removed"}
 
 
+# ── dedup's parallel pHash path is actually reached in production ─────────────
+#
+# dedup_with_report only builds a process pool for representative hashes when
+# it is given out_root - the closure `png_loader(out_root)` cannot itself cross
+# a process boundary, so out_root has to be handed to the pool separately. A
+# run_ingest call site that forgets out_root= is a silent no-op: dedup still
+# works, byte-for-byte, but every hash goes back to computing inline in this
+# process, and the 3.3 h -> ~0.10 h speedup at 250k this task exists for never
+# happens. This spies on the ingest module's own dedup_with_report to prove the
+# production call site actually passes it, rather than merely asserting on
+# output that would look identical either way.
+def test_run_ingest_wires_dedup_through_the_process_pool(tmp_path, monkeypatch):
+    from data.aerial.corpus import ingest as ingest_module
+
+    seen = {}
+    real_dedup_with_report = ingest_module.dedup_with_report
+
+    def spy_dedup_with_report(*args, **kwargs):
+        seen["out_root"] = kwargs.get("out_root")
+        seen["workers"] = kwargs.get("workers")
+        return real_dedup_with_report(*args, **kwargs)
+
+    monkeypatch.setattr(ingest_module, "dedup_with_report", spy_dedup_with_report)
+
+    href = _smooth_tif(tmp_path / "src.tif")
+    root = tmp_path / "corpus"
+    run_ingest(
+        registry=_registry(), probe_store=_store(tmp_path),
+        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        targets={"si_neighbours": TARGET}, seed=7, boundaries=_boundaries(),
+        out_root=root, driver_for=lambda e: (CogRaster(), _LocalTransport()),
+        workers=2, dedup_workers=3)
+
+    assert seen, "run_ingest never called dedup_with_report"
+    assert seen["out_root"] == root, (
+        "run_ingest did not pass out_root to dedup_with_report - the parallel "
+        "pHash path is unreachable in production")
+    assert seen["workers"] == 3, (
+        "run_ingest's dedup_workers did not reach dedup_with_report's workers")
+
+
 # ── QC gets every read a mosaicked crop was assembled from ────────────────────
 def _mosaic_record():
     """A crop cut from two source sheets meeting inside it, with the real

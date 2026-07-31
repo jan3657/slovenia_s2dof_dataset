@@ -123,6 +123,7 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
                boundaries=None, driver_for=None,
                workers: int = DEFAULT_WORKERS,
                qc_workers: int | None = None,
+               dedup_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES) -> IngestResult:
     out_root = Path(out_root)
     if boundaries is None:
@@ -148,9 +149,17 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
                                workers=qc_workers)
     dedup_report: DedupReport | None = None
     if candidates:
+        # out_root=out_root is what turns on the parallel pHash path (Task 4):
+        # dedup_with_report only builds a process pool for the representative
+        # hashes when it has a filesystem root to hand the pool's workers, since
+        # the closure `png_loader(out_root)` below cannot itself cross a process
+        # boundary. Without out_root here this call silently falls back to
+        # computing every representative's hash inline in this process - the
+        # 3.3 h -> ~0.10 h speedup at 250k depends on this one kwarg.
         candidates, dedup_report = dedup_with_report(
             candidates, ratings=ratings_from_registry(registry),
-            image_loader=png_loader(out_root))
+            image_loader=png_loader(out_root), out_root=out_root,
+            workers=dedup_workers)
 
     qc_rejections = Counter(reason for c in candidates for reason in c.qc_reasons)
     parquet_path = write_parquet(candidates, out_root / CANDIDATES_FILENAME)
