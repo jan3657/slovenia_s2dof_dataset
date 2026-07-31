@@ -73,6 +73,7 @@ from pyproj import Transformer                                    # noqa: E402
 from data.aerial.corpus.lattice import (                          # noqa: E402
     CROP_SIZE_M, cell_bbox, cell_for_point,
 )
+from data.aerial.corpus.stall import Progress, is_stalled         # noqa: E402
 from data.aerial.types import SourceTile                          # noqa: E402
 
 DEFAULT_OUT = REPO_ROOT / "data/aerial/corpus_smoke"
@@ -696,6 +697,10 @@ def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
     This only reports. It does not kill the run, because a slow source and a
     hung one look identical for the first few minutes and killing a healthy
     slow read would be worse than waiting.
+
+    Progress is "crops OR CPU", not "crops" - see corpus/stall.py. Crop count
+    alone flagged a stall during the 522 s labelling stage, which writes no
+    crops and was working perfectly.
     """
     faulthandler.enable()
     if hasattr(signal, "SIGUSR1"):
@@ -710,21 +715,26 @@ def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
     def crops() -> int:
         return sum(1 for p in out_root.rglob("*.png") if not p.name.endswith(".valid.png"))
 
+    def cpu_seconds() -> float:
+        t = os.times()
+        return t.user + t.system
+
     def watch() -> None:
-        last, since = -1, time.monotonic()
+        prev, since = Progress(crops=-1, cpu_seconds=0.0), time.monotonic()
         while True:
             time.sleep(60)
             try:
-                n = crops()
+                now = Progress(crops=crops(), cpu_seconds=cpu_seconds())
             except OSError:
                 continue
-            if n != last:
-                last, since = n, time.monotonic()
+            if not is_stalled(prev, now):
+                prev, since = now, time.monotonic()
                 continue
+            prev = now
             idle = time.monotonic() - since
             if idle >= stall_seconds:
-                print(f"\n=== STALL: {n} crops, no new crop for {idle/60:.0f} min; "
-                      f"dumping all thread stacks ===", flush=True)
+                print(f"\n=== STALL: {now.crops} crops and no CPU for "
+                      f"{idle/60:.0f} min; dumping all thread stacks ===", flush=True)
                 faulthandler.dump_traceback(all_threads=True)
                 since = time.monotonic()   # re-arm rather than spam
 
