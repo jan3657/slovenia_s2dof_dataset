@@ -652,7 +652,8 @@ def calibrate(plans: Sequence[SourcePlan], tiles_by_product, report: dict) -> No
 
 
 # --- dedup measurement ------------------------------------------------------
-def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
+def dedup_measurements(candidates, out_root: Path, report: dict, *,
+                       sample: int = 2000, seed: int = 20260731) -> None:
     """The pHash and embedding-cosine distributions on REAL pixels.
 
     Both thresholds were set on synthetic rasters. This reports what the
@@ -661,6 +662,7 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
     default embedding. Nothing here changes a threshold; it measures one.
     """
     import numpy as np
+    import random
     from data.aerial.corpus.dedup import (
         EMBED_COSINE_THRESHOLD, PHASH_MAX_DISTANCE, cosine, default_embedding,
         hamming, phash_for, png_loader,
@@ -679,6 +681,15 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
             seen.setdefault(c.png_path, c)
     rows = list(seen.values())
     collapsed = sum(1 for c in candidates if c.qc_status == "pass") - len(rows)
+
+    # All pairs is the point of this measurement and also its limit: 250k crops
+    # is 31 billion pairs. A seeded sample keeps the distribution meaningful and
+    # the run finite. The existing dedup_gaps caveat already warns this sample is
+    # small and geographically clustered; recording the seed makes it auditable.
+    population = len(rows)
+    if population > sample:
+        rows = random.Random(seed).sample(rows, sample)
+
     if len(rows) < 2:
         report["dedup_measurement"] = {"error": f"only {len(rows)} passing crops"}
         return
@@ -727,6 +738,8 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
         "embed_pairs_at_or_above_threshold": int(
             sum(1 for v in cos_same_source + cos_cross_source
                 if v >= EMBED_COSINE_THRESHOLD)),
+        "sample_seed": seed,
+        "sampled_from": population,
     }
 
 
