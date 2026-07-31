@@ -14,6 +14,15 @@ from urllib.parse import urlsplit, urlunsplit
 
 import certifi
 import requests
+from requests.adapters import HTTPAdapter
+
+# Sized for the measured 8-worker knee with headroom, so a worker never waits
+# on the pool. Connection reuse is not an optimisation here, it is the fix:
+# module-level requests.get() built a new connection, DNS lookup and TLS
+# handshake per call, and a live run wedged with threads blocked in
+# socket.getaddrinfo - a libc call that ignores Python socket timeouts, so no
+# timeout setting can rescue it. Fewer resolutions is the only lever.
+_POOL_SIZE = 16
 
 
 class HttpsTransport:
@@ -21,6 +30,14 @@ class HttpsTransport:
 
     def __init__(self, host_pin: str | None = None) -> None:
         self.host_pin = host_pin
+        # One session per transport, never shared between transports: a
+        # session carries connection state, and two routes with different
+        # host pins must not reuse each other's connections.
+        self.session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=_POOL_SIZE, pool_maxsize=_POOL_SIZE,
+                              max_retries=0)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
 
     def _pin(self, href: str) -> str:
         if not self.host_pin:
@@ -57,8 +74,8 @@ class HttpsTransport:
         headers = {}
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-        resp = requests.get(self._pin(href), headers=headers, timeout=timeout,
-                            verify=certifi.where())
+        resp = self.session.get(self._pin(href), headers=headers, timeout=timeout,
+                                verify=certifi.where())
         resp.raise_for_status()
         return resp.content
 

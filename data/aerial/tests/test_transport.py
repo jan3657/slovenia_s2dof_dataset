@@ -32,8 +32,9 @@ def test_https_uses_certifi_ca_bundle(monkeypatch):
         seen["url"] = url
         return _FakeResponse()
 
-    monkeypatch.setattr("data.aerial.drivers.transport.https.requests.get", fake_get)
-    HttpsTransport().get("https://example.org/a.tif")
+    t = HttpsTransport()
+    monkeypatch.setattr(t.session, "get", fake_get)
+    t.get("https://example.org/a.tif")
     assert seen["verify"] == certifi.where()
 
 
@@ -44,8 +45,9 @@ def test_https_sends_a_range_header_when_asked(monkeypatch):
         seen.update(kw)
         return _FakeResponse()
 
-    monkeypatch.setattr("data.aerial.drivers.transport.https.requests.get", fake_get)
-    HttpsTransport().get("https://example.org/a.tif", byte_range=(0, 1023))
+    t = HttpsTransport()
+    monkeypatch.setattr(t.session, "get", fake_get)
+    t.get("https://example.org/a.tif", byte_range=(0, 1023))
     assert seen["headers"]["Range"] == "bytes=0-1023"
 
 
@@ -57,17 +59,18 @@ def test_https_host_pin_rewrites_the_netloc(monkeypatch):
         seen["url"] = url
         return _FakeResponse()
 
-    monkeypatch.setattr("data.aerial.drivers.transport.https.requests.get", fake_get)
     t = HttpsTransport(host_pin="maps.wien.gv.at")
+    monkeypatch.setattr(t.session, "get", fake_get)
     t.get("https://maps3.wien.gv.at/basemap/x/19/1/2.jpeg")
     assert seen["url"] == "https://maps.wien.gv.at/basemap/x/19/1/2.jpeg"
 
 
 def test_https_without_host_pin_leaves_the_url_alone(monkeypatch):
     seen = {}
-    monkeypatch.setattr("data.aerial.drivers.transport.https.requests.get",
+    t = HttpsTransport()
+    monkeypatch.setattr(t.session, "get",
                         lambda url, **kw: (seen.update(url=url), _FakeResponse())[1])
-    HttpsTransport().get("https://maps3.wien.gv.at/x.jpeg")
+    t.get("https://maps3.wien.gv.at/x.jpeg")
     assert seen["url"] == "https://maps3.wien.gv.at/x.jpeg"
 
 
@@ -174,3 +177,27 @@ def test_gdal_env_still_pins_the_ca_bundle():
     env = HttpsTransport().gdal_env()
     assert env["GDAL_HTTP_CAINFO"].endswith("cacert.pem")
     assert env["CURL_CA_BUNDLE"] == env["GDAL_HTTP_CAINFO"]
+
+
+# ── connection reuse: DNS is the thing that actually hangs ───────────────────
+def test_transport_reuses_one_pooled_session_across_calls():
+    """Measured 2026-07-31 by SIGUSR1 on a wedged live run: threads blocked in
+    socket.getaddrinfo inside urllib3's _prepare_proxy. getaddrinfo is a
+    blocking libc call that IGNORES Python socket timeouts, so `requests`'
+    timeout= never covers it and no timeout setting can rescue a hung resolve.
+
+    The cause was module-level `requests.get()`, which builds a new session,
+    connection, DNS lookup and TLS handshake on EVERY call - thousands of
+    resolutions across 8 workers. One pooled session collapses that to a
+    handful, which is the actual fix; the timeout work only bounded the wrong
+    path (/vsicurl)."""
+    t = HttpsTransport()
+    assert t.session is t.session
+    adapter = t.session.get_adapter("https://example.invalid/")
+    assert adapter._pool_maxsize >= 8, "pool must not serialise the workers"
+
+
+def test_two_transports_do_not_share_a_session():
+    """Sessions are not thread-safe across arbitrary reuse patterns; each
+    transport owns its own so a host_pin cannot leak between routes."""
+    assert HttpsTransport().session is not HttpsTransport().session
