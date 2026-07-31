@@ -401,23 +401,48 @@ def test_fetch_pool_returns_outcomes_in_crop_id_order(tmp_path):
     assert ids == sorted(ids)
 
 
+# With EQUAL group counts per host (e.g. 12/12/12) and workers=4,
+# `threads = min(workers * hosts, total) = 12` - round-robin dispatch then
+# puts EXACTLY 4 groups per host in the pool's entire thread budget, so a
+# `peak <= workers` assertion would hold even with the per-host semaphore
+# deleted outright: there is never a window wide enough to exceed it. One
+# host is DELIBERATELY given far more groups than the other two (28 against
+# 4 and 4): after round-robin drains the two small hosts in the first pass,
+# the queue is ALL the big host, so an unconstrained pool has every idle
+# thread free to pile onto it at once - only a real semaphore stops that.
+# Verified directly (see task-2-report.md, fix round 2): with these counts,
+# neutering the semaphore or hoisting `driver_for` out of it makes the
+# corresponding test below fail; with the real code, both pass.
+_SKEWED_HOST_COUNTS = {"a.example": 28, "b.example": 4, "c.example": 4}
+
+
+def _skewed_host_entries(tile_prefix=""):
+    entries = []
+    for h, n in _SKEWED_HOST_COUNTS.items():
+        for i in range(n):
+            e = _entry(href=f"https://{h}/x/{i}.tif", tile_id=f"{tile_prefix}{h}-{i}")
+            entries.append(dataclasses.replace(e, crop_id=f"{tile_prefix}{h}-{i}"))
+    return entries
+
+
 def test_no_host_exceeds_its_limit_while_hosts_run_concurrently(tmp_path):
-    """Eight per host, all hosts at once - the Phase 0 knee is per endpoint.
+    """The per-host cap holds even when one host has far more work queued
+    than the other two combined - see `_SKEWED_HOST_COUNTS` for why counts
+    are skewed rather than equal (an equal split makes this assertion pass
+    on thread-budget alone, whether or not the semaphore does anything).
 
     Records enter/exit around every read and asserts two things at once: no
     host ever exceeds `workers` in flight, and ALL THREE hosts are in flight
-    at the same moment - not just two. Three hosts x 12 entries each,
-    workers=4: `max_in_flight` defaults to 4 x 3 = 12, and round-robin
-    dispatch (fetch.py) puts exactly 4 groups per host in the first 12
-    submissions, which is exactly the pool's thread count, so all three
-    hosts should reach their full 4-deep width at once, not merely overlap
-    by chance. `>= 3` (there are only three hosts, so this is `== 3`) pins
-    that rather than the weaker `>= 2`, which a queue-boundary artefact could
-    satisfy with zero margin even while one host was still starved: with the
-    OLD host-clustered dispatch order, a thread that blocks on a full
-    semaphore keeps its task instead of returning it to the queue, so the
-    pool's first `threads` workers can land entirely on one host and only
-    that host's tail end ever reaches a second one.
+    at the same moment - not just two. The 4-4-4 first round-robin pass (see
+    `_SKEWED_HOST_COUNTS`) puts one group of every host in the pool's initial
+    dispatch window, so all three should reach concurrency together, not
+    merely overlap by chance. `>= 3` (there are only three hosts, so this is
+    `== 3`) pins that rather than the weaker `>= 2`, which a queue-boundary
+    artefact could satisfy with zero margin even while one host was still
+    starved: with the OLD host-clustered dispatch order, a thread that blocks
+    on a full semaphore keeps its task instead of returning it to the queue,
+    so the pool's first `threads` workers can land entirely on one host and
+    only that host's tail end ever reaches a second one.
 
     The fake raster raises after recording its window rather than returning a
     real `NativeRead`: `fetch_crop` treats any read failure as an ordinary
@@ -446,11 +471,7 @@ def test_no_host_exceeds_its_limit_while_hosts_run_concurrently(tmp_path):
                 live[self.host] -= 1
             raise RuntimeError("fake host - no real read")
 
-    entries = []
-    for h in ("a.example", "b.example", "c.example"):
-        for i in range(12):
-            e = _entry(href=f"https://{h}/x/{i}.tif", tile_id=f"{h}-{i}")
-            entries.append(dataclasses.replace(e, crop_id=f"{h}-{i}"))
+    entries = _skewed_host_entries()
 
     fetch_pool(entries, driver_for=lambda e: (_Raster(host_of(e)), _LocalTransport()),
                out_root=tmp_path, workers=4)
@@ -468,7 +489,9 @@ def test_the_semaphore_covers_driver_construction_not_just_the_reads(tmp_path):
     every read still obeying the cap while driver construction itself ran
     unconstrained, and the read-only test above cannot see that: it would
     stay green. This records concurrency around `driver_for` itself, the same
-    way the test above does around `read_native`.
+    way the test above does around `read_native` - and uses the same skewed
+    counts (`_SKEWED_HOST_COUNTS`) for the same reason: an equal split lets
+    the thread budget alone satisfy `peak <= workers`, hoist or no hoist.
     """
     from data.aerial.corpus.fetch import fetch_pool, host_of
 
@@ -492,11 +515,7 @@ def test_the_semaphore_covers_driver_construction_not_just_the_reads(tmp_path):
             live[host] -= 1
         return _Raster(), _LocalTransport()
 
-    entries = []
-    for h in ("a.example", "b.example", "c.example"):
-        for i in range(12):
-            e = _entry(href=f"https://{h}/x/{i}.tif", tile_id=f"driver-{h}-{i}")
-            entries.append(dataclasses.replace(e, crop_id=f"driver-{h}-{i}"))
+    entries = _skewed_host_entries(tile_prefix="driver-")
 
     fetch_pool(entries, driver_for=driver_for, out_root=tmp_path, workers=4)
 
