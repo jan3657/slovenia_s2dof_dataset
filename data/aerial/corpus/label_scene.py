@@ -435,6 +435,59 @@ def read_checkpoint_state(checkpoint: Path) -> dict:
     return tensors
 
 
+class _RefuseTransformers:
+    """A `sys.meta_path` finder that makes `import transformers` fail.
+
+    Installed only for the duration of `import open_clip`. `open_clip.hf_model`
+    imports `transformers` at module scope inside a `try/except ImportError`
+    purely to offer HuggingFace text towers; the original-CLIP architectures
+    RemoteCLIP ships (RN50, ViT-B-32, ViT-L-14) use open_clip's own text
+    transformer and its bundled BPE tokenizer, and never touch it.
+
+    Paying for it is not free. `transformers.__init__` calls
+    `define_import_structure(.../models)`, which opens and reads all 2 214
+    `.py` files under `site-packages/transformers/models` to parse their
+    `__all__` and `@requires` decorators. With site-packages on ceph network
+    storage that scan dominated the 2026-07-31 run's model load.
+
+    The guard cannot cost correctness: if it ever changed which modules a
+    backbone is built from, the state dict would stop matching and
+    `verify_state_landed` would raise rather than mislabel.
+    """
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "transformers" or name.startswith("transformers."):
+            raise ImportError(
+                "transformers is not needed to build an original-CLIP "
+                "backbone (data.aerial.corpus.label_scene guard)")
+        return None
+
+
+def _import_open_clip():
+    import os
+    import sys
+
+    if (sys.modules.get("open_clip") is not None
+            or sys.modules.get("transformers") is not None
+            or os.environ.get("S2DOF_ALLOW_TRANSFORMERS") == "1"):
+        import open_clip
+        return open_clip
+
+    guard = _RefuseTransformers()
+    sys.meta_path.insert(0, guard)
+    try:
+        import open_clip
+    finally:
+        try:
+            sys.meta_path.remove(guard)
+        except ValueError:                                   # pragma: no cover
+            pass
+        for name in [n for n in sys.modules
+                     if n == "transformers" or n.startswith("transformers.")]:
+            del sys.modules[name]
+    return open_clip
+
+
 def load_remoteclip(checkpoint: Path, arch: str = DEFAULT_ARCH,
                     device: str = "cpu") -> LoadedRemoteCLIP:
     """Put the RemoteCLIP weights on an open_clip backbone, and prove it.
@@ -449,7 +502,7 @@ def load_remoteclip(checkpoint: Path, arch: str = DEFAULT_ARCH,
     model_id_, digest = checkpoint_identity(checkpoint, arch)
     state = read_checkpoint_state(checkpoint)
 
-    import open_clip
+    open_clip = _import_open_clip()
     model, _, preprocess = open_clip.create_model_and_transforms(arch)
     try:
         result = model.load_state_dict(state, strict=True)

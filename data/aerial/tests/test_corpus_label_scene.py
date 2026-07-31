@@ -440,3 +440,21 @@ def test_the_real_checkpoint_loads_and_proves_it():
     assert loaded.checkpoint_sha256 == REMOTECLIP_SHA256["ViT-B-32"]
     assert loaded.tensors_loaded == 302
     assert loaded.parameters_loaded > 100_000_000
+
+
+@needs_real_checkpoint
+def test_the_real_load_does_not_import_transformers():
+    """Requirement 4: the 2026-07-31 run spent 522 s of 1 525 s inside
+    `transformers.utils.import_utils.create_import_structure_from_path`,
+    which reads all 2 214 .py files under site-packages/transformers/models
+    off ceph. An original-CLIP backbone needs none of it."""
+    import sys
+
+    for name in [n for n in sys.modules
+                 if n == "transformers" or n.startswith("transformers.")]:
+        del sys.modules[name]
+    for name in [n for n in sys.modules
+                 if n == "open_clip" or n.startswith("open_clip.")]:
+        del sys.modules[name]
+    load_remoteclip(_cached_checkpoint())
+    assert "transformers" not in sys.modules
