@@ -26,6 +26,7 @@ from data.aerial.corpus.fetch import (
     DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
     load_valid_mask, registry_driver_factory,
 )
+from data.aerial.corpus.parallel import ordered_map
 from data.aerial.corpus.plan_pool import (
     DEFAULT_POOL_CAPS, PoolCaps, PoolResult, build_pool, pool_targets,
 )
@@ -48,27 +49,37 @@ class IngestResult:
     report_path: Path
 
 
+def _qc_one(args: tuple[Path, IngestRecord]) -> CropCandidate:
+    """One crop's QC. Module-level and pure so it can cross a process
+    boundary."""
+    out_root, record = args
+    rgb = load_rgb(out_root, record)
+    valid = load_valid_mask(out_root, record)
+    # Both: `provenance` is the primary read, which is what the shipped
+    # candidate table carries; `provenances` is every read the crop was
+    # assembled from, which is what the orthorectification check has to
+    # measure. Handing it the primary alone reads the other tiles' share
+    # of a mosaicked crop as missing ground - 48 of 242 crops on the first
+    # complete live run, including all 14 ch_swisstopo.
+    verdict = run_qc(rgb, valid, geometry=record.geometry,
+                     provenance=record.provenance, bbox=record.bbox,
+                     provenances=record.provenances or (record.provenance,))
+    return record.to_candidate(
+        qc_status=verdict.status, qc_reasons=verdict.reasons,
+        quality_score=verdict.score, dedup_group="", dedup_survivor=False)
+
+
 def qc_candidates(records: Sequence[IngestRecord], *,
-                  out_root: Path) -> tuple[CropCandidate, ...]:
+                  out_root: Path,
+                  workers: int | None = None) -> tuple[CropCandidate, ...]:
     """Run the full §9 check suite over every ingested crop and turn each into
-    a `CropCandidate`. Dedup fields are left blank for the dedup stage."""
-    out: list[CropCandidate] = []
-    for record in records:
-        rgb = load_rgb(out_root, record)
-        valid = load_valid_mask(out_root, record)
-        # Both: `provenance` is the primary read, which is what the shipped
-        # candidate table carries; `provenances` is every read the crop was
-        # assembled from, which is what the orthorectification check has to
-        # measure. Handing it the primary alone reads the other tiles' share
-        # of a mosaicked crop as missing ground - 48 of 242 crops on the first
-        # complete live run, including all 14 ch_swisstopo.
-        verdict = run_qc(rgb, valid, geometry=record.geometry,
-                         provenance=record.provenance, bbox=record.bbox,
-                         provenances=record.provenances or (record.provenance,))
-        out.append(record.to_candidate(
-            qc_status=verdict.status, qc_reasons=verdict.reasons,
-            quality_score=verdict.score, dedup_group="", dedup_survivor=False))
-    return tuple(out)
+    a `CropCandidate`. Dedup fields are left blank for the dedup stage.
+
+    Parallel across processes: at 1.9 s/crop this was the largest serial cost
+    in the pipeline, 132.6 h at 250k. Results come back in input order, so
+    `candidates.parquet` is byte-identical to the serial build."""
+    return ordered_map(_qc_one, [(out_root, r) for r in records],
+                       workers=workers)
 
 
 def write_ingest_report(result: IngestResult, path: Path) -> Path:
@@ -111,6 +122,7 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
                caps: PoolCaps = DEFAULT_POOL_CAPS,
                boundaries=None, driver_for=None,
                workers: int = DEFAULT_WORKERS,
+               qc_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES) -> IngestResult:
     out_root = Path(out_root)
     if boundaries is None:
@@ -132,7 +144,8 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
     report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
                         workers=workers)
 
-    candidates = qc_candidates(report.records, out_root=out_root)
+    candidates = qc_candidates(report.records, out_root=out_root,
+                               workers=qc_workers)
     dedup_report: DedupReport | None = None
     if candidates:
         candidates, dedup_report = dedup_with_report(

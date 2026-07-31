@@ -14,12 +14,15 @@ from datetime import date
 import numpy as np
 import pytest
 import rasterio
+from PIL import Image
 from rasterio.transform import from_origin
 
 from data.aerial.corpus.attribution import CentroidRegion
 from data.aerial.corpus import ingest
 from data.aerial.corpus.candidate import read_parquet
-from data.aerial.corpus.fetch import IngestRecord
+from data.aerial.corpus.fetch import (
+    CROP_PX, IngestRecord, valid_mask_path, write_ingest_record,
+)
 from data.aerial.corpus.ingest import (
     CANDIDATES_FILENAME, REPORT_FILENAME, run_ingest,
 )
@@ -360,3 +363,81 @@ def test_a_single_tile_crop_still_reaches_qc_with_its_one_read(monkeypatch,
     monkeypatch.setattr(ingest, "run_qc", _spy)
     ingest.qc_candidates([record], out_root=tmp_path)
     assert seen["provenances"] == (record.provenance,)
+
+
+# ── QC in a process pool ───────────────────────────────────────────────────
+def _written_records(tmp_path, n=9):
+    """Write `n` real crop PNGs, their valid masks, and their sidecars under
+    `tmp_path`, and return the `IngestRecord`s that describe them.
+
+    Genuinely loadable, not mocked: the point of the determinism test is that
+    a worker subprocess can load these off disk exactly as the parent would,
+    so `load_rgb`/`load_valid_mask` must find real files at `record.png_path`
+    and `valid_mask_path(record)`.
+    """
+    records = []
+    for i in range(n):
+        # The crop lattice (`corpus.lattice`) recovers a crop's footprint from
+        # its id alone, and `CropCandidate` enforces that the bbox agrees -
+        # so the bbox below is the lattice's own arithmetic for cell
+        # (450 + i, 98), not an arbitrary offset.
+        ix, iy = 450 + i, 98
+        crop_id = f"dof050__epsg3794__{ix}_{iy}"
+        bbox = (ix * 1024.0, iy * 1024.0, (ix + 1) * 1024.0, (iy + 1) * 1024.0)
+        rel_png = f"crops/si_neighbours/sb/{crop_id}.png"
+        y, x = np.mgrid[0:CROP_PX, 0:CROP_PX].astype(np.float64)
+        base = (110.0 + 35.0 * np.sin((x + i) / 21.0)
+                + 28.0 * np.cos((y + i) / 17.0) + 9.0 * np.sin((x + y) / 6.0))
+        base = base + np.random.default_rng(100 + i).normal(
+            0.0, 2.0, size=(CROP_PX, CROP_PX))
+        rgb = np.stack([np.clip(base + 10.0, 0, 255), np.clip(base, 0, 255),
+                        np.clip(base - 10.0, 0, 255)], axis=-1).astype(np.uint8)
+        png_path = tmp_path / rel_png
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(rgb, mode="RGB").save(png_path)
+
+        provenance = Provenance(
+            source_id="si_dof", product_id="dof050", route_id="r",
+            tile_id=f"t{i:03d}", native_window=(0, 0, CROP_PX, CROP_PX),
+            level=None,
+            transform=(1.0, 0.0, bbox[0], 0.0, -1.0, bbox[3]),
+            crs=CRS, source_file_sha256=None, licence_ref="lic@2026-07-29",
+            route_rendered=False, delivered_gsd_m=1.0)
+        record = IngestRecord(
+            crop_id=crop_id, source_id="si_dof", product_id="dof050",
+            route_id="r", tile_id=provenance.tile_id, block="si_neighbours",
+            provider="GURS", survey_id="s", admin_region="SI", crs=CRS,
+            bbox=bbox, centroid_lonlat=(14.0 + i * 0.001, 46.0),
+            spatial_cell_id="sc", split_block_id="sb", geo_identity=f"g{i}",
+            canonical_crop_hash=f"h{i}", native_gsd_m=1.0, delivered_gsd_m=1.0,
+            acquired_start=date(2023, 1, 1), acquired_end=date(2023, 12, 31),
+            acquired_precision="year", valid_fraction=1.0, png_path=rel_png,
+            provenance=provenance, licence_ref="lic@2026-07-29",
+            route_rendered=False, geometry="ortho", provenances=(provenance,))
+
+        # Fully valid, written for realism though its absence would mean the
+        # same thing - see `load_valid_mask`.
+        mask = np.full((CROP_PX, CROP_PX), 255, dtype=np.uint8)
+        mask_path = tmp_path / valid_mask_path(record)
+        mask_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(mask, mode="L").save(mask_path)
+
+        write_ingest_record(record, png_path.with_suffix(".json"))
+        records.append(record)
+    return tuple(records)
+
+
+def test_parallel_qc_returns_exactly_what_serial_qc_returns(tmp_path):
+    """The invariant that makes 'faster without affecting quality' checkable.
+
+    Same records, same out_root, one worker versus four - the full
+    CropCandidate tuple must be equal, field for field and in the same
+    order, because candidates.parquet is built straight from it.
+    """
+    records = _written_records(tmp_path, n=9)
+
+    serial = ingest.qc_candidates(records, out_root=tmp_path, workers=1)
+    parallel = ingest.qc_candidates(records, out_root=tmp_path, workers=4)
+
+    assert parallel == serial
+    assert [c.crop_id for c in parallel] == [r.crop_id for r in records]
