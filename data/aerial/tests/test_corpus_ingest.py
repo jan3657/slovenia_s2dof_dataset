@@ -7,6 +7,7 @@ a local transport stub.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import date
 
@@ -16,17 +17,20 @@ import rasterio
 from rasterio.transform import from_origin
 
 from data.aerial.corpus.attribution import CentroidRegion
+from data.aerial.corpus import ingest
 from data.aerial.corpus.candidate import read_parquet
+from data.aerial.corpus.fetch import IngestRecord
 from data.aerial.corpus.ingest import (
     CANDIDATES_FILENAME, REPORT_FILENAME, run_ingest,
 )
+from data.aerial.corpus.qc import run_qc
 from data.aerial.drivers.raster.cog import CogRaster
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
 from data.aerial.probe.runner import ProbeRecord, ProbeStore
 from data.aerial.sources.schema import (
     RIGHTS, AccessRoute, Licence, Product, Registry, Source,
 )
-from data.aerial.types import SourceTile
+from data.aerial.types import Provenance, SourceTile
 
 CRS = "EPSG:3794"
 TILE_BBOX = (460_800.0, 100_352.0, 462_848.0, 101_376.0)   # exactly two crops
@@ -281,3 +285,78 @@ def test_the_report_accounts_for_the_dedup_stages(tmp_path, key):
     if key == "dedup":
         assert set(payload["dedup"]) >= {"geographic", "perceptual",
                                          "total_removed"}
+
+
+# ── QC gets every read a mosaicked crop was assembled from ────────────────────
+def _mosaic_record():
+    """A crop cut from two source sheets meeting inside it, with the real
+    geometry of dof050__epsg3794__451_100 from the first complete live run.
+    The primary read owes the crop only its southern 600 m."""
+    bbox = (461_824.0, 102_400.0, 462_848.0, 103_424.0)
+    reads = tuple(
+        Provenance(source_id="si_dof", product_id="dof050", route_id="r",
+                   tile_id=tid, native_window=window, level=None,
+                   transform=transform, crs=CRS, source_file_sha256=None,
+                   licence_ref="lic@2026-07-29", route_rendered=False,
+                   delivered_gsd_m=0.5)
+        for tid, transform, window in (
+            ("E0644", (0.5, 0.0, 461_824.0, 0.0, -0.5, 103_000.0), (148, 0, 2048, 1200)),
+            ("E0634", (0.5, 0.0, 461_824.0, 0.0, -0.5, 103_424.0), (148, 5152, 2048, 848)),
+        ))
+    return IngestRecord(
+        crop_id="dof050__epsg3794__451_100", source_id="si_dof", product_id="dof050", route_id="r",
+        tile_id="E0644", block="si_neighbours", provider="GURS",
+        survey_id="s", admin_region="SI", crs=CRS, bbox=bbox,
+        centroid_lonlat=(14.0, 46.0), spatial_cell_id="sc", split_block_id="sb",
+        geo_identity="g", canonical_crop_hash="h", native_gsd_m=0.5,
+        delivered_gsd_m=0.5, acquired_start=date(2023, 1, 1),
+        acquired_end=date(2023, 12, 31), acquired_precision="year",
+        valid_fraction=1.0, png_path="c.png", provenance=reads[0],
+        licence_ref="lic@2026-07-29", route_rendered=False, geometry="ortho",
+        provenances=reads)
+
+
+def test_qc_is_handed_every_read_a_mosaicked_crop_was_assembled_from(monkeypatch,
+                                                                    tmp_path):
+    """The wiring that makes the orthorectification fix real. Each read of a
+    mosaicked crop is clipped to its OWN tile's ground, so handing QC the
+    primary alone reads the other tiles' share as ground the source never
+    delivered - 48 of 242 crops on the first complete live run, all 14
+    ch_swisstopo among them. Without this line the check is measuring a
+    quarter of the delivery."""
+    record = _mosaic_record()
+    monkeypatch.setattr(ingest, "load_rgb",
+                        lambda root, rec: np.zeros((8, 8, 3), np.uint8))
+    monkeypatch.setattr(ingest, "load_valid_mask",
+                        lambda root, rec: np.ones((8, 8), bool))
+    seen = {}
+
+    def _spy(rgb, valid, **kwargs):
+        seen.update(kwargs)
+        return run_qc(rgb, valid, **kwargs)
+
+    monkeypatch.setattr(ingest, "run_qc", _spy)
+    out = ingest.qc_candidates([record], out_root=tmp_path)
+    assert seen["provenances"] == record.provenances
+    assert "orthorectification_error" not in out[0].qc_reasons
+
+
+def test_a_single_tile_crop_still_reaches_qc_with_its_one_read(monkeypatch,
+                                                              tmp_path):
+    """Records written before crops could span tiles carry no `provenances`.
+    They must reach QC as their one primary read, not as an empty set - which
+    the check refuses outright."""
+    record = dataclasses.replace(_mosaic_record(), provenances=())
+    monkeypatch.setattr(ingest, "load_rgb",
+                        lambda root, rec: np.zeros((8, 8, 3), np.uint8))
+    monkeypatch.setattr(ingest, "load_valid_mask",
+                        lambda root, rec: np.ones((8, 8), bool))
+    seen = {}
+
+    def _spy(rgb, valid, **kwargs):
+        seen.update(kwargs)
+        return run_qc(rgb, valid, **kwargs)
+
+    monkeypatch.setattr(ingest, "run_qc", _spy)
+    ingest.qc_candidates([record], out_root=tmp_path)
+    assert seen["provenances"] == (record.provenance,)

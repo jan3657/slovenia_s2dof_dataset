@@ -8,13 +8,16 @@ change shows up as a test failure rather than as a silent corpus change.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from data.aerial.corpus.qc import (
     BORDER_FLAT_ROWS, FALSE_COLOUR_MAX_RG_CORR, MAX_BAND_SATURATED_FRACTION,
     MAX_BORDER_RING_INVALID_FRACTION, MAX_COLOUR_CAST,
-    MAX_EDGE_LINE_INVALID_FRACTION, MAX_INVALID_FRACTION, QC_GAPS, QC_REASONS,
+    MAX_EDGE_LINE_INVALID_FRACTION, MAX_INVALID_FRACTION, ORTHO_TOL_M,
+    QC_GAPS, QC_REASONS,
     check_colour_failure, check_false_colour, check_missing_pixels,
     check_oblique, check_orthorectification, check_source_border, luma,
+    uncovered_gap_m,
 )
 from data.aerial.grid.resample import MIN_VALID_FRACTION
 from data.aerial.types import Provenance
@@ -373,6 +376,182 @@ def test_a_read_that_misses_the_requested_ground_is_still_an_ortho_error():
     r = check_orthorectification(displaced, bbox)
     assert r.status == "fail" and r.name == "orthorectification_error"
     assert r.metrics["ground_shortfall_m"] > 100.0
+
+
+# ── mosaicked crops: the negatives measured on the first complete live run ────
+# A crop assembled from several source tiles carries one Provenance PER
+# CONTRIBUTING READ, and each read is clipped to the ground ITS OWN TILE
+# declares (`fetch._read_crop`), never to the whole crop. The check therefore
+# has to measure the ground the reads deliver TOGETHER. Measured on the 242
+# real crops of the first complete run: every one of the 48 crops the check
+# rejected was a mosaic, and no single-tile crop failed at all (48/48).
+#
+# The fixtures below are the real transforms and native windows of three of
+# those rejected crops, copied from their ingest sidecars.
+
+
+def _prov_from(transform, window):
+    return _prov(transform=tuple(transform), window=tuple(window))
+
+
+# swissimage_dop10__epsg2056__2539_1182: 4 x 1 km swisstopo tiles under a
+# 1024 m crop, delivered_gsd 0.1 m, valid_fraction 1.0. The PRIMARY read
+# covers the crop's south-east 960 x 632 m; the live check read that alone and
+# called the other 392 m of ground - which arrived, from the other three tiles
+# - a shortfall.
+_SWISSTOPO_BBOX = (2_599_936.0, 1_210_368.0, 2_600_960.0, 1_211_392.0)
+_SWISSTOPO_READS = (
+    ((0.1, 0.0, 2_599_999.991149559, 0.0, -0.1, 1_211_000.0781182845),
+     (0, 0, 9600, 6321)),
+    ((0.1, 0.0, 2_599_999.9881213317, 0.0, -0.1, 1_211_392.0),
+     (0, 6080, 9600, 3921)),
+    ((0.1, 0.0, 2_599_936.0, 0.0, -0.1, 1_211_000.102459672),
+     (9360, -1, 640, 6321)),
+    ((0.1, 0.0, 2_599_936.0, 0.0, -0.1, 1_211_392.0),
+     (9360, 6080, 640, 3921)),
+)
+
+# dof050__epsg3794__451_100: two SI DOF sheets meeting east-west across the
+# crop, cut out of whole-sheet reads at 0.5 m. Primary shortfall 424.0 m -
+# exactly the northern half the second sheet supplies.
+_SI_DOF_BBOX = (461_824.0, 102_400.0, 462_848.0, 103_424.0)
+_SI_DOF_READS = (
+    ((0.5, 0.0, 461_824.0, 0.0, -0.5, 103_000.0), (148, 0, 2048, 1200)),
+    ((0.5, 0.0, 461_824.0, 0.0, -0.5, 103_424.0), (148, 5152, 2048, 848)),
+)
+
+# nz_imagery__epsg2193__1173_4925: the WORST real gap in the whole population.
+# Two LINZ tiles at 0.25 m; the eastern read's COG window is snapped to whole
+# native pixels, so the mosaic stops 0.1021 m short of the crop's east edge -
+# under half a native pixel, and 10x inside the 1.0 m tolerance.
+_NZ_BBOX = (1_201_152.0, 5_043_200.0, 1_202_176.0, 5_044_224.0)
+_NZ_READS = (
+    ((0.25, 0.0, 1_201_378.3978830334, 0.0, -0.25, 5_044_224.0),
+     (-886, 7104, 3190, 4096)),
+    ((0.25, 0.0, 1_201_152.0, 0.0, -0.25, 5_044_224.0), (7808, 7104, 2678, 4096)),
+)
+
+
+def test_a_crop_mosaicked_from_four_tiles_is_not_an_ortho_error():
+    """The negative that cancelled a whole source. ch_swisstopo publishes 1 km
+    tiles against a 1024 m crop cell, so EVERY swisstopo crop is a mosaic, and
+    the live run rejected all 14 of them here - 0/14 passed overall. The four
+    reads tile the crop between them and the assembled crop is 100% valid;
+    the check was reading the primary read's extent as if it were the whole
+    delivery."""
+    reads = tuple(_prov_from(t, w) for t, w in _SWISSTOPO_READS)
+    r = check_orthorectification(reads, _SWISSTOPO_BBOX)
+    assert r.status == "pass", r.detail
+    assert r.metrics["uncovered_gap_m"] < 0.05
+
+
+def test_a_two_tile_mosaic_split_north_south_is_not_an_ortho_error():
+    """si_dof, 15 of 51 crops rejected on the live run. Two sheets meet inside
+    the crop; the primary one owes it only the southern 600 m."""
+    reads = tuple(_prov_from(t, w) for t, w in _SI_DOF_READS)
+    r = check_orthorectification(reads, _SI_DOF_BBOX)
+    assert r.status == "pass", r.detail
+    assert r.metrics["uncovered_gap_m"] == 0.0
+    # the primary read alone really is 424 m short - that stays reported
+    assert r.metrics["ground_shortfall_m"] == pytest.approx(424.0)
+
+
+def test_the_worst_real_mosaic_gap_measured_stays_inside_tolerance():
+    """The tightest real margin in the population: 0.1021 m of ground missing
+    on nz_imagery__epsg2193__1173_4925, from a COG window snapped to whole
+    native pixels. The tolerance is unchanged at 1.0 m, so the worst thing
+    real mosaicking did sits 10x inside it."""
+    reads = tuple(_prov_from(t, w) for t, w in _NZ_READS)
+    r = check_orthorectification(reads, _NZ_BBOX)
+    assert r.status == "pass", r.detail
+    assert r.metrics["uncovered_gap_m"] == pytest.approx(0.1021, abs=1e-3)
+    assert r.metrics["uncovered_gap_m"] < ORTHO_TOL_M
+
+
+def test_a_mosaic_with_a_tile_missing_is_an_ortho_error():
+    """The check must still be discriminating over mosaics. Drop the sheet
+    that supplies the northern 424 m of the si_dof crop and the crop is short
+    by the whole of it."""
+    reads = (_prov_from(*_SI_DOF_READS[0]),)
+    r = check_orthorectification(reads, _SI_DOF_BBOX)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["uncovered_gap_m"] == pytest.approx(424.0)
+
+
+def test_a_displaced_tile_inside_a_mosaic_is_an_ortho_error():
+    """One read of four shifted 12 m north leaves a band of the crop that no
+    read covers, even though the other three are exactly placed and the
+    mosaic's outer hull still contains the crop. The band is 11.82 m, not
+    12.00 m, because these two real reads already overlap by 0.178 m - which
+    is the point of measuring the union rather than assuming the tiles abut."""
+    t, w = _SWISSTOPO_READS[1]
+    shifted = (t[0], t[1], t[2], t[3], t[4], t[5] + 12.0)
+    reads = (_prov_from(*_SWISSTOPO_READS[0]), _prov_from(shifted, w),
+             _prov_from(*_SWISSTOPO_READS[2]), _prov_from(*_SWISSTOPO_READS[3]))
+    r = check_orthorectification(reads, _SWISSTOPO_BBOX)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["uncovered_gap_m"] == pytest.approx(11.822, abs=0.01)
+
+
+def test_a_hole_in_the_middle_of_a_mosaic_is_an_ortho_error():
+    """Four reads meeting at the crop's centre, each 8 m short of it: the
+    mosaic's outer hull contains the crop exactly, so only the true UNION of
+    the reads can see the 16 m hole."""
+    x0, y0, x1, y1 = _SI_DOF_BBOX
+    xm, ym = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    reads = []
+    for cx, cy, wx, hy in ((x0, y1, xm - 8.0 - x0, y1 - (ym + 8.0)),
+                           (xm + 8.0, y1, x1 - (xm + 8.0), y1 - (ym + 8.0)),
+                           (x0, ym - 8.0, xm - 8.0 - x0, (ym - 8.0) - y0),
+                           (xm + 8.0, ym - 8.0, x1 - (xm + 8.0), (ym - 8.0) - y0)):
+        reads.append(_prov_from((0.5, 0.0, cx, 0.0, -0.5, cy),
+                                (0, 0, int(round(wx / 0.5)), int(round(hy / 0.5)))))
+    r = check_orthorectification(tuple(reads), _SI_DOF_BBOX)
+    assert r.status == "fail" and r.name == "orthorectification_error"
+    assert r.metrics["uncovered_gap_m"] == pytest.approx(16.0)
+
+
+def test_a_sliver_left_by_pixel_snapping_is_measured_by_its_width():
+    """The trap this statistic exists to avoid. Four reads that each stop
+    0.05 m short of their two shared internal edges leave an uncovered CROSS
+    that runs the full width and the full height of the crop. Measuring the
+    extent of the uncovered region would call that a 1024 m failure; it is
+    0.05 m of ground, half a native pixel, and both the real ch_swisstopo
+    cross and the real us_naip L are exactly this shape."""
+    x0, y0, x1, y1 = 0.0, 0.0, 1024.0, 1024.0
+    lo, hi = 512.0 - 0.025, 512.0 + 0.025
+    quads = ((x0, y0, lo, lo), (hi, y0, x1, lo), (x0, hi, lo, y1), (hi, hi, x1, y1))
+    assert uncovered_gap_m((x0, y0, x1, y1), quads) == pytest.approx(0.05)
+
+
+def test_a_hole_is_measured_whole_however_neighbouring_reads_cut_it():
+    """The opposite trap: a covered read's edge running into an uncovered
+    region must not be allowed to divide the hole and shrink the number. The
+    western read covers only the crop's southern strip, so the uncovered
+    region is an L whose long arm is 424 x 400 m - it must measure 400 m, not
+    the 300 m the piece east of that read's edge would give."""
+    bbox = (0.0, 0.0, 1024.0, 1024.0)
+    delivered = ((0.0, 0.0, 600.0, 300.0), (0.0, 400.0, 1024.0, 1024.0))
+    assert uncovered_gap_m(bbox, delivered) == pytest.approx(400.0)
+
+
+def test_run_qc_measures_every_contributing_read_not_just_the_primary():
+    """The wiring: a mosaicked crop reaches run_qc as a sequence of reads, and
+    the ortho verdict must be taken over all of them. Without this the fix is
+    inert - qc_candidates handed the check one Provenance out of four."""
+    reads = tuple(_prov_from(t, w) for t, w in _SWISSTOPO_READS)
+    res = run_qc(_photo(), _all_valid(), geometry="ortho", provenance=reads[0],
+                 provenances=reads, bbox=_SWISSTOPO_BBOX)
+    assert "orthorectification_error" not in res.reasons
+
+
+def test_a_single_provenance_is_still_accepted_by_the_ortho_check():
+    """Every non-mosaicked crop - 108 of the 242 real ones - passes exactly
+    one read, and callers written before crops could span tiles pass a bare
+    Provenance. Both must keep working."""
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    assert check_orthorectification(_prov(), bbox).status == "pass"
+    assert check_orthorectification((_prov(),), bbox).status == "pass"
 
 
 # ── pixel-artefact checks ─────────────────────────────────────────────────────
