@@ -34,6 +34,8 @@ import time
 import certifi
 import numpy as np
 import requests
+
+from data.aerial.drivers import http_session
 from rasterio.io import MemoryFile
 from rasterio.windows import from_bounds
 
@@ -96,7 +98,7 @@ class GeoTiffFileRaster:
             body = build_post_body(tile, self.post_body_keys)
             chunks: list[bytes] = []
             total = 0
-            with requests.post(tile.href, json=body, timeout=self.timeout,
+            with http_session.session().post(tile.href, json=body, timeout=self.timeout,
                                verify=certifi.where(), stream=True) as resp:
                 resp.raise_for_status()
                 for chunk in resp.iter_content(chunk_size=1 << 20):

@@ -34,6 +34,8 @@ from urllib.parse import urljoin
 import certifi
 import requests
 
+from data.aerial.drivers import http_session
+
 from data.aerial.drivers.discovery.stac import promote_declared_epsg, stac_item_to_tile
 from data.aerial.types import SourceTile
 
@@ -146,7 +148,7 @@ class StacStaticDiscovery:
         self._child_url_cache: list[str] | None = None
 
     def _fetch_json(self, url: str) -> dict:
-        resp = requests.get(url, timeout=60, verify=certifi.where())
+        resp = http_session.session().get(url, timeout=60, verify=certifi.where())
         resp.raise_for_status()
         return resp.json()
 

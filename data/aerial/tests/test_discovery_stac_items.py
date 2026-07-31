@@ -4,6 +4,14 @@
 """
 from __future__ import annotations
 
+from data.aerial.drivers import http_session
+
+# The drivers reach the network through the process-wide pooled session
+# (drivers/http_session.py). Stubbing module-level `requests` stopped
+# intercepting when they were pooled, and these tests silently began
+# making real network calls - so they patch the session itself.
+_SESSION = http_session.session()
+
 from datetime import date
 
 import pytest
@@ -141,7 +149,7 @@ def test_search_follows_next_links_until_limit_is_reached(monkeypatch):
         seen.append(url)
         return _Resp(pages["P1"] if url not in pages else pages[url])
 
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get", fake_get)
+    monkeypatch.setattr(_SESSION, "get", fake_get)
     d = StacItemsDiscovery(endpoint="https://data.geo.admin.ch/api/stac/v0.9",
                            collection="ch.swisstopo.swissimage-dop10",
                            source_id="ch_swisstopo", product_id="swissimage_dop10",
@@ -162,7 +170,7 @@ def test_search_stops_at_limit_without_fetching_another_page(monkeypatch):
         return _Resp({"features": [SWISS_ITEM, dict(SWISS_ITEM, id="b")],
                       "links": [{"rel": "next", "href": "P2"}]})
 
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get", fake_get)
+    monkeypatch.setattr(_SESSION, "get", fake_get)
     d = StacItemsDiscovery(endpoint="https://x", collection="c", source_id="s",
                            product_id="p", asset_gsd_m=0.1)
     assert len(d.search((0, 0, 1, 1), limit=1)) == 1
@@ -173,14 +181,14 @@ def test_search_respects_max_pages_so_a_cursor_loop_cannot_run_forever(monkeypat
     def fake_get(url, **kw):
         return _Resp({"features": [SWISS_ITEM], "links": [{"rel": "next", "href": "SAME"}]})
 
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get", fake_get)
+    monkeypatch.setattr(_SESSION, "get", fake_get)
     d = StacItemsDiscovery(endpoint="https://x", collection="c", source_id="s",
                            product_id="p", asset_gsd_m=0.1, max_pages=3)
     assert len(d.search((0, 0, 1, 1), limit=1000)) == 3
 
 
 def test_search_maps_a_property_gsd_source_and_keeps_the_fixed_asset_key(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         lambda url, **kw: _Resp({"features": [NDS_ITEM], "links": []}))
     d = StacItemsDiscovery(endpoint="https://dop.stac.lgln.niedersachsen.de",
                            collection="DOP", source_id="de_niedersachsen",
@@ -207,7 +215,7 @@ def test_get_driver_returns_a_real_stac_items_driver():
 def test_a_declared_tile_epsg_projects_an_item_that_carries_none(monkeypatch):
     """Niedersachsen publishes no proj:epsg, so without this the whole product
     is refused by plan_pool as `tile_crs_not_projected` and pools zero crops."""
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         lambda url, **kw: _Resp({"features": [NDS_ITEM], "links": []}))
     d = StacItemsDiscovery(endpoint="https://dop.stac.lgln.niedersachsen.de",
                            collection="DOP", source_id="de_niedersachsen",
@@ -224,7 +232,7 @@ def test_an_items_own_proj_epsg_beats_the_declared_one(monkeypatch):
     """The declared value only ever fills a gap; it never overrides the item."""
     item = dict(NDS_ITEM)
     item["properties"] = {**NDS_ITEM["properties"], "proj:epsg": 25833}
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_items.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         lambda url, **kw: _Resp({"features": [item], "links": []}))
     d = StacItemsDiscovery(endpoint="https://x", collection="DOP", source_id="s",
                            product_id="p", asset_key="dop20_rgb",

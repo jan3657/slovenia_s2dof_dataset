@@ -4,6 +4,14 @@
 """
 from __future__ import annotations
 
+from data.aerial.drivers import http_session
+
+# The drivers reach the network through the process-wide pooled session
+# (drivers/http_session.py). Stubbing module-level `requests` stopped
+# intercepting when they were pooled, and these tests silently began
+# making real network calls - so they patch the session itself.
+_SESSION = http_session.session()
+
 import hashlib
 
 import numpy as np
@@ -188,7 +196,7 @@ def test_post_method_sends_a_json_body_built_from_the_tile(monkeypatch):
         captured["verify"] = kw.get("verify")
         return _Resp()
 
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post", fake_post)
+    monkeypatch.setattr(_SESSION, "post", fake_post)
     d = GeoTiffFileRaster(band_order=("R", "G", "B"), http_method="POST",
                           post_body_keys={"bbox": "bbox", "nomenkla": "tile_id"})
     read = d.read_native(_req(), transport=_Transport(b""))
@@ -216,7 +224,7 @@ def test_a_payload_over_max_bytes_is_refused_rather_than_buffered(monkeypatch):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post",
+    monkeypatch.setattr(_SESSION, "post",
                         lambda url, **kw: _Resp())
     d = GeoTiffFileRaster(band_order=("R", "G", "B"), http_method="POST",
                           post_body_keys={"nomenkla": "tile_id"}, max_bytes=2048)

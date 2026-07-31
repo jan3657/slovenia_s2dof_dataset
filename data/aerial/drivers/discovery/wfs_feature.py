@@ -26,6 +26,8 @@ from urllib.parse import urlencode
 
 import certifi
 import requests
+
+from data.aerial.drivers import http_session
 from rasterio.warp import transform_bounds
 
 from data.aerial.types import SourceTile
@@ -146,7 +148,7 @@ class WfsFeatureDiscovery:
             bbox = tuple(transform_bounds("EPSG:4326", self.srs_name, *aoi_wgs84))
         url = build_getfeature_url(self.endpoint, self.type_names, bbox, self.srs_name,
                                    limit, self.extra_params)
-        resp = requests.get(url, timeout=60, verify=certifi.where())
+        resp = http_session.session().get(url, timeout=60, verify=certifi.where())
         resp.raise_for_status()
         tiles: list[SourceTile] = []
         for feature in resp.json().get("features", []):

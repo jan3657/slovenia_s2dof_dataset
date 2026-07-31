@@ -8,6 +8,8 @@ from datetime import date, datetime, timezone
 
 import certifi
 import requests
+
+from data.aerial.drivers import http_session
 from rasterio.warp import transform_bounds
 
 from data.aerial.acquisition import is_sentinel_datetime, trust_date
@@ -194,7 +196,7 @@ class StacDiscovery:
             body["collections"] = self.collections
         if vintage:
             body["datetime"] = f"{vintage[0]}-01-01T00:00:00Z/{vintage[1]}-12-31T23:59:59Z"
-        resp = requests.post(f"{self.endpoint.rstrip('/')}/search", json=body,
+        resp = http_session.session().post(f"{self.endpoint.rstrip('/')}/search", json=body,
                              timeout=60, verify=certifi.where())
         resp.raise_for_status()
         return [stac_item_to_tile(f, self.source_id, self.product_id, self.asset_key)

@@ -36,7 +36,7 @@
           "width_m": 1027.8
         }
       ],
-      "seconds": 1.56,
+      "seconds": 0.61,
       "synthetic": false,
       "tiles": 36
     },
@@ -75,7 +75,7 @@
           "width_m": 2041.4
         }
       ],
-      "seconds": 0.84,
+      "seconds": 0.93,
       "synthetic": false,
       "tiles": 30
     },
@@ -233,7 +233,7 @@
           "width_m": 2847.0
         }
       ],
-      "seconds": 18.77,
+      "seconds": 19.07,
       "synthetic": false,
       "tiles": 12
     },
@@ -275,7 +275,7 @@
           "width_m": 2250.0
         }
       ],
-      "seconds": 0.51,
+      "seconds": 0.47,
       "synthetic": false,
       "tiles": 22
     },
@@ -319,7 +319,7 @@
           "width_m": 6627.2
         }
       ],
-      "seconds": 2.84,
+      "seconds": 3.6,
       "synthetic": false,
       "tiles": 56
     }
@@ -338,9 +338,9 @@
   },
   "limit": 300,
   "seed": 20260731,
-  "started_utc": "2026-07-31T07:31:36Z",
+  "started_utc": "2026-07-31T07:38:13Z",
   "timings": {
-    "discovery_s": 24.6
+    "discovery_s": 24.8
   },
   "workers": 8
 }

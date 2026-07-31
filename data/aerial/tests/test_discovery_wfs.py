@@ -4,6 +4,14 @@
 """
 from __future__ import annotations
 
+from data.aerial.drivers import http_session
+
+# The drivers reach the network through the process-wide pooled session
+# (drivers/http_session.py). Stubbing module-level `requests` stopped
+# intercepting when they were pooled, and these tests silently began
+# making real network calls - so they patch the session itself.
+_SESSION = http_session.session()
+
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
@@ -124,7 +132,7 @@ def test_search_reprojects_the_wgs84_aoi_into_the_services_own_crs(monkeypatch):
         seen.append(url)
         return _Resp({"features": [FEATURE], "numberMatched": 1})
 
-    monkeypatch.setattr("data.aerial.drivers.discovery.wfs_feature.requests.get", fake_get)
+    monkeypatch.setattr(_SESSION, "get", fake_get)
     d = WfsFeatureDiscovery(endpoint=ENDPOINT, type_names="SI.GURS.DTS:PS_LIST5",
                             source_id="si_dof", product_id="dof050",
                             tile_id_property="NOMENKLA", year_property="LETO_SNEMANJA",
@@ -141,7 +149,7 @@ def test_search_reprojects_the_wgs84_aoi_into_the_services_own_crs(monkeypatch):
 
 
 def test_search_honours_limit(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.wfs_feature.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         lambda url, **kw: _Resp({"features": [FEATURE, FEATURE, FEATURE]}))
     d = WfsFeatureDiscovery(endpoint=ENDPOINT, type_names="t", source_id="s",
                             product_id="p", tile_id_property="NOMENKLA",
@@ -153,7 +161,7 @@ def test_search_honours_limit(monkeypatch):
 def test_search_filters_by_vintage_on_the_survey_year(monkeypatch):
     older = {**FEATURE, "properties": {**FEATURE["properties"],
                                        "NOMENKLA": "D0502", "LETO_SNEMANJA": "2019"}}
-    monkeypatch.setattr("data.aerial.drivers.discovery.wfs_feature.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         lambda url, **kw: _Resp({"features": [FEATURE, older]}))
     d = WfsFeatureDiscovery(endpoint=ENDPOINT, type_names="t", source_id="s",
                             product_id="p", tile_id_property="NOMENKLA",

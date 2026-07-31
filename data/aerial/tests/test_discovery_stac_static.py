@@ -4,6 +4,13 @@
 """
 from __future__ import annotations
 
+from data.aerial.drivers import http_session
+
+# The driver reaches the network through the process-wide pooled session;
+# stubbing module-level `requests` stopped intercepting when it was pooled,
+# and these tests silently began making real network calls.
+_SESSION = http_session.session()
+
 from datetime import date
 
 import pytest
@@ -144,7 +151,7 @@ def test_search_prunes_by_href_prefix_before_fetching_any_collection(monkeypatch
     """The bucket is 1.4M objects. The href prefix filter is the first and
     cheapest bound: it must reject a collection without a network call."""
     fetched: list[str] = []
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory(fetched))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -156,7 +163,7 @@ def test_search_prunes_by_href_prefix_before_fetching_any_collection(monkeypatch
 
 def test_search_prunes_by_collection_bbox_before_fetching_any_item(monkeypatch):
     fetched: list[str] = []
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory(fetched))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -170,7 +177,7 @@ def test_search_prunes_by_collection_bbox_before_fetching_any_item(monkeypatch):
 
 def test_search_maps_items_with_absolute_hrefs_and_the_collection_gsd(monkeypatch):
     fetched: list[str] = []
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory(fetched))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -191,7 +198,7 @@ def test_search_maps_items_with_absolute_hrefs_and_the_collection_gsd(monkeypatc
 
 def test_search_respects_max_collections_as_a_hard_bound(monkeypatch):
     fetched: list[str] = []
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory(fetched))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -201,7 +208,7 @@ def test_search_respects_max_collections_as_a_hard_bound(monkeypatch):
 
 
 def test_search_filters_by_collection_gsd_when_a_maximum_is_set(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -210,7 +217,7 @@ def test_search_filters_by_collection_gsd_when_a_maximum_is_set(monkeypatch):
 
 
 def test_selected_collections_exposes_the_licensor_for_attribution(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -234,7 +241,7 @@ def test_get_driver_returns_a_real_stac_static_driver():
 def test_a_declared_tile_epsg_projects_linz_items_that_carry_none(monkeypatch):
     """No nz-imagery item or asset declares proj:epsg, so without this every
     LINZ tile stays in EPSG:4326 and plan_pool refuses the whole product."""
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -245,7 +252,7 @@ def test_a_declared_tile_epsg_projects_linz_items_that_carry_none(monkeypatch):
 
 
 def test_without_a_declared_tile_epsg_linz_items_stay_in_wgs84(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -259,7 +266,7 @@ def test_the_item_walk_stops_at_max_items_and_says_it_was_truncated(monkeypatch)
     """The item link carries no bbox, so the bbox test costs one HTTP request
     per item and a collection holds ~2,100 of them. An AOI that matches fewer
     items than `limit` asks for used to walk every remaining one."""
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",
@@ -271,7 +278,7 @@ def test_the_item_walk_stops_at_max_items_and_says_it_was_truncated(monkeypatch)
 
 
 def test_an_untruncated_item_walk_reports_that_it_was_not_truncated(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.discovery.stac_static.requests.get",
+    monkeypatch.setattr(_SESSION, "get",
                         _fake_get_factory([]))
     d = StacStaticDiscovery(endpoint=ROOT_URL, source_id="nz_linz",
                             product_id="nz_imagery", asset_key="visual",

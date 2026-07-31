@@ -4,6 +4,14 @@
 """
 from __future__ import annotations
 
+from data.aerial.drivers import http_session
+
+# The drivers reach the network through the process-wide pooled session
+# (drivers/http_session.py). Stubbing module-level `requests` stopped
+# intercepting when they were pooled, and these tests silently began
+# making real network calls - so they patch the session itself.
+_SESSION = http_session.session()
+
 from datetime import date
 
 import numpy as np
@@ -104,7 +112,7 @@ def test_native_checks_post_the_sheet_name_and_expect_three_rgb_bands(monkeypatc
         captured["json"] = kw.get("json")
         return _Resp(_sheet_bytes(hole=False))
 
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post", fake_post)
+    monkeypatch.setattr(_SESSION, "post", fake_post)
     checks, stats, fetch = m._native_checks_for_tile("urban_ljubljana", _tile(), object())
     by = {c.name: c for c in checks}
     assert captured["url"] == m.DOWNLOAD_HREF
@@ -119,7 +127,7 @@ def test_native_checks_post_the_sheet_name_and_expect_three_rgb_bands(monkeypatc
 
 
 def test_a_footprint_hole_lowers_valid_fraction_rather_than_shipping_black(monkeypatch):
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post",
+    monkeypatch.setattr(_SESSION, "post",
                         lambda url, **kw: _Resp(_sheet_bytes(hole=True)))
     _, stats, _ = m._native_checks_for_tile("urban_ljubljana", _tile(), object())
     # The 256 m window straddles the north-west quadrant hole.
@@ -131,7 +139,7 @@ def test_a_window_entirely_inside_the_footprint_hole_is_rejected_not_read_as_bla
     """The whole point of band 4. A crop over the zero region must come back
     with valid.mean() == 0 so MIN_VALID_FRACTION can refuse it downstream -
     the alternative is ingesting the hole as dark ground."""
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post",
+    monkeypatch.setattr(_SESSION, "post",
                         lambda url, **kw: _Resp(_sheet_bytes(hole=True)))
     reader = m.raster_driver()
     from data.aerial.types import NativeRequest
@@ -208,7 +216,7 @@ def test_run_downloads_each_sheet_exactly_once(monkeypatch, tmp_path):
         posts.append(kw["json"]["nomenkla"])
         return _Resp(_sheet_bytes(hole=False))
 
-    monkeypatch.setattr("data.aerial.drivers.raster.geotiff_file.requests.post", fake_post)
+    monkeypatch.setattr(_SESSION, "post", fake_post)
     monkeypatch.setattr(m, "_reachability_check",
                         lambda: CheckResult(name="reachability", status="pass"))
     monkeypatch.setattr(

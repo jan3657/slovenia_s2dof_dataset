@@ -26,6 +26,7 @@ from pathlib import Path
 
 from requests.exceptions import RequestException
 
+from data.aerial.drivers import http_session
 from data.aerial.drivers.discovery.wfs_feature import WfsFeatureDiscovery
 from data.aerial.drivers.raster.geotiff_file import GeoTiffFileRaster
 from data.aerial.drivers.registry import raster_for_route
@@ -197,7 +198,7 @@ def _reachability_check() -> CheckResult:
                                (434750.0, 100000.0, 437000.0, 103000.0), SHEET_CRS, 1,
                                WFS_EXTRA_PARAMS)
     try:
-        resp = requests.get(url, timeout=60, verify=certifi.where())
+        resp = http_session.session().get(url, timeout=60, verify=certifi.where())
         resp.raise_for_status()
         payload = resp.json()
     except (RequestException, ValueError) as exc:
