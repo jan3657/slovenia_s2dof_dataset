@@ -1,0 +1,117 @@
+{
+  "cache": {
+    "bytes_held": 0,
+    "evictions": 0,
+    "hits": 44,
+    "misses": 22,
+    "oversized": 0
+  },
+  "cap_binds": {
+    "admin_region": 0,
+    "provider": 8,
+    "source_tile": 1040,
+    "spatial_cell": 0,
+    "survey": 15
+  },
+  "counts": {
+    "candidates": 242,
+    "dedup_survivors": 242,
+    "fetch_rejected": 10,
+    "fetch_skipped": 0,
+    "fetch_written": 242,
+    "pool_entries": 252,
+    "qc_pass": 189
+  },
+  "dedup": {
+    "geographic": {
+      "groups": 242,
+      "reason_counts": {},
+      "removed": [],
+      "removed_count": 0,
+      "rows": 242,
+      "stage": "geographic",
+      "survivors": 242
+    },
+    "perceptual": {
+      "embeddings_computed": 0,
+      "groups": 242,
+      "pairs_compared": 2,
+      "reason_counts": {},
+      "removed": [],
+      "removed_count": 0,
+      "rows": 242,
+      "stage": "perceptual",
+      "survivors": 242
+    },
+    "survivors": 242,
+    "total_removed": 0
+  },
+  "dedup_gaps": [
+    "the sample the thresholds are calibrated on is SMALL and geographically CLUSTERED: the 162 unique crops of the first live smoke run, drawn from a handful of surveys in 8 CRSs. It is enough to bound the negative class - 13,041 labelled pairs - but it is not a national or continental sample, and nothing here has been re-checked at pilot scale (tens of thousands of crops). Both constants should be re-measured on the pilot pool, where the negative population is roughly 4 orders of magnitude larger and its left tail will move down.",
+    "the smoke sample contains NO OBSERVED DUPLICATE. Labelled geometrically, not one of its 13,041 pairs covers the same ground from two sources or two vintages with distinct pixels, so the positive class had to be CONSTRUCTED: 1,620 pairs made by re-delivering each real crop through JPEG q75/q50/q30/ q10, +4 and +12 DN, 1/4/16 px lattice shift and a 2x resample round trip. That models a re-delivery, not a re-flight. The case stage 2 actually exists for - one aerial frame two programmes both flew, with different sun angle, different processing and a different season - is UNMEASURED on real data and will only appear once the pilot pool spans overlapping national programmes.",
+    "the embedding does not separate the two classes; on real crops it INVERTS them. Measured over real orthophotos, re-deliveries floor at cosine 0.3496 while the MEDIAN labelled non-duplicate pair scores 0.9160 and the maximum reaches 0.9952. No cosine threshold admits every duplicate and rejects every distinct pair, and none even orders the classes. pHash does separate them - 16 bits or more on every one of the 13,041 real non-duplicate pairs - which is why it is the primary gate and the cosine test is only ever a second opinion behind it. The synthetic populations show the milder version of the same fault: duplicates floor at 0.865 while distinct near-uniform cover reaches 0.9999.",
+    "behind the pHash pre-filter the negative population is EMPTY in measurement: none of the 13,041 real non-duplicate pairs survives a distance of 6 - the closest is 16 bits - so EMBED_COSINE_THRESHOLD has no measured false pairs to be calibrated against. Its measured discriminating power is nil: at 0.30 it still admits 97.9% of real non-duplicate pairs, and at the old 0.80 it admitted 85.5% of them while VETOING two real duplicates that pHash caught at 0 bits. It is a bound against a gross embedding mismatch, not a demonstrated discriminator.",
+    "EMBED_COSINE_THRESHOLD is not PROVABLY safe even at 0.30. The default embedding's colour histogram migrates bins under a radiometric offset, so for near-uniform cover the cosine between a crop and its own re-delivery is not bounded away from zero: the measured floor of 0.3496 came from a single crop with luma sigma 2.6, and a flatter crop under a larger offset would go lower. Any threshold above 0 can therefore veto a real duplicate. The fix is a shift-robust descriptor, not a different number.",
+    "the pHash classes TOUCH at their extremes on real data - there is no gap, only distance from both tails. The worst real re-delivery is 16 bits (JPEG q10 of a near-featureless crop) and the closest real non-duplicate pair is also 16 bits. PHASH_MAX_DISTANCE = 6 is defensible because it sits 10 bits below the negative floor and 1.5x above the positive p99, NOT because a threshold exists that is simultaneously perfect on both classes. The 20-bit gap the synthetic derivation reported does not exist on real orthophotos.",
+    "pHash is a global low-frequency signature: it will not match a duplicate that has been rotated, mirrored or re-cropped to a different footprint. Wave A only ever compares crops cut to the same 1024 m footprint on a north-up lattice, so this is not a live failure mode, but it does mean this stage is not a general near-duplicate detector.",
+    "the pre-filter degrades to all-pairs WITHIN one bucket. If thousands of crops share a 16-bit band value - a pathological pool of near-identical featureless frames - that bucket costs O(k^2) distance evaluations. Measured on 5,000 crops of distinct ground the whole stage compares well under 1% of all pairs, but the bound is a distribution property, not a guarantee."
+  ],
+  "fetch_rejections": {
+    "valid_fraction_below_minimum": 10
+  },
+  "pool_refusals": [
+    {
+      "product_id": "naip_visualization",
+      "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "naip_analytic",
+      "reason": "not_release_ready: route s3_cog: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "naip_source",
+      "reason": "not_release_ready: route s3_geotiff: verification is pending and can never be probed",
+      "source_id": "us_naip"
+    },
+    {
+      "product_id": "dof050",
+      "reason": "admin_region_unresolved: 6 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+      "source_id": "si_dof"
+    },
+    {
+      "product_id": "bmaporthofoto30cm",
+      "reason": "not_release_ready: route wmts_z19: verification is pending and can never be probed",
+      "source_id": "at_basemap"
+    },
+    {
+      "product_id": "nz_imagery",
+      "reason": "admin_region_unresolved: 14 crop(s) had no sub-national administrative unit; a country-level value would cap this block at 20% of its target (design \u00a77.2), so they are refused",
+      "source_id": "nz_linz"
+    }
+  ],
+  "qc_gaps": [
+    "watermarks / labels / overlays (parent \u00a79): no reliable detector after three failed attempts; unresolved. It is a route-and-level property measured by data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. Wave A uses only unrendered native routes, where the failure mode does not arise. No QC check depends on it.",
+    "orthorectification errors (parent \u00a79): only the georeferencing SHORTFALL is measured - ground the crop asked for that the source did not deliver. A route that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a superset, and that excess is invisible to this check by design; measured on real crops it runs to 68 m for nl_pdok. So a source whose transform is internally consistent but globally WRONG - every tile shifted the same way - is not detected here, only at probe time. Building lean and mosaic smear require a reference image and are not detected at all.",
+    "false colour over unvegetated ground: check_false_colour separates CIR from RGB by the red/green correlation, which collapses only where near-infrared disagrees with visible red - i.e. over vegetation. Measured: mixing NIR towards the visible band lifts the correlation past the 0.30 threshold at a 30% mix, so a wholly built-up or bare-rock CIR crop is NOT detected. Band order is asserted at probe time (probe.checks.check_pixel_semantics), which is where this failure is actually caught.",
+    "strong colour failure vs vivid natural colour: the colour-cast populations overlap (worst legitimate scene 0.34, worst failure 0.54, no gap). The threshold is a judgement placed at the geometric midpoint, so a crop just either side of 0.45 may be misjudged in either direction. The other two colour-failure signatures - a constant band and a clipped band - do separate cleanly and are what the check mainly rests on.",
+    "a frame edge filled entirely by one uniform surface (calm water, unbroken snow) quantises to constant 8-bit lines and reads as a burned-in border. Four consecutive full-width constant lines are required, which makes this rare, but it is a false-positive direction, not a false-negative one.",
+    "featureless near-white ground counts as cloud. check_cloud fires on bright + neutral + textureless, and an unbroken snowfield, a large white roof or fresh concrete satisfies all three. Measured boundary: less than ~6 DN of local variation. Snow with real terrain texture (10 DN) is not affected, and parent \u00a78's labelled snow imagery therefore survives, but a single crop cannot distinguish a featureless snowfield from cloud and this over-rejects it.",
+    "haze is not separable from flat overcast light. Both lift the black point and crush contrast - that is the same optical effect - so the check only fires on the heavy end (measured contrast 42 DN) and admits the light end (64 DN). Correspondingly, snow below ~190 DN median luma with crushed contrast is rejected as haze. Both are deliberate, and both are contrast-continuum judgements rather than class separations.",
+    "mosaic seams are detected only when axis-aligned, spanning the whole crop, and stepping by roughly 20 DN or more. Measured at 1024 px: a 25 DN seam registers a 20 DN half-frame shift and is caught; a 10 DN seam registers 6 DN and is missed. The floor is set by the tonal asymmetry between two halves of real content, ~5 DN. A diagonal seam is not detected at all. In the other direction, a genuine land-cover boundary that splits the crop into two large regions of different tone is INDISTINGUISHABLE from a seam by tone alone and would be rejected. That was expected to bite the NAIP block, whose section-line field boundaries are axis-aligned; measured on 162 real crops it does not - the seam count is 0 on every one of them, all 74 NAIP crops included. The check therefore has NO measured positive on real imagery, so its sensitivity is still known only from synthetic seams.",
+    "severe compression is detected only where the JPEG 8-pixel grid survives into the delivered crop. Measured on a q10 frame: undownsampled 13.7 (caught), downsampled 2x 2.49 (borderline), 0.75x 1.65 and 0.6x 1.29 (both invisible). Since almost every Wave A route downsamples from finer native GSD to 1.0 m, this check will usually not fire in production even on a badly compressed source. Compression is properly a ROUTE property, established by probe.checks.check_overview_fidelity's PSNR classification; this check is a per-crop backstop for the aligned case, not the primary guard.",
+    "sharpening halos (parent \u00a79): NOT REJECTED, only measured. halo_ratio is reported per crop and nothing is refused on it. Measured on 162 real crops from six sources (first live run, 2026-07-30) the statistic is unimodal and continuous - min 0.025, p5 0.304, median 0.540, p95 0.639, max 0.661 - and correlates +0.665 with mean_gradient: it ranks scene CONTENT, not provider processing. The retired 0.45 threshold rejected 83% of real orthophoto imagery, including 16/16 es_pnoa and 33/34 si_dof; opened by eye the highest-scoring crops are dense town centres with no visible ringing and the lowest are woodland. The control settles it: unsharp-masking real crops moves halo_ratio by at most +0.158, against a between-scene spread of 0.636 on untouched imagery, so a featureless crop sharpened x2.5 measures 0.070 while an untouched town measures 0.661. No threshold on this statistic can separate sharpened from unsharpened real orthophotography, and provider sharpening is in any case normal delivery rather than the artefact parent \u00a79 means. A detector would have to normalise the overshoot against the scene's own gradient distribution; none has been built, and there is no real positive in the pool to calibrate one against."
+  ],
+  "qc_rejections": {
+    "missing_pixels": 6,
+    "orthorectification_error": 48,
+    "source_border": 7
+  },
+  "shortfalls": {
+    "eu_rest": 98,
+    "naip": 85,
+    "si_neighbours": 21,
+    "southern": 54
+  }
+}
