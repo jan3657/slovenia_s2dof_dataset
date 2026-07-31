@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import threading
+import time
 from datetime import date
 
 import numpy as np
@@ -398,6 +399,55 @@ def test_fetch_pool_returns_outcomes_in_crop_id_order(tmp_path):
                         out_root=tmp_path / "corpus", workers=4)
     ids = [o.crop_id for o in report.outcomes]
     assert ids == sorted(ids)
+
+
+def test_no_host_exceeds_its_limit_while_hosts_run_concurrently(tmp_path):
+    """Eight per host, all hosts at once - the Phase 0 knee is per endpoint.
+
+    Records enter/exit around every read and asserts two things at once: no
+    host ever exceeds `workers` in flight, and at least two hosts are in
+    flight at the same moment. The second half is what fails on the old
+    global-cap code, where one `ThreadPoolExecutor(max_workers=workers)`
+    serialised every host behind a single shared pool.
+
+    The fake raster raises after recording its window rather than returning a
+    real `NativeRead`: `fetch_crop` treats any read failure as an ordinary
+    rejection (`read_failed`), so the pool still runs every group to
+    completion without needing pixel data this test does not care about.
+    """
+    from data.aerial.corpus.fetch import fetch_pool, host_of
+
+    live: dict[str, int] = {}
+    peak: dict[str, int] = {}
+    hosts_together = [0]
+    lock = threading.Lock()
+
+    class _Raster:
+        def __init__(self, host):
+            self.host = host
+
+        def read_native(self, req, *, transport):
+            with lock:
+                live[self.host] = live.get(self.host, 0) + 1
+                peak[self.host] = max(peak.get(self.host, 0), live[self.host])
+                hosts_together[0] = max(hosts_together[0],
+                                        sum(1 for v in live.values() if v > 0))
+            time.sleep(0.02)
+            with lock:
+                live[self.host] -= 1
+            raise RuntimeError("fake host - no real read")
+
+    entries = []
+    for h in ("a.example", "b.example", "c.example"):
+        for i in range(12):
+            e = _entry(href=f"https://{h}/x/{i}.tif", tile_id=f"{h}-{i}")
+            entries.append(dataclasses.replace(e, crop_id=f"{h}-{i}"))
+
+    fetch_pool(entries, driver_for=lambda e: (_Raster(host_of(e)), _LocalTransport()),
+               out_root=tmp_path, workers=4)
+
+    assert max(peak.values()) <= 4, f"a host exceeded its limit: {peak}"
+    assert hosts_together[0] >= 2, "hosts were serialised; the cap is still global"
 
 
 def test_registry_driver_factory_builds_the_routes_declared_drivers():

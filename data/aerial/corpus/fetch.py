@@ -441,8 +441,21 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
 
 # ── pool driver ───────────────────────────────────────────────────────────────
 # 8 is the measured concurrency knee for OGC routes (Phase 0 throughput
-# probes); more connections queue at the server rather than moving more bytes.
+# spike) - and it is a property of ONE ENDPOINT, not of the run. Applying it
+# globally left seven sources idle while one was served. It is now the
+# PER-HOST limit; `max_in_flight` bounds the total.
 DEFAULT_WORKERS = 8
+
+
+def host_of(entry) -> str:
+    """The URL authority a fetch will actually contact.
+
+    Two products served by one agency share a limit, which is the point: the
+    politeness budget belongs to the endpoint, not to our source ids.
+    """
+    from urllib.parse import urlsplit
+
+    return urlsplit(getattr(entry, "href", "") or "").netloc or entry.source_id
 
 
 @dataclass(frozen=True)
@@ -495,6 +508,7 @@ def registry_driver_factory(registry, **driver_kwargs):
 
 def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                workers: int = DEFAULT_WORKERS,
+               max_in_flight: int | None = None,
                tile_cache: NativeReadCache | None = None,
                max_cache_bytes: int = DEFAULT_CACHE_BYTES,
                discard_after_group: bool = True) -> FetchReport:
@@ -521,6 +535,16 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     Resumability is carried entirely by the per-crop sidecars, so this needs
     no shared mutable state beyond the cache and an interrupted run is
     restarted by calling it again with the same entries.
+
+    `workers` is now a PER-HOST limit, not a global one: eight independent
+    public map servers each get their own `workers`-deep semaphore, so one
+    slow or throttled host no longer holds the other seven idle behind a
+    single shared cap. `max_in_flight` bounds how many groups run at once
+    across ALL hosts combined (default: `workers` times the number of hosts
+    actually present, i.e. no tighter than letting every host run at its own
+    limit simultaneously). With a single host - every existing caller and
+    test - "N per host" and "N globally" are the same number, so behaviour is
+    unchanged.
     """
     import threading
     from collections import Counter
@@ -543,25 +567,46 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         outstanding.update(entry_tile_keys(group[0]))
     counter_lock = threading.Lock()
 
+    # One semaphore per host, built lazily: it is the only thing standing
+    # between "eight independent agencies" and "one shared queue that treats
+    # them as if they were the same server".
+    sems: dict[str, threading.Semaphore] = {}
+    sems_lock = threading.Lock()
+
+    def semaphore_for(host: str) -> threading.Semaphore:
+        with sems_lock:
+            sem = sems.get(host)
+            if sem is None:
+                sem = sems[host] = threading.Semaphore(max(1, workers))
+            return sem
+
     def one_group(item) -> list[FetchOutcome]:
         key, group = item
         # One driver pair per group, not per crop: a rasterio handle and an
         # HTTP session are not safe to share across threads, but a group runs
-        # entirely in one thread.
-        raster, transport = driver_for(group[0])
-        try:
-            return [fetch_crop(entry, raster=raster, transport=transport,
-                               out_root=out_root, tile_cache=tile_cache)
-                    for entry in group]
-        finally:
-            if discard_after_group:
-                with counter_lock:
-                    for tile_key in entry_tile_keys(group[0]):
-                        outstanding[tile_key] -= 1
-                        if outstanding[tile_key] <= 0:
-                            tile_cache.discard(tile_key)
+        # entirely in one thread. The semaphore covers driver construction
+        # too - opening the HTTP session is already contact with the host,
+        # not just the reads that follow it.
+        with semaphore_for(host_of(group[0])):
+            raster, transport = driver_for(group[0])
+            try:
+                return [fetch_crop(entry, raster=raster, transport=transport,
+                                   out_root=out_root, tile_cache=tile_cache)
+                        for entry in group]
+            finally:
+                if discard_after_group:
+                    with counter_lock:
+                        for tile_key in entry_tile_keys(group[0]):
+                            outstanding[tile_key] -= 1
+                            if outstanding[tile_key] <= 0:
+                                tile_cache.discard(tile_key)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    hosts = {host_of(group[0]) for _, group in ordered}
+    if max_in_flight is None:
+        max_in_flight = max(1, workers) * max(1, len(hosts))
+    threads = max(1, min(max_in_flight, len(ordered)))
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
         outcomes = [o for chunk in pool.map(one_group, ordered) for o in chunk]
 
     outcomes.sort(key=lambda o: o.crop_id)
