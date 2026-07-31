@@ -118,7 +118,10 @@ def _scene(crop_id):
                       top1_family="agriculture", top1_posterior=0.8,
                       posterior=(("agriculture", 0.8), ("forest", 0.1)),
                       secondary_families=("forest",), model_id=MODEL_ID,
-                      table_version=TABLE.version)
+                      table_version=TABLE.version,
+                      admissible_families=("agriculture", "forest"),
+                      encoder_top1_family="agriculture",
+                      encoder_top1_posterior=0.8)
 
 
 @pytest.fixture()

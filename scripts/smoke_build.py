@@ -505,8 +505,18 @@ def cover_labels(candidates, report: dict) -> dict:
 
 # --- stage 4: scene labels --------------------------------------------------
 def scene_labels(candidates, cover, out_root: Path, report: dict):
-    """RemoteCLIP ViT-B-32 zero-shot over the ten scene families, vetoed by
-    WorldCover. Downloads the ungated checkpoint from HuggingFace.
+    """RemoteCLIP zero-shot over the ten scene families, LED by WorldCover:
+    the measured cover proportions decide which families a crop may belong to
+    and the encoder chooses among those. Downloads the ungated checkpoint from
+    HuggingFace.
+
+    The report separates the two sources on purpose. `families` is what the
+    rule decided; `encoder_families` is what the encoder alone would have said
+    over all ten; `encoder_agreement` is how often they coincide. The 2026-07-31
+    run, which ran the encoder alone and let WorldCover only veto it, put 59 of
+    189 crops in `transport` (5% share) and 0 in `agriculture` (22% share) and
+    nothing in the report showed that anything was wrong. A run that now
+    reports 100% agreement, or 0%, is reporting a broken pipeline.
 
     Every model id this stage reports comes off the load receipt, so the
     report can only name a checkpoint that was read, verified and applied.
@@ -536,17 +546,29 @@ def scene_labels(candidates, cover, out_root: Path, report: dict):
         labels[c.crop_id] = scene_label(
             c.crop_id, family_posterior(emb, text), cover[c.crop_id], table,
             model_id=clip.model_id)
+    agree = sum(1 for v in labels.values() if v.encoder_agrees)
     report["scene"] = {
         "labelled": len(labels), "seconds": round(time.monotonic() - t0, 1),
         "load_seconds": load_seconds,
         "model_id": clip.model_id,
+        "arch": clip.arch,
+        "table_version": table.version,
         "checkpoint_sha256": clip.checkpoint_sha256,
         "tensors_loaded": clip.tensors_loaded,
         "parameters_loaded": clip.parameters_loaded,
         "disputed": sum(1 for v in labels.values() if v.disputed),
         "dispute_reasons": _counter(
             v.dispute_reason.split(":")[0] for v in labels.values() if v.disputed),
-        "families": _counter(v.top1_family for v in labels.values()),
+        # the rule's answer, the encoder's own answer, and how often they
+        # differ - design D5's two sources, still both measured
+        "families": _counter(v.primary_family or "family_disputed"
+                             for v in labels.values()),
+        "encoder_families": _counter(v.encoder_top1_family
+                                     for v in labels.values()),
+        "encoder_agreement": round(agree / len(labels), 4) if labels else None,
+        # how much room the measured cover actually left the encoder
+        "admissible_set_size": _counter(len(v.admissible_families)
+                                        for v in labels.values()),
     }
     return labels, table
 

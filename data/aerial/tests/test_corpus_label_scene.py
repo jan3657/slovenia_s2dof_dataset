@@ -1,10 +1,17 @@
 """The scene-family table and the two-source agreement rule (design D5).
 
-Parent §7: RemoteCLIP is NOT ground truth. Its argmax becomes the primary
-family only where ESA WorldCover's measured proportions do not contradict it.
-The predicates that do the contradicting are DATA, in `scene_families.yaml`,
-so that they can be audited and changed without touching Python - the tests
-below load them from the file and prove a changed file changes the table.
+Parent §7: RemoteCLIP is NOT ground truth. MEASURED ESA WorldCover cover
+decides WHICH families a crop may belong to; the encoder only chooses among
+them. The predicates that draw that admissible set are DATA, in
+`scene_families.yaml`, so that they can be audited and changed without touching
+Python - the tests below load them from the file and prove a changed file
+changes the table.
+
+The ordering above is the 2026-07-31 correction. D5 originally took the
+encoder's argmax and let WorldCover only VETO it, and a veto can refuse a wrong
+label but can never produce the right one: measured against 100 hand-labelled
+crops that rule scored 23.0% accuracy and assigned `agriculture` to 0 of 16
+crops that are agriculture. See `test_corpus_scene_truth.py`.
 
 No test here touches the network, and none downloads a model: posteriors and
 embeddings are synthesised, and the checkpoint-loading tests stub the
@@ -168,8 +175,13 @@ def test_a_duplicate_family_id_is_refused(tmp_path):
 
 def test_the_table_version_is_recorded_for_provenance():
     """Every SceneLabel records which table produced it, so a re-labelled
-    corpus can be told from an original one."""
-    assert load_family_table().version == "scene_families_v1"
+    corpus can be told from an original one.
+
+    v2 is the same numbers as v1 with a different ROLE: the predicates draw
+    the admissible set rather than veto an argmax, so a label stamped v1 was
+    produced by a rule that no longer exists.
+    """
+    assert load_family_table().version == "scene_families_v2"
 
 
 # --- posterior and agreement -------------------------------------------
@@ -177,8 +189,8 @@ import numpy as np
 
 from data.aerial.corpus.label_cover import CoverLabel
 from data.aerial.corpus.label_scene import (
-    REMOTECLIP_FILES, REMOTECLIP_REPO, SceneLabel, consistency_reasons,
-    family_posterior, model_id, scene_label,
+    REMOTECLIP_FILES, REMOTECLIP_REPO, SceneLabel, admissible_families,
+    consistency_reasons, family_posterior, model_id, scene_label,
 )
 
 TABLE = load_family_table()
@@ -220,52 +232,132 @@ def test_agreeing_sources_give_a_primary_family():
     assert label.primary_family == "forest"
     assert label.disputed is False
     assert label.dispute_reason is None
-    assert label.secondary_families == ("agriculture",)
+    assert label.encoder_top1_family == "forest"
+    assert label.encoder_agrees is True
 
 
-def test_worldcover_vetoes_a_contradicted_argmax():
+def test_admissible_families_are_exactly_those_no_predicate_contradicts():
+    """The admissible set is a statement about MEASURED cover only. Nothing
+    the encoder says can add a family to it or remove one from it."""
+    cover = _cover({"tree_cover": 0.95, "built_up": 0.05})
+    assert admissible_families(cover, TABLE) == ("forest", "rural_village")
+    for fid in admissible_families(cover, TABLE):
+        assert consistency_reasons(TABLE.spec(fid), cover, TABLE) == ()
+
+
+def test_measured_cover_leads_and_the_encoder_only_refines():
     """RemoteCLIP is confident about dense urban over a crop WorldCover
-    measures as 95% tree cover. Parent §7 says RemoteCLIP is not ground
-    truth, so the crop is disputed, not urban."""
+    MEASURES as 95% tree cover. The old rule disputed the crop and shipped no
+    label at all; measured cover admits forest and rural_village, the encoder
+    prefers forest among those, so the crop is forest.
+
+    This is the whole correction: a veto can refuse a wrong label, it can
+    never produce the right one.
+    """
     label = scene_label("c2", _posterior(dense_urban=0.9, forest=0.05),
                         _cover({"tree_cover": 0.95, "built_up": 0.05}), TABLE,
                         model_id=model_id("ViT-B-32"))
-    assert label.primary_family is None
-    assert label.disputed is True
-    assert label.dispute_reason.startswith("worldcover_inconsistent:")
-    assert "built" in label.dispute_reason
+    assert label.primary_family == "forest"
+    assert label.disputed is False
+    assert label.admissible_families == ("forest", "rural_village")
 
 
-def test_a_disputed_crop_keeps_its_secondary_labels():
-    label = scene_label("c3", _posterior(dense_urban=0.6, forest=0.3),
+def test_the_encoder_argmax_is_recorded_even_when_cover_overrules_it():
+    """The two-source agreement D5 asked for is still MEASURED - it just no
+    longer destroys the label. Every crop carries what the encoder alone
+    would have said, so the disagreement rate stays reportable."""
+    label = scene_label("c2b", _posterior(dense_urban=0.9, forest=0.05),
                         _cover({"tree_cover": 0.95, "built_up": 0.05}), TABLE,
                         model_id=model_id("ViT-B-32"))
-    assert label.disputed is True
-    assert "forest" in label.secondary_families
+    assert label.encoder_top1_family == "dense_urban"
+    assert label.encoder_top1_posterior == pytest.approx(0.9)
+    assert label.encoder_agrees is False
+    # the unrestricted ten-family posterior is kept whole for audit
+    assert dict(label.posterior)["dense_urban"] == pytest.approx(0.9)
 
 
-def test_a_low_confidence_argmax_is_disputed():
+def test_secondary_families_are_cover_admissible_too():
+    """A secondary label WorldCover contradicts is not a weaker claim, it is
+    a wrong one."""
+    label = scene_label("c3", _posterior(dense_urban=0.6, forest=0.3,
+                                         rural_village=0.1),
+                        _cover({"tree_cover": 0.95, "built_up": 0.05}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.primary_family == "forest"
+    assert label.secondary_families == ("rural_village",)
+    assert "dense_urban" not in label.secondary_families
+
+
+def test_a_crop_cover_admits_only_one_family_is_labelled_from_cover_alone():
+    """90% tree cover over bare ground admits forest and nothing else. There
+    is no choice left for the encoder to be confident about, so its
+    confidence is not consulted - a crop that is 90% forest is forest."""
     label = scene_label("c4", _posterior(forest=0.15, agriculture=0.14),
-                        _cover({"tree_cover": 0.9}), TABLE,
-                        model_id=model_id("ViT-B-32"))
-    assert label.disputed is True
-    assert label.dispute_reason.startswith("low_confidence:")
+                        _cover({"tree_cover": 0.9, "bare_sparse_vegetation": 0.1}),
+                        TABLE, model_id=model_id("ViT-B-32"))
+    assert label.admissible_families == ("forest",)
+    assert label.primary_family == "forest"
+    assert label.disputed is False
+    assert label.top1_posterior == pytest.approx(1.0)
 
 
-def test_a_narrow_margin_is_disputed():
-    label = scene_label("c5", _posterior(forest=0.40, agriculture=0.38),
-                        _cover({"tree_cover": 0.9}), TABLE,
+def test_a_narrow_margin_within_the_admissible_set_is_disputed():
+    """Where cover leaves a real choice, the encoder still has to make it
+    decisively. `built=0.10` over 90% tree cover admits forest,
+    rural_village and transport."""
+    label = scene_label("c5", _posterior(forest=0.40, rural_village=0.38),
+                        _cover({"tree_cover": 0.9, "built_up": 0.1}), TABLE,
                         model_id=model_id("ViT-B-32"))
+    assert label.admissible_families == ("forest", "rural_village", "transport")
     assert label.disputed is True
     assert label.dispute_reason.startswith("low_margin:")
 
 
+def test_a_low_confidence_choice_within_the_admissible_set_is_disputed():
+    """The 0.20 floor is unchanged in value; it is now read on the posterior
+    RENORMALISED over the admissible set, because that is the choice actually
+    being made. Since the renormalised top-1 is at least 1/k, the floor can
+    only bind where cover admits six or more families - as this half-built,
+    half-barren, part-flooded crop does."""
+    label = scene_label(
+        "c5b",
+        _posterior(suburban=0.16, dense_urban=0.15, industrial=0.14,
+                   transport=0.14, water=0.14, mountain=0.14, construction=0.13),
+        _cover({"built_up": 0.50, "bare_sparse_vegetation": 0.25,
+                "permanent_water": 0.15, "grassland": 0.10}), TABLE,
+        model_id=model_id("ViT-B-32"))
+    assert len(label.admissible_families) == 7
+    assert label.disputed is True
+    assert label.dispute_reason.startswith("low_confidence:")
+
+
+def test_a_cover_that_admits_no_family_disputes_the_crop():
+    """Nothing measured supports any family. The old rule would have shipped
+    the encoder's argmax wherever its single predicate happened to hold; this
+    one refuses, and says which source refused."""
+    label = scene_label("c5c", _posterior(forest=0.9),
+                        _cover({"tree_cover": 0.40, "grassland": 0.42,
+                                "permanent_water": 0.10,
+                                "bare_sparse_vegetation": 0.04,
+                                "built_up": 0.04}), TABLE,
+                        model_id=model_id("ViT-B-32"))
+    assert label.admissible_families == ()
+    assert label.primary_family is None
+    assert label.disputed is True
+    assert label.dispute_reason == "cover_admits_nothing"
+    assert label.encoder_top1_family == "forest"
+
+
 def test_an_unusable_cover_label_disputes_the_crop():
+    """Cover leads, so a crop whose cover window is incomplete has no leader
+    at all. It is never labelled from the encoder alone."""
     label = scene_label("c6", _posterior(forest=0.9),
                         _cover({"tree_cover": 0.9}, usable=False), TABLE,
                         model_id=model_id("ViT-B-32"))
     assert label.disputed is True
     assert label.dispute_reason == "cover_incomplete"
+    assert label.admissible_families == ()
+    assert label.primary_family is None
 
 
 def test_consistency_reasons_report_the_measured_value():
@@ -297,7 +389,7 @@ def test_scene_label_records_the_model_and_table_version():
                         model_id=model_id("ViT-B-32"))
     assert isinstance(label, SceneLabel)
     assert label.model_id == "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
-    assert label.table_version == "scene_families_v1"
+    assert label.table_version == "scene_families_v2"
 
 
 def test_the_checkpoint_names_are_the_ones_the_repository_publishes():
@@ -344,14 +436,15 @@ def test_a_missing_checkpoint_raises_instead_of_a_random_model(tmp_path):
     """The whole point. `load_remoteclip` must never hand back a backbone it
     did not put the RemoteCLIP weights into."""
     with pytest.raises(RemoteCLIPLoadError, match="does not exist"):
-        load_remoteclip(tmp_path / "nowhere" / "RemoteCLIP-ViT-B-32.pt")
+        load_remoteclip(tmp_path / "nowhere" / "RemoteCLIP-ViT-B-32.pt",
+                        arch="ViT-B-32")
 
 
 def test_an_unreadable_checkpoint_raises(tmp_path):
     bad = tmp_path / "RemoteCLIP-ViT-B-32.pt"
     bad.write_bytes(b"not a torch archive, just bytes")
     with pytest.raises(RemoteCLIPLoadError):
-        load_remoteclip(bad)
+        load_remoteclip(bad, arch="ViT-B-32")
 
 
 def test_a_checkpoint_holding_no_tensors_raises(tmp_path):
@@ -410,20 +503,34 @@ def test_a_file_wearing_the_published_name_with_the_wrong_bytes_raises(tmp_path)
 
 
 def test_the_pinned_digest_is_the_huggingface_lfs_blob_id():
-    """HuggingFace names an LFS blob after its sha256, so the pin below is
-    HuggingFace's own statement about the file, not ours. Read off
-    `models--chendelong--RemoteCLIP/blobs/` on 2026-07-31."""
+    """HuggingFace names an LFS blob after its sha256, so the pins below are
+    HuggingFace's own statement about the files, not ours. Read off
+    `models--chendelong--RemoteCLIP/blobs/` on 2026-07-31 and re-checked with
+    `sha256sum` against the blob contents."""
     assert REMOTECLIP_SHA256["ViT-B-32"] == (
         "60014e395d930a3f2963d1d89c8522bf4ad56775571e4356e866864789af85c4")
+    assert REMOTECLIP_SHA256["ViT-L-14"] == (
+        "fcc2a7e21e171f4ffcb7a9c0206b8b74ac0c9eb83c67b576958b7a4ed6c8cecb")
+
+
+def test_the_default_architecture_is_the_one_that_was_measured():
+    """ViT-B/32 scored 23.0% against the hand labels and never assigned
+    `agriculture`; ViT-L/14 scores 45.0% on the same argmax and 57.0% under
+    the cover-led rule. The default must be the measured one, or the
+    measurement describes a model the pipeline does not run."""
+    from data.aerial.corpus.label_scene import DEFAULT_ARCH
+
+    assert DEFAULT_ARCH == "ViT-L-14"
+    assert model_id() == "chendelong/RemoteCLIP:RemoteCLIP-ViT-L-14.pt"
 
 
 # --- integration: the real weights (no network; local cache only) ----------
-def _cached_checkpoint():
+def _cached_checkpoint(arch="ViT-B-32"):
     try:
         from huggingface_hub import try_to_load_from_cache
     except ImportError:                            # pragma: no cover
         return None
-    hit = try_to_load_from_cache(REMOTECLIP_REPO, REMOTECLIP_FILES["ViT-B-32"])
+    hit = try_to_load_from_cache(REMOTECLIP_REPO, REMOTECLIP_FILES[arch])
     return Path(hit) if isinstance(hit, str) else None
 
 
@@ -431,15 +538,32 @@ needs_real_checkpoint = pytest.mark.skipif(
     _cached_checkpoint() is None,
     reason="run `python -m data.aerial.corpus.label_scene --download` first")
 
+needs_default_checkpoint = pytest.mark.skipif(
+    _cached_checkpoint("ViT-L-14") is None,
+    reason="run `python -m data.aerial.corpus.label_scene --download "
+           "--arch ViT-L-14` first")
+
 
 @needs_real_checkpoint
 def test_the_real_checkpoint_loads_and_proves_it():
-    loaded = load_remoteclip(_cached_checkpoint())
+    loaded = load_remoteclip(_cached_checkpoint(), arch="ViT-B-32")
     assert isinstance(loaded, LoadedRemoteCLIP)
     assert loaded.model_id == "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
     assert loaded.checkpoint_sha256 == REMOTECLIP_SHA256["ViT-B-32"]
     assert loaded.tensors_loaded == 302
     assert loaded.parameters_loaded > 100_000_000
+
+
+@needs_default_checkpoint
+def test_the_default_checkpoint_loads_and_proves_it():
+    """The arch the pipeline actually runs. 446 tensors and 428 M parameters
+    against ViT-B/32's 302 and 151 M - measured, and the reason the 50k run's
+    labelling stage costs about 2.5x what it did."""
+    loaded = load_remoteclip(_cached_checkpoint("ViT-L-14"))
+    assert loaded.model_id == "chendelong/RemoteCLIP:RemoteCLIP-ViT-L-14.pt"
+    assert loaded.checkpoint_sha256 == REMOTECLIP_SHA256["ViT-L-14"]
+    assert loaded.tensors_loaded == 446
+    assert loaded.parameters_loaded > 400_000_000
 
 
 @needs_real_checkpoint
@@ -456,5 +580,5 @@ def test_the_real_load_does_not_import_transformers():
     for name in [n for n in sys.modules
                  if n == "open_clip" or n.startswith("open_clip.")]:
         del sys.modules[name]
-    load_remoteclip(_cached_checkpoint())
+    load_remoteclip(_cached_checkpoint(), arch="ViT-B-32")
     assert "transformers" not in sys.modules

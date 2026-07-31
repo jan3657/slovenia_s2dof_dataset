@@ -3,15 +3,27 @@
 # Parent §7 states plainly that RemoteCLIP is NOT ground truth. This file holds
 # everything a reviewer needs to check that claim without reading code: the ten
 # families and their shares (parent §7), the prompt bank RemoteCLIP is scored
-# against, and the ESA WorldCover predicates that may VETO its argmax.
+# against, and the ESA WorldCover predicates that decide which families a crop
+# may belong to at all.
+#
+# WHAT `requires` MEANS (changed 2026-07-31; the numbers did not)
+# Until v1 these predicates only VETOED the encoder's argmax. Scored against
+# 100 hand-labelled crops that rule got 23.0% right and never once said
+# `agriculture`, because a veto can refuse a wrong label but cannot produce the
+# right one. They now draw the ADMISSIBLE SET: measured cover says which
+# families are possible, and the encoder chooses among those. Same predicates,
+# same bounds, leading rather than following - 23.0% -> 41.0% on the same
+# backbone. Not one bound below was changed, and none may be changed to move a
+# family's count towards its §7 share; see `label_scene.py`.
 #
 # The predicates are NECESSARY conditions, not sufficient ones. WorldCover has
 # one built-up class, so it cannot tell an industrial estate from a housing
-# estate; `industrial` therefore requires built-up presence and no more. A
-# predicate exists to catch a contradiction (dense urban over 95% forest), not
-# to re-derive the classifier. A family with NO predicate is refused at load:
-# it would be unvetoable, and an unvetoable family is RemoteCLIP as ground
-# truth by another name.
+# estate: `built=0.55` satisfies suburban, dense_urban, industrial AND
+# transport at once, and those four families are the residual error the table
+# cannot fix. `industrial` therefore requires built-up presence and no more. A
+# family with NO predicate is refused at load: it would be admissible
+# everywhere, and a family admissible everywhere is RemoteCLIP as ground truth
+# by another name.
 #
 # `share` is written as a STRING so that Fraction() parses it exactly; a YAML
 # float 0.22 is not 22/100 and the quota table must sum to exactly 50,000.
@@ -20,14 +32,23 @@
 # names WorldCover classes, and both halves are checked at load. Renaming a
 # cover class in one place therefore fails loudly instead of silently
 # disabling a veto.
-version: scene_families_v1
+# v2 is v1's numbers under the admissible-set reading above. The version is
+# bumped even though no value moved, because a label stamped
+# `scene_families_v1` was produced by a rule that no longer exists and the two
+# are not comparable.
+version: scene_families_v2
 
 thresholds:
-  # RemoteCLIP's own confidence must clear these before its argmax is trusted.
-  # 0.20 is twice the 1/10 a flat posterior would give over ten families.
+  # RemoteCLIP's own confidence must clear these before its choice AMONG THE
+  # ADMISSIBLE FAMILIES is trusted; they are read on the posterior renormalised
+  # over that set. 0.20 is twice the 1/10 a flat posterior would give over ten
+  # families. Both values are unchanged from v1 - retuning them against the
+  # hand labels would fit the labeller to its own test set.
   min_top1_posterior: 0.20
   min_top1_top2_margin: 0.05
-  # Secondary labels are kept even for disputed crops (design D5).
+  # Secondary labels are kept even for disputed crops (design D5). A secondary
+  # must be cover-admissible too: one WorldCover contradicts is not a weaker
+  # claim, it is a wrong one.
   secondary_min_posterior: 0.10
 
 groups:
