@@ -40,6 +40,7 @@ import numpy as np
 from pyproj import Transformer
 
 from data.aerial.corpus.candidate import CropCandidate
+from data.aerial.corpus.parallel import ordered_map
 
 RATING_ORDER = {"preferred": 0, "good": 1, "fallback": 2, "unsuitable": 3}
 
@@ -197,6 +198,19 @@ def _member_key(row: CropCandidate) -> str:
     second path); `png_path` makes the union-find member unique without
     changing any semantics."""
     return f"{row.crop_id}|{row.png_path}"
+
+
+def _members_by_group(rows: Sequence[CropCandidate]
+                      ) -> dict[str, list[CropCandidate]]:
+    """Every row bucketed by its stage-1 `dedup_group`.
+
+    Factored out so `perceptual_dedup_with_report` and `dedup_with_report`'s
+    hash precompute build the exact same buckets and cannot drift apart.
+    """
+    members: dict[str, list[CropCandidate]] = {}
+    for row in rows:
+        members.setdefault(row.dedup_group, []).append(row)
+    return members
 
 
 def _annotate(rows: Sequence[CropCandidate], uf: UnionFind, member_key,
@@ -446,6 +460,20 @@ def phash_for(rgb: np.ndarray) -> int:
     return int(str(imagehash.phash(Image.fromarray(rgb, mode="RGB"))), 16)
 
 
+def _phash_one(args: tuple) -> tuple[str, int]:
+    """One representative's decode + pHash. Module-level and pure so it can be
+    pickled across the process pool `dedup_with_report` runs this through.
+
+    Keyed on the PNG path rather than the crop id, matching `png_loader`: a
+    crop id is unique per lattice cell, not per file - two vintages of one
+    cell can share it (see `first_wins_key`) - so a crop-id key would silently
+    collapse two representatives' hashes into one.
+    """
+    out_root, png_path = args
+    with Image.open(Path(out_root) / png_path) as im:
+        return png_path, phash_for(np.asarray(im.convert("RGB")))
+
+
 def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
@@ -520,7 +548,8 @@ def perceptual_dedup_with_report(rows: Sequence[CropCandidate], *,
                                  image_loader,
                                  embed=default_embedding,
                                  phash_max_distance: int = PHASH_MAX_DISTANCE,
-                                 cosine_threshold: float = EMBED_COSINE_THRESHOLD
+                                 cosine_threshold: float = EMBED_COSINE_THRESHOLD,
+                                 hashes: Mapping[str, int] | None = None
                                  ) -> tuple[tuple[CropCandidate, ...], StageReport]:
     """Merge stage-1 groups whose SURVIVORS are perceptually the same crop.
 
@@ -534,17 +563,21 @@ def perceptual_dedup_with_report(rows: Sequence[CropCandidate], *,
     Under a uniform hash that is about g^2 * PHASH_BANDS / 2^(PHASH_BITS /
     PHASH_BANDS) / 2 pairs - measured, 763 of 12,497,500 all-pairs at g = 5,000
     - and an embedding only for the pairs that then pass the distance test.
+
+    `hashes`, keyed by group id, lets a caller (`dedup_with_report`) supply the
+    representative pHashes computed elsewhere - in a process pool - instead of
+    this function computing them inline via `image_loader`. When omitted,
+    behaviour is unchanged.
     """
     rows = list(rows)
-    members: dict[str, list[CropCandidate]] = {}
-    for row in rows:
-        members.setdefault(row.dedup_group, []).append(row)
+    members = _members_by_group(rows)
     was_survivor = {_member_key(row): row.dedup_survivor for row in rows}
 
     representatives = {gid: min(group, key=lambda r: first_wins_key(r, ratings))
                        for gid, group in members.items()}
-    hashes = {gid: phash_for(image_loader(rep))
-              for gid, rep in representatives.items()}
+    if hashes is None:
+        hashes = {gid: phash_for(image_loader(rep))
+                 for gid, rep in representatives.items()}
 
     uf = UnionFind()
     for gid in members:
@@ -610,13 +643,37 @@ class DedupReport:
 
 def dedup_with_report(rows: Sequence[CropCandidate], *,
                       ratings: Mapping[tuple[str, str], str], image_loader,
-                      embed=default_embedding
+                      embed=default_embedding, out_root=None, workers=None
                       ) -> tuple[tuple[CropCandidate, ...], DedupReport]:
     """Both stages, in the order design D4 requires: geographic, then
-    perceptual over the geographic survivors, with what each stage removed."""
+    perceptual over the geographic survivors, with what each stage removed.
+
+    When `out_root` is given, the unconditional per-representative decode +
+    pHash - the only work every representative pays regardless of what stage 2
+    finds - runs across a process pool (`ordered_map`) before the perceptual
+    stage, rather than inline inside it. `out_root` is required for this
+    because the worker must be a module-level, picklable function: `image_loader`
+    is typically a closure from `png_loader(out_root)` and cannot cross a
+    process boundary. Callers that pass only a loader (no `out_root`) keep the
+    prior inline behaviour unchanged.
+    """
     after_geo, geo_report = geographic_dedup_with_report(rows, ratings=ratings)
+
+    hashes = None
+    if out_root is not None:
+        representatives = {gid: min(group, key=lambda r: first_wins_key(r, ratings))
+                           for gid, group in _members_by_group(after_geo).items()}
+        by_path = ordered_map(
+            _phash_one,
+            [(out_root, rep.png_path) for rep in representatives.values()],
+            workers=workers)
+        path_to_hash = dict(by_path)
+        hashes = {gid: path_to_hash[rep.png_path]
+                 for gid, rep in representatives.items()}
+
     out, perceptual_report = perceptual_dedup_with_report(
-        after_geo, ratings=ratings, image_loader=image_loader, embed=embed)
+        after_geo, ratings=ratings, image_loader=image_loader, embed=embed,
+        hashes=hashes)
     return out, DedupReport(geographic=geo_report, perceptual=perceptual_report)
 
 

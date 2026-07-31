@@ -272,8 +272,8 @@ from PIL import Image  # noqa: E402
 
 from data.aerial.corpus.dedup import (  # noqa: E402
     DEDUP_GAPS, EMBED_COSINE_THRESHOLD, PHASH_BANDS, PHASH_MAX_DISTANCE, cosine,
-    dedup, dedup_with_report, default_embedding, hamming, phash_buckets,
-    phash_for, png_loader,
+    dedup, dedup_with_report, default_embedding, hamming,
+    perceptual_dedup_with_report, phash_buckets, phash_for, png_loader,
 )
 
 M = 256
@@ -649,6 +649,53 @@ def test_perceptual_dedup_is_tractable_on_a_pilot_sized_pool():
           f"({100 * report.perceptual.pairs_compared / all_pairs:.4f}%), "
           f"embeddings={report.perceptual.embeddings_computed}, "
           f"{elapsed:.1f}s")
+
+
+# ── precomputed hashes (parallel pHash) ────────────────────────────────────────
+
+def _candidates_over_distinct_ground(tmp_path, n=8):
+    """n rows on distinct 1024 m ground, run through geographic dedup so each
+    lands in its own group (and is that group's survivor and representative),
+    with a real PNG on disk for each so `png_loader` can read it."""
+    rows = _pool(n)
+    after_geo, _ = geographic_dedup_with_report(rows, ratings=RATINGS)
+    for i, row in enumerate(after_geo):
+        path = tmp_path / row.png_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(_tile(i), mode="RGB").save(path)
+    return after_geo
+
+
+def _representatives_of(rows, ratings):
+    """Mirrors the `min(group, key=lambda r: first_wins_key(r, ratings))`
+    selection already inside `perceptual_dedup_with_report`."""
+    members: dict[str, list] = {}
+    for row in rows:
+        members.setdefault(row.dedup_group, []).append(row)
+    return {gid: min(group, key=lambda r: first_wins_key(r, ratings))
+            for gid, group in members.items()}
+
+
+def test_precomputed_hashes_give_the_same_groups_as_computing_them_inline(tmp_path):
+    """Parallel pHash must not move a single dedup group.
+
+    Computes the representative hashes up front (as `dedup_with_report` now
+    does) and passes them in; the resulting groups, survivors and report must
+    equal what the inline path produces.
+    """
+    rows = _candidates_over_distinct_ground(tmp_path, n=8)
+    loader = png_loader(tmp_path)
+
+    inline, inline_report = perceptual_dedup_with_report(
+        rows, ratings=RATINGS, image_loader=loader)
+
+    representatives = _representatives_of(rows, RATINGS)
+    hashes = {gid: phash_for(loader(rep)) for gid, rep in representatives.items()}
+    supplied, supplied_report = perceptual_dedup_with_report(
+        rows, ratings=RATINGS, image_loader=loader, hashes=hashes)
+
+    assert supplied == inline
+    assert supplied_report.as_dict() == inline_report.as_dict()
 
 
 # ── recalibration against REAL orthophoto crops ───────────────────────────────
