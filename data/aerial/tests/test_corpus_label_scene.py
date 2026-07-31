@@ -582,3 +582,32 @@ def test_the_real_load_does_not_import_transformers():
         del sys.modules[name]
     load_remoteclip(_cached_checkpoint(), arch="ViT-B-32")
     assert "transformers" not in sys.modules
+
+
+# --- device selection ---------------------------------------------------
+# Serial CPU inference is 0.65 s/crop, 45 h at 250 000 crops; this host has
+# five idle A100-40GBs. select_device is the only place that decision is
+# made, and it is deliberately indirected through `_cuda_is_available` so it
+# is testable without a GPU: a contributor's laptop with no CUDA must not
+# fail this suite, and CI without a GPU must not either.
+def test_select_device_prefers_cuda_when_present_and_falls_back_when_not(
+        monkeypatch):
+    """No GPU on a contributor's laptop must not mean a failing suite."""
+    from data.aerial.corpus import label_scene
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: True)
+    assert label_scene.select_device() == "cuda"
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: False)
+    assert label_scene.select_device() == "cpu"
+
+
+def test_an_explicit_device_request_is_honoured_even_without_cuda(monkeypatch):
+    """An explicit --device is an instruction, not a hint: it must not be
+    silently downgraded, or a run that was meant to be reproducible on GPU
+    would quietly produce CPU numbers instead."""
+    from data.aerial.corpus import label_scene
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: False)
+    assert label_scene.select_device("cuda") == "cuda"
+    assert label_scene.select_device("cpu") == "cpu"

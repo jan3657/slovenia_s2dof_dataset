@@ -396,6 +396,31 @@ def scene_label(crop_id: str, posterior, cover, table: FamilyTable, *,
                  top1_posterior=p1, secondary=secondary, admissible=admissible)
 
 
+def _cuda_is_available() -> bool:
+    """Indirected so the selection logic is testable without a GPU."""
+    try:
+        import torch
+    except ImportError:
+        return False
+    return bool(torch.cuda.is_available())
+
+
+def select_device(requested: str | None = None) -> str:
+    """Where inference runs. An explicit request is honoured verbatim.
+
+    GPU float kernels differ from CPU in the last few decimals, so a crop with
+    a small top1-top2 margin can change family between devices. The GPU is
+    the production path (design D4) and the committed fixture is built from
+    it; the crops that can flip are exactly the ones `low_margin` already
+    disputes. An explicit request is therefore never silently downgraded - a
+    run that was meant to be reproducible on GPU must fail loudly, not
+    produce CPU numbers.
+    """
+    if requested:
+        return requested
+    return "cuda" if _cuda_is_available() else "cpu"
+
+
 # --- model paths (integration only) -----------------------------------------
 class RemoteCLIPLoadError(RuntimeError):
     """The RemoteCLIP checkpoint did not land on the backbone.
