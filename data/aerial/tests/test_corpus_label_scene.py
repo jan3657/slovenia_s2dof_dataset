@@ -6,8 +6,11 @@ The predicates that do the contradicting are DATA, in `scene_families.yaml`,
 so that they can be audited and changed without touching Python - the tests
 below load them from the file and prove a changed file changes the table.
 
-No test here touches the network or loads a model: posteriors and embeddings
-are synthesised.
+No test here touches the network, and none downloads a model: posteriors and
+embeddings are synthesised, and the checkpoint-loading tests stub the
+checkpoint. The one test that opens the real 600 MB RemoteCLIP weights is
+guarded by `needs_real_checkpoint` and skips unless they are already in the
+local HuggingFace cache.
 
     python -m pytest data/aerial/tests/test_corpus_label_scene.py -v
 """
@@ -306,3 +309,152 @@ def test_the_checkpoint_names_are_the_ones_the_repository_publishes():
         "ViT-B-32": "RemoteCLIP-ViT-B-32.pt",
         "ViT-L-14": "RemoteCLIP-ViT-L-14.pt",
     }
+
+
+# --- the checkpoint must actually land ---------------------------------
+# The 2026-07-31 end-to-end run printed
+#
+#     WARNING:root:No pretrained weights loaded for model 'ViT-B-32'.
+#     Model initialized randomly.
+#
+# and carried on to record 189 scene labels under
+# `model_id: chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt`. That warning
+# comes from open_clip building the backbone BEFORE the checkpoint is
+# applied, so it is emitted on every healthy load too - which is exactly the
+# problem: nothing in the pipeline could tell a healthy load from a failed
+# one. A randomly-initialised CLIP still returns a normalised, confident
+# posterior, so no downstream check catches it; design D5's agreement rule
+# only reduces the damage. These tests make the load prove itself.
+import hashlib
+from pathlib import Path
+
+from data.aerial.corpus.label_scene import (
+    REMOTECLIP_SHA256, LoadedRemoteCLIP, RemoteCLIPLoadError,
+    checkpoint_identity, load_remoteclip, read_checkpoint_state,
+    verify_state_landed,
+)
+
+
+def _arr(seed, n=4):
+    rng = np.random.default_rng(seed)
+    return rng.standard_normal(n).astype(np.float32)
+
+
+def test_a_missing_checkpoint_raises_instead_of_a_random_model(tmp_path):
+    """The whole point. `load_remoteclip` must never hand back a backbone it
+    did not put the RemoteCLIP weights into."""
+    with pytest.raises(RemoteCLIPLoadError, match="does not exist"):
+        load_remoteclip(tmp_path / "nowhere" / "RemoteCLIP-ViT-B-32.pt")
+
+
+def test_an_unreadable_checkpoint_raises(tmp_path):
+    bad = tmp_path / "RemoteCLIP-ViT-B-32.pt"
+    bad.write_bytes(b"not a torch archive, just bytes")
+    with pytest.raises(RemoteCLIPLoadError):
+        load_remoteclip(bad)
+
+
+def test_a_checkpoint_holding_no_tensors_raises(tmp_path):
+    """A structurally valid file with nothing to load is the silent-random
+    case in its purest form."""
+    import torch
+
+    empty = tmp_path / "empty.pt"
+    torch.save({}, empty)
+    with pytest.raises(RemoteCLIPLoadError, match="no tensors"):
+        read_checkpoint_state(empty)
+
+
+def test_verification_refuses_a_state_dict_that_matched_zero_keys():
+    with pytest.raises(RemoteCLIPLoadError, match="zero"):
+        verify_state_landed({"visual.proj": _arr(0)}, {})
+
+
+def test_verification_refuses_tensors_that_did_not_land():
+    """load_state_dict said nothing, but the model's bytes are not the
+    checkpoint's bytes. That is the failure this whole task exists for."""
+    with pytest.raises(RemoteCLIPLoadError, match="differ"):
+        verify_state_landed({"visual.proj": _arr(0)}, {"visual.proj": _arr(1)})
+
+
+def test_verification_refuses_a_checkpoint_key_the_model_never_had():
+    with pytest.raises(RemoteCLIPLoadError, match="absent"):
+        verify_state_landed({"a": _arr(0)}, {"a": _arr(0), "b": _arr(2)})
+
+
+def test_verification_counts_what_landed():
+    a, b = _arr(0, 6), _arr(1, 10)
+    state = {"a": a, "b": b}
+    assert verify_state_landed(dict(state), state) == (2, 16)
+
+
+def test_the_model_id_names_the_repository_only_for_a_matching_digest(tmp_path):
+    """Requirement 3: the report must not name a checkpoint that was never
+    used. A local file that is not byte-identical to the published one gets a
+    `local:` identity, never `chendelong/RemoteCLIP:...`."""
+    other = tmp_path / "my-finetune.pt"
+    other.write_bytes(b"whatever")
+    model_id_, digest = checkpoint_identity(other, "ViT-B-32")
+    assert digest == hashlib.sha256(b"whatever").hexdigest()
+    assert model_id_.startswith("local:")
+    assert REMOTECLIP_REPO not in model_id_
+
+
+def test_a_file_wearing_the_published_name_with_the_wrong_bytes_raises(tmp_path):
+    """Corrupt or substituted download. Naming it after the published file is
+    a claim; the digest is the evidence, and it loses."""
+    impostor = tmp_path / REMOTECLIP_FILES["ViT-B-32"]
+    impostor.write_bytes(b"not the published checkpoint")
+    with pytest.raises(RemoteCLIPLoadError, match="digest"):
+        checkpoint_identity(impostor, "ViT-B-32")
+
+
+def test_the_pinned_digest_is_the_huggingface_lfs_blob_id():
+    """HuggingFace names an LFS blob after its sha256, so the pin below is
+    HuggingFace's own statement about the file, not ours. Read off
+    `models--chendelong--RemoteCLIP/blobs/` on 2026-07-31."""
+    assert REMOTECLIP_SHA256["ViT-B-32"] == (
+        "60014e395d930a3f2963d1d89c8522bf4ad56775571e4356e866864789af85c4")
+
+
+# --- integration: the real weights (no network; local cache only) ----------
+def _cached_checkpoint():
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:                            # pragma: no cover
+        return None
+    hit = try_to_load_from_cache(REMOTECLIP_REPO, REMOTECLIP_FILES["ViT-B-32"])
+    return Path(hit) if isinstance(hit, str) else None
+
+
+needs_real_checkpoint = pytest.mark.skipif(
+    _cached_checkpoint() is None,
+    reason="run `python -m data.aerial.corpus.label_scene --download` first")
+
+
+@needs_real_checkpoint
+def test_the_real_checkpoint_loads_and_proves_it():
+    loaded = load_remoteclip(_cached_checkpoint())
+    assert isinstance(loaded, LoadedRemoteCLIP)
+    assert loaded.model_id == "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt"
+    assert loaded.checkpoint_sha256 == REMOTECLIP_SHA256["ViT-B-32"]
+    assert loaded.tensors_loaded == 302
+    assert loaded.parameters_loaded > 100_000_000
+
+
+@needs_real_checkpoint
+def test_the_real_load_does_not_import_transformers():
+    """Requirement 4: the 2026-07-31 run spent 522 s of 1 525 s inside
+    `transformers.utils.import_utils.create_import_structure_from_path`,
+    which reads all 2 214 .py files under site-packages/transformers/models
+    off ceph. An original-CLIP backbone needs none of it."""
+    import sys
+
+    for name in [n for n in sys.modules
+                 if n == "transformers" or n.startswith("transformers.")]:
+        del sys.modules[name]
+    for name in [n for n in sys.modules
+                 if n == "open_clip" or n.startswith("open_clip.")]:
+        del sys.modules[name]
+    load_remoteclip(_cached_checkpoint())
+    assert "transformers" not in sys.modules

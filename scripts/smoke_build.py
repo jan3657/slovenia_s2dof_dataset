@@ -506,11 +506,18 @@ def cover_labels(candidates, report: dict) -> dict:
 # --- stage 4: scene labels --------------------------------------------------
 def scene_labels(candidates, cover, out_root: Path, report: dict):
     """RemoteCLIP ViT-B-32 zero-shot over the ten scene families, vetoed by
-    WorldCover. Downloads the ungated checkpoint from HuggingFace."""
+    WorldCover. Downloads the ungated checkpoint from HuggingFace.
+
+    Every model id this stage reports comes off the load receipt, so the
+    report can only name a checkpoint that was read, verified and applied.
+    A load that cannot prove itself raises `RemoteCLIPLoadError` and takes
+    the run down - labelling with a random backbone is worse than not
+    labelling, because the labels look exactly like real ones.
+    """
     from huggingface_hub import hf_hub_download
     from data.aerial.corpus.label_scene import (
         DEFAULT_ARCH, REMOTECLIP_FILES, REMOTECLIP_REPO, family_posterior,
-        image_embeddings, load_family_table, load_remoteclip, model_id,
+        image_embeddings, load_family_table, load_remoteclip,
         scene_label, text_embeddings,
     )
 
@@ -518,19 +525,24 @@ def scene_labels(candidates, cover, out_root: Path, report: dict):
     t0 = time.monotonic()
     checkpoint = hf_hub_download(repo_id=REMOTECLIP_REPO,
                                  filename=REMOTECLIP_FILES[DEFAULT_ARCH])
-    model, preprocess, tokenizer = load_remoteclip(Path(checkpoint))
-    text = text_embeddings(model, tokenizer, table)
+    clip = load_remoteclip(Path(checkpoint))
+    load_seconds = round(time.monotonic() - t0, 1)
+    text = text_embeddings(clip.model, clip.tokenizer, table)
     rows = [c for c in candidates if c.crop_id in cover]
     paths = [out_root / c.png_path for c in rows]
-    images = image_embeddings(model, preprocess, paths) if paths else []
+    images = image_embeddings(clip.model, clip.preprocess, paths) if paths else []
     labels = {}
     for c, emb in zip(rows, images):
         labels[c.crop_id] = scene_label(
             c.crop_id, family_posterior(emb, text), cover[c.crop_id], table,
-            model_id=model_id())
+            model_id=clip.model_id)
     report["scene"] = {
         "labelled": len(labels), "seconds": round(time.monotonic() - t0, 1),
-        "model_id": model_id(),
+        "load_seconds": load_seconds,
+        "model_id": clip.model_id,
+        "checkpoint_sha256": clip.checkpoint_sha256,
+        "tensors_loaded": clip.tensors_loaded,
+        "parameters_loaded": clip.parameters_loaded,
         "disputed": sum(1 for v in labels.values() if v.disputed),
         "dispute_reasons": _counter(
             v.dispute_reason.split(":")[0] for v in labels.values() if v.disputed),

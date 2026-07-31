@@ -152,6 +152,15 @@ REMOTECLIP_FILES = {
     "ViT-B-32": "RemoteCLIP-ViT-B-32.pt",
     "ViT-L-14": "RemoteCLIP-ViT-L-14.pt",
 }
+# HuggingFace names an LFS blob after the sha256 of its contents, so these
+# are HuggingFace's own statement about the published files, read off
+# `models--chendelong--RemoteCLIP/blobs/` in the local cache. Only archs we
+# have actually held are pinned; an unpinned arch is loaded and verified the
+# same way but cannot claim the repository's identity (see
+# `checkpoint_identity`).
+REMOTECLIP_SHA256 = {
+    "ViT-B-32": "60014e395d930a3f2963d1d89c8522bf4ad56775571e4356e866864789af85c4",
+}
 DEFAULT_ARCH = "ViT-B-32"
 # CLIP's learned logit scale, exp(t) ~ 100. Zero-shot scoring convention.
 DEFAULT_LOGIT_SCALE = 100.0
@@ -249,18 +258,273 @@ def scene_label(crop_id: str, posterior, cover, table: FamilyTable, *,
 
 
 # --- model paths (integration only) -----------------------------------------
-def load_remoteclip(checkpoint: Path, arch: str = DEFAULT_ARCH, device: str = "cpu"):
-    """Open the RemoteCLIP weights on top of an open_clip backbone. Network
-    and torch are imported here, never at module import, so unit tests never
-    pay for them or reach for them."""
-    import open_clip
+class RemoteCLIPLoadError(RuntimeError):
+    """The RemoteCLIP checkpoint did not land on the backbone.
+
+    This is always fatal and never a warning. `open_clip` builds the
+    architecture first and prints
+
+        WARNING:root:No pretrained weights loaded for model 'ViT-B-32'.
+        Model initialized randomly.
+
+    on EVERY create, healthy load or not, so the absence of an error is not
+    evidence of anything. A randomly-initialised CLIP still returns a
+    normalised, confident-looking posterior over the ten families, so no
+    downstream check can recognise it as noise: the design-D5 agreement rule
+    only converts some of the noise into `family_disputed`. Parent §7 makes
+    RemoteCLIP a labelling input; a random tensor is not that input.
+    """
+
+
+@dataclass(frozen=True)
+class LoadedRemoteCLIP:
+    """A backbone the RemoteCLIP weights are *proven* to be inside.
+
+    There is deliberately no way to obtain one of these without passing
+    `verify_state_landed`, and `model_id` is derived from the file that was
+    actually read - so a report can only name a checkpoint it really used.
+    """
+    model: object
+    preprocess: object
+    tokenizer: object
+    arch: str
+    model_id: str
+    checkpoint: Path
+    checkpoint_sha256: str
+    tensors_loaded: int
+    parameters_loaded: int
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(4 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def checkpoint_identity(checkpoint: Path, arch: str = DEFAULT_ARCH
+                        ) -> tuple[str, str]:
+    """`(model_id, sha256)` for the file on disk.
+
+    The repository's identity is only claimed when the bytes earn it. A file
+    wearing the published name whose digest does not match the pin is a
+    corrupt or substituted download and raises; a file under any other name
+    is loadable but is reported as `local:...`, never as
+    `chendelong/RemoteCLIP:...`.
+    """
+    if arch not in REMOTECLIP_FILES:
+        raise ValueError(f"unknown RemoteCLIP architecture {arch!r}")
+    path = Path(checkpoint)
+    if not path.is_file():
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {path} does not exist; refusing to label "
+            f"with a randomly-initialised {arch} backbone")
+    digest = _sha256(path)
+    published = REMOTECLIP_FILES[arch]
+    pinned = REMOTECLIP_SHA256.get(arch)
+    if path.name == published:
+        if pinned is None or digest == pinned:
+            return f"{REMOTECLIP_REPO}:{published}", digest
+        raise RemoteCLIPLoadError(
+            f"{path} is named after the published {arch} checkpoint but its "
+            f"sha256 digest is {digest}, not the published {pinned}")
+    return f"local:{arch}:sha256:{digest[:12]}", digest
+
+
+def _tensor_fingerprint(value) -> tuple[str, int]:
+    """`(digest, element count)` over the raw bytes, shape and dtype of one
+    tensor. Bytes, not `allclose`: the question is whether the checkpoint's
+    values are the ones inside the model, and nothing weaker answers it."""
+    import hashlib
+
+    import numpy as np
+
+    array = value
+    if hasattr(array, "detach"):
+        array = array.detach().cpu()
+    if hasattr(array, "numpy"):
+        try:
+            array = array.numpy()
+        except TypeError:                       # e.g. bfloat16 has no numpy
+            array = array.float().numpy()
+    array = np.ascontiguousarray(np.asarray(array))
+    digest = hashlib.sha256()
+    digest.update(f"{array.shape}|{array.dtype}|".encode())
+    digest.update(array.tobytes())
+    return digest.hexdigest(), int(array.size)
+
+
+def verify_state_landed(model_state: Mapping, checkpoint_state: Mapping
+                        ) -> tuple[int, int]:
+    """Prove the checkpoint's tensors are the model's tensors.
+
+    Returns `(tensors, parameters)`. Raises `RemoteCLIPLoadError` if the
+    checkpoint contributed nothing, if it names a parameter the model does
+    not have, or if any tensor in the model is not byte-identical to the
+    checkpoint's. `load_state_dict` is not trusted to report this: a future
+    `strict=False`, a re-keyed checkpoint or a partial adapter file would all
+    return quietly, and the resulting model would be part random.
+    """
+    if not checkpoint_state:
+        raise RemoteCLIPLoadError(
+            "the checkpoint matched zero keys on the backbone; the model "
+            "would be entirely randomly initialised")
+
+    absent = sorted(k for k in checkpoint_state if k not in model_state)
+    if absent:
+        raise RemoteCLIPLoadError(
+            f"{len(absent)} checkpoint keys are absent from the backbone "
+            f"state dict, e.g. {absent[:5]}")
+
+    tensors = 0
+    parameters = 0
+    differ: list[str] = []
+    for key, want in checkpoint_state.items():
+        want_digest, count = _tensor_fingerprint(want)
+        got_digest, _ = _tensor_fingerprint(model_state[key])
+        if want_digest != got_digest:
+            differ.append(key)
+        tensors += 1
+        parameters += count
+    if differ:
+        raise RemoteCLIPLoadError(
+            f"{len(differ)} of {tensors} tensors differ between the "
+            f"checkpoint and the loaded backbone, e.g. {differ[:5]}; the "
+            f"weights did not land")
+    return tensors, parameters
+
+
+def read_checkpoint_state(checkpoint: Path) -> dict:
+    """The checkpoint's tensor state dict, or `RemoteCLIPLoadError`.
+
+    Every way this file can disappoint - missing, unreadable, not a mapping,
+    a mapping with no tensors in it - ends here as one fatal error type,
+    because every one of them otherwise ends as a random model.
+    """
+    path = Path(checkpoint)
+    if not path.is_file():
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {path} does not exist")
+
     import torch
 
+    try:
+        obj = torch.load(str(path), map_location="cpu", weights_only=True)
+    except Exception as exc:                                     # noqa: BLE001
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {path} could not be read: "
+            f"{type(exc).__name__}: {exc}") from exc
+
+    if isinstance(obj, dict) and isinstance(obj.get("state_dict"), dict):
+        obj = obj["state_dict"]
+    if not isinstance(obj, dict):
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {path} holds a {type(obj).__name__}, "
+            f"not a state dict")
+
+    state = {k[len("module."):] if k.startswith("module.") else k: v
+             for k, v in obj.items()}
+    tensors = {k: v for k, v in state.items() if hasattr(v, "shape")}
+    if not tensors:
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {path} holds no tensors ({len(state)} "
+            f"entries); loading it would leave the backbone random")
+    return tensors
+
+
+class _RefuseTransformers:
+    """A `sys.meta_path` finder that makes `import transformers` fail.
+
+    Installed only for the duration of `import open_clip`. `open_clip.hf_model`
+    imports `transformers` at module scope inside a `try/except ImportError`
+    purely to offer HuggingFace text towers; the original-CLIP architectures
+    RemoteCLIP ships (RN50, ViT-B-32, ViT-L-14) use open_clip's own text
+    transformer and its bundled BPE tokenizer, and never touch it.
+
+    Paying for it is not free. `transformers.__init__` calls
+    `define_import_structure(.../models)`, which opens and reads all 2 214
+    `.py` files under `site-packages/transformers/models` to parse their
+    `__all__` and `@requires` decorators. With site-packages on ceph network
+    storage that scan dominated the 2026-07-31 run's model load.
+
+    The guard cannot cost correctness: if it ever changed which modules a
+    backbone is built from, the state dict would stop matching and
+    `verify_state_landed` would raise rather than mislabel.
+    """
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "transformers" or name.startswith("transformers."):
+            raise ImportError(
+                "transformers is not needed to build an original-CLIP "
+                "backbone (data.aerial.corpus.label_scene guard)")
+        return None
+
+
+def _import_open_clip():
+    import os
+    import sys
+
+    if (sys.modules.get("open_clip") is not None
+            or sys.modules.get("transformers") is not None
+            or os.environ.get("S2DOF_ALLOW_TRANSFORMERS") == "1"):
+        import open_clip
+        return open_clip
+
+    guard = _RefuseTransformers()
+    sys.meta_path.insert(0, guard)
+    try:
+        import open_clip
+    finally:
+        try:
+            sys.meta_path.remove(guard)
+        except ValueError:                                   # pragma: no cover
+            pass
+        for name in [n for n in sys.modules
+                     if n == "transformers" or n.startswith("transformers.")]:
+            del sys.modules[name]
+    return open_clip
+
+
+def load_remoteclip(checkpoint: Path, arch: str = DEFAULT_ARCH,
+                    device: str = "cpu") -> LoadedRemoteCLIP:
+    """Put the RemoteCLIP weights on an open_clip backbone, and prove it.
+
+    Raises `RemoteCLIPLoadError` rather than returning a partly- or
+    wholly-random model, for every reason a load can fail. torch, open_clip
+    and any network are reached for here, never at module import, so unit
+    tests neither pay for them nor need them; the cheap checks (existence,
+    identity, readability) run first so that a stubbed bad checkpoint fails
+    without building a backbone at all.
+    """
+    model_id_, digest = checkpoint_identity(checkpoint, arch)
+    state = read_checkpoint_state(checkpoint)
+
+    open_clip = _import_open_clip()
     model, _, preprocess = open_clip.create_model_and_transforms(arch)
-    state = torch.load(str(checkpoint), map_location="cpu")
-    model.load_state_dict(state)
+    try:
+        result = model.load_state_dict(state, strict=True)
+    except Exception as exc:                                     # noqa: BLE001
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {checkpoint} does not fit a {arch} "
+            f"backbone: {type(exc).__name__}: {exc}") from exc
+    missing = tuple(getattr(result, "missing_keys", ()) or ())
+    unexpected = tuple(getattr(result, "unexpected_keys", ()) or ())
+    if missing or unexpected:
+        raise RemoteCLIPLoadError(
+            f"RemoteCLIP checkpoint {checkpoint} left {len(missing)} keys "
+            f"missing and {len(unexpected)} unexpected on the {arch} backbone")
+
+    tensors, parameters = verify_state_landed(model.state_dict(), state)
     model = model.to(device).eval()
-    return model, preprocess, open_clip.get_tokenizer(arch)
+    return LoadedRemoteCLIP(
+        model=model, preprocess=preprocess,
+        tokenizer=open_clip.get_tokenizer(arch), arch=arch,
+        model_id=model_id_, checkpoint=Path(checkpoint),
+        checkpoint_sha256=digest, tensors_loaded=tensors,
+        parameters_loaded=parameters)
 
 
 def text_embeddings(model, tokenizer, table: FamilyTable, device: str = "cpu"):
@@ -309,7 +573,6 @@ def _main(argv: Sequence[str] | None = None) -> int:
     licence status as unverified - a shortfall, not a claim.
     """
     import argparse
-    import hashlib
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true", required=True)
@@ -320,8 +583,10 @@ def _main(argv: Sequence[str] | None = None) -> int:
 
     path = hf_hub_download(repo_id=REMOTECLIP_REPO,
                            filename=REMOTECLIP_FILES[args.arch])
-    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    print(f"{model_id(args.arch)}\n{path}\nsha256={digest}")
+    # `checkpoint_identity`, not `model_id(arch)`: the id printed here is the
+    # one packaging records, so it must describe the bytes on disk.
+    identity, digest = checkpoint_identity(Path(path), args.arch)
+    print(f"{identity}\n{path}\nsha256={digest}")
     return 0
 
 
