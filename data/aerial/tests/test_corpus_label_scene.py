@@ -650,7 +650,7 @@ def test_image_embeddings_preserves_order_under_parallel_decode(tmp_path):
             return x
 
     out = image_embeddings(_IdentityModel(), preprocess, paths,
-                           device="cpu", batch_size=n, workers=n)
+                           device="cpu", batch_size=2, workers=n)
 
     expected = np.stack([np.array([i, 1.0]) / np.linalg.norm([i, 1.0])
                          for i in range(n)])
@@ -658,8 +658,12 @@ def test_image_embeddings_preserves_order_under_parallel_decode(tmp_path):
 
 
 def test_image_embeddings_matches_the_serial_result(tmp_path):
-    """Belt and braces on the same rig: workers=1 (no thread-pool
-    overlap at all) and workers=n (full overlap) must agree exactly."""
+    """Parity check between worker counts: both are pipelined (workers=1
+    still decodes batch i+1 while encoding batch i), so results must agree.
+    This is not a deterministic order guard - it only works because preprocess
+    has no sleeps, so completion order coincides with submission order by luck.
+    The order guard against batch reordering is the other test, which injects
+    sleeps to make completion order diverge from submission order."""
     import torch
     from PIL import Image
 
