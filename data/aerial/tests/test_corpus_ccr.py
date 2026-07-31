@@ -25,12 +25,14 @@ def cover(props, version="v200-2021"):
 def scene(primary="agriculture", disputed=False, secondary=("forest",)):
     return SceneLabel(crop_id="c", primary_family=None if disputed else primary,
                       disputed=disputed,
-                      dispute_reason="worldcover_inconsistent:x" if disputed else None,
+                      dispute_reason="low_margin:0.010" if disputed else None,
                       top1_family=primary, top1_posterior=0.71,
                       posterior=((primary, 0.71), ("forest", 0.19)),
                       secondary_families=tuple(secondary),
-                      model_id="chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt",
-                      table_version="scene_families_v1")
+                      model_id="chendelong/RemoteCLIP:RemoteCLIP-ViT-L-14.pt",
+                      table_version="scene_families_v2",
+                      admissible_families=(primary,) + tuple(secondary),
+                      encoder_top1_family=primary, encoder_top1_posterior=0.71)
 
 
 def test_the_record_declares_its_version_and_both_sections():

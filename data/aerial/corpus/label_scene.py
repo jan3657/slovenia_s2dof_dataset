@@ -1,16 +1,57 @@
-"""Scene family per crop, from two independent sources that must agree
-(design D5, parent §7).
+"""Scene family per crop, from two independent sources (design D5, parent §7).
 
 Parent §7 is explicit that RemoteCLIP is not ground truth. The rule this
 module implements is therefore:
 
-    primary family = RemoteCLIP argmax, IF ESA WorldCover's measured
-    proportions do not contradict it; otherwise `family_disputed`.
+    ESA WorldCover's MEASURED proportions decide which families a crop may
+    belong to; RemoteCLIP chooses among those, and only those.
 
-A disputed crop keeps its secondary labels and stays in the candidate table;
-it is simply not counted towards any quota cell (decision S6).
+    primary family = argmax of the posterior RENORMALISED over the families
+    whose WorldCover predicates all hold. No admissible family, an unusable
+    cover window, or an indecisive choice among two or more admissible
+    families leaves the crop `family_disputed`.
 
-Everything a reviewer needs to audit that rule - the families, their parent
+WHY THIS ORDERING (2026-07-31 correction)
+-----------------------------------------
+D5 originally ran the other way: RemoteCLIP's argmax was the label and
+WorldCover could only VETO it. Measured against 100 hand-labelled crops
+(`data/aerial/tests/test_corpus_scene_truth.py`) that rule scored 23.0%
+accuracy, 29.6% balanced recall, and assigned `agriculture` to 0 of the 16
+crops that are agriculture - while `transport` took 59 of 189 against a 5%
+share. 86 of 189 crops ended `family_disputed`, 74 of them because the
+encoder's own argmax contradicted the measured cover.
+
+The cause was not the weights and not the prompts. Over the 189 smoke crops
+the spread of one family's cosine similarity ACROSS crops (sd 0.031) is larger
+than the spread across families WITHIN one crop (sd 0.020), and the per-family
+means span 0.196 (agriculture, lowest) to 0.227 (transport, highest). The
+argmax is therefore decided by a per-family constant, not by the pixels:
+whichever family's prompt embedding happens to sit nearest the image manifold
+absorbs the corpus. Swapping the backbone moves which family that is
+(ViT-B/32 -> transport 59; ViT-L/14 -> suburban 50) and widening the prompt
+bank moves it further (suburban 79) without helping - which is the signature
+of an offset, not of image content.
+
+A veto cannot repair that. It can refuse a wrong label; it can never produce
+the right one. Measured cover can: a crop that is 90% cropland is agriculture
+whatever a zero-shot prompt thinks. Leading with it takes the same encoder and
+the same prompt bank from 23.0% to 41.0%; on ViT-L/14 it takes 45.0% to 57.0%.
+
+WHAT IS NOT DONE HERE
+---------------------
+Nothing in this module is fitted to parent §7's shares. The shares are what
+the ALLOCATOR enforces by selecting from a labelled pool; a labeller tuned to
+emit them would fabricate labels to fill quota cells. The resulting mix on the
+smoke pool is nothing like §7 (dense_urban 3x its share, rural_village under
+half) and is reported as such.
+
+WorldCover has one built-up class, so it cannot separate `suburban`,
+`dense_urban`, `industrial` and `transport` from each other - `built=0.55`
+satisfies all four at once. Those four are the residual error and no predicate
+this source can support will fix it; parent §7's manual audits and a finer
+geospatial source are the remedy, not a tighter bound.
+
+Everything a reviewer needs to audit the rule - the families, their parent
 §7 shares, the prompt bank and the WorldCover predicates - is data, in
 `scene_families.yaml`, not code. This module only loads and validates it.
 """
@@ -160,8 +201,20 @@ REMOTECLIP_FILES = {
 # `checkpoint_identity`).
 REMOTECLIP_SHA256 = {
     "ViT-B-32": "60014e395d930a3f2963d1d89c8522bf4ad56775571e4356e866864789af85c4",
+    "ViT-L-14": "fcc2a7e21e171f4ffcb7a9c0206b8b74ac0c9eb83c67b576958b7a4ed6c8cecb",
 }
-DEFAULT_ARCH = "ViT-B-32"
+# ViT-L/14, not ViT-B/32. Against 100 hand labels the same rule scores 23.0%
+# on B/32 and 45.0% on L/14, and B/32 never emits `agriculture` at all. The
+# larger backbone is not free and the 50k run has to budget for it - measured
+# on this machine, CPU, batch 32:
+#
+#                     checkpoint   load    peak RSS   encode
+#     ViT-B/32            605 MB   10.0 s    1.9 GB   0.33 s/crop
+#     ViT-L/14          1 711 MB   16.5 s    4.1 GB   0.81 s/crop
+#
+# i.e. ~11 CPU-hours of image encoding for 50 000 crops against ~4.6, and a
+# worker that needs 4 GB rather than 2 GB of RAM.
+DEFAULT_ARCH = "ViT-L-14"
 # CLIP's learned logit scale, exp(t) ~ 100. Zero-shot scoring convention.
 DEFAULT_LOGIT_SCALE = 100.0
 
@@ -174,6 +227,17 @@ def model_id(arch: str = DEFAULT_ARCH) -> str:
 
 @dataclass(frozen=True)
 class SceneLabel:
+    """One crop's scene label and everything needed to re-derive it.
+
+    `top1_family` / `top1_posterior` describe the choice the RULE made: the
+    best admissible family, and its share of the posterior renormalised over
+    the admissible set. `encoder_top1_*` describe what the encoder alone would
+    have said over all ten families, and `posterior` keeps the whole
+    unrestricted distribution. Both are recorded on every crop so that D5's
+    two-source agreement stays MEASURABLE after it stopped being a veto - a
+    labelling run that reports 0% or 100% encoder agreement is broken, and
+    nothing else would show it.
+    """
     crop_id: str
     primary_family: str | None
     disputed: bool
@@ -184,6 +248,16 @@ class SceneLabel:
     secondary_families: tuple[str, ...]
     model_id: str
     table_version: str
+    admissible_families: tuple[str, ...]
+    encoder_top1_family: str
+    encoder_top1_posterior: float
+
+    @property
+    def encoder_agrees(self) -> bool:
+        """Whether the encoder's unrestricted argmax is the family the rule
+        chose. False is not an error: it is measured cover overruling a
+        zero-shot prompt, which is the point of the rule."""
+        return self.encoder_top1_family == self.top1_family
 
 
 def family_posterior(image_emb, text_emb, *, logit_scale: float = DEFAULT_LOGIT_SCALE):
@@ -221,8 +295,44 @@ def consistency_reasons(spec: FamilySpec, cover, table: FamilyTable
     return tuple(out)
 
 
+def admissible_families(cover, table: FamilyTable) -> tuple[str, ...]:
+    """The families `cover` permits, in table order.
+
+    This is a statement about MEASURED land cover and nothing else: no
+    posterior, threshold or prompt can add a family to this set or remove one
+    from it. It is what the encoder is then allowed to choose between.
+
+    The predicates are still NECESSARY conditions rather than sufficient ones,
+    so this set is usually larger than one - a mean of 2.52 families per crop
+    over the smoke corpus, with only 21% of crops resolving to a single
+    family. That looseness is a property of WorldCover (one built-up class for
+    every kind of settlement), not a slack to be tightened away.
+    """
+    return tuple(spec.id for spec in table.families
+                 if not consistency_reasons(spec, cover, table))
+
+
 def scene_label(crop_id: str, posterior, cover, table: FamilyTable, *,
                 model_id: str) -> SceneLabel:
+    """Label one crop: measured cover leads, the encoder refines.
+
+    `posterior` is the encoder's unrestricted distribution over all ten
+    families, in `table.family_ids` order. It is kept whole on the label; the
+    decision is made on it renormalised over `admissible_families`, because
+    that is the choice actually being made.
+
+    The two thresholds keep their values and their meaning, read on that
+    renormalised posterior. Note what follows: since the renormalised top-1 is
+    at least 1/k for k admissible families, `min_top1_posterior` = 0.20 can
+    only bind where cover admits six or more, and the operative gate for most
+    crops is the top1-top2 margin. Both are deliberately left where they are -
+    retuning them against the 100 hand labels would fit the labeller to its
+    own test set.
+
+    Where cover admits exactly one family the encoder is not consulted at all.
+    There is no choice for it to be confident about, and its confidence is the
+    quantity that was shown to be uninformative.
+    """
     import numpy as np
 
     probs = np.asarray(posterior, dtype=np.float64).reshape(-1)
@@ -232,29 +342,58 @@ def scene_label(crop_id: str, posterior, cover, table: FamilyTable, *,
             f"{len(table.family_ids)} families")
     order = sorted(range(len(probs)), key=lambda i: (-probs[i], table.family_ids[i]))
     ranked = tuple((table.family_ids[i], float(probs[i])) for i in order)
-    top1, p1 = ranked[0]
-    p2 = ranked[1][1] if len(ranked) > 1 else 0.0
-    secondary = tuple(name for name, p in ranked[1:]
-                      if p >= table.secondary_min_posterior)
+    encoder_top1, encoder_p1 = ranked[0]
+
+    def label(*, primary, reason, top1, top1_posterior, secondary, admissible):
+        return SceneLabel(
+            crop_id=crop_id, primary_family=primary,
+            disputed=reason is not None, dispute_reason=reason,
+            top1_family=top1, top1_posterior=top1_posterior, posterior=ranked,
+            secondary_families=secondary, model_id=model_id,
+            table_version=table.version, admissible_families=admissible,
+            encoder_top1_family=encoder_top1,
+            encoder_top1_posterior=encoder_p1)
+
+    # Cover leads, so a crop whose cover window is incomplete has no leader.
+    # Labelling it from the encoder alone is precisely the rule that failed.
+    if not cover.usable:
+        return label(primary=None, reason="cover_incomplete",
+                     top1=encoder_top1, top1_posterior=encoder_p1,
+                     secondary=tuple(n for n, p in ranked[1:]
+                                     if p >= table.secondary_min_posterior),
+                     admissible=())
+
+    admissible = admissible_families(cover, table)
+    if not admissible:
+        return label(primary=None, reason="cover_admits_nothing",
+                     top1=encoder_top1, top1_posterior=encoder_p1,
+                     secondary=tuple(n for n, p in ranked[1:]
+                                     if p >= table.secondary_min_posterior),
+                     admissible=())
+
+    index = {fid: i for i, fid in enumerate(table.family_ids)}
+    mass = float(sum(probs[index[fid]] for fid in admissible))
+    # A posterior that puts nothing on any admissible family still leaves the
+    # measured cover standing. Fall back to flat over the admissible set: with
+    # one family cover decides alone, with more the margin gate disputes it.
+    scaled = {fid: (probs[index[fid]] / mass if mass > 0.0
+                    else 1.0 / len(admissible)) for fid in admissible}
+    within = sorted(admissible, key=lambda fid: (-scaled[fid], fid))
+    top1 = within[0]
+    p1 = float(scaled[top1])
+    p2 = float(scaled[within[1]]) if len(within) > 1 else 0.0
+    secondary = tuple(fid for fid in within[1:]
+                      if scaled[fid] >= table.secondary_min_posterior)
 
     reason: str | None = None
-    if not cover.usable:
-        reason = "cover_incomplete"
-    elif p1 < table.min_top1_posterior:
-        reason = f"low_confidence:{p1:.3f}"
-    elif (p1 - p2) < table.min_top1_top2_margin:
-        reason = f"low_margin:{p1 - p2:.3f}"
-    else:
-        contradictions = consistency_reasons(table.spec(top1), cover, table)
-        if contradictions:
-            reason = "worldcover_inconsistent:" + ";".join(contradictions)
+    if len(admissible) > 1:
+        if p1 < table.min_top1_posterior:
+            reason = f"low_confidence:{p1:.3f}"
+        elif (p1 - p2) < table.min_top1_top2_margin:
+            reason = f"low_margin:{p1 - p2:.3f}"
 
-    return SceneLabel(
-        crop_id=crop_id, primary_family=None if reason else top1,
-        disputed=reason is not None, dispute_reason=reason,
-        top1_family=top1, top1_posterior=p1, posterior=ranked,
-        secondary_families=secondary, model_id=model_id,
-        table_version=table.version)
+    return label(primary=None if reason else top1, reason=reason, top1=top1,
+                 top1_posterior=p1, secondary=secondary, admissible=admissible)
 
 
 # --- model paths (integration only) -----------------------------------------

@@ -1,0 +1,1317 @@
+{
+ "version": "scene_validation_v1",
+ "created": "2026-07-31",
+ "annotator": "single annotator, visual call at ~3.4 m/px from 1024x1024 crops",
+ "method": "part A = 60 uniform-random over the 189 labellable smoke crops (unbiased distribution estimate); part B = 40 targeted at WorldCover corners so rare families are represented. Only part A may be used to estimate corpus mix.",
+ "confidence": {
+  "H": "unambiguous scene",
+  "M": "mixed frame, a second family was defensible"
+ },
+ "known_gaps": [
+  "no recreation/parkland family: golf courses labelled agriculture (idx 58, 98)",
+  "port terminals labelled transport per that family prompt bank (idx 79, 81)",
+  "idx 84 barren rocky coast labelled mountain on the barren predicate"
+ ],
+ "crops": [
+  {
+   "crop_id": "dof050__epsg3794__441_119",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.222,
+    "woody": 0.089,
+    "herbaceous": 0.688,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__469_4329",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.082,
+    "woody": 0.066,
+    "herbaceous": 0.822,
+    "water": 0.029,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__354_4983",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.744,
+    "woody": 0.243,
+    "herbaceous": 0.012,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__455_5158",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.611,
+    "woody": 0.319,
+    "herbaceous": 0.064,
+    "water": 0.0,
+    "barren": 0.006
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__120_476",
+   "part": "A",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.4,
+    "woody": 0.049,
+    "herbaceous": 0.019,
+    "water": 0.532,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__458_5158",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.833,
+    "woody": 0.121,
+    "herbaceous": 0.043,
+    "water": 0.0,
+    "barren": 0.004
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__537_151",
+   "part": "A",
+   "family": "transport",
+   "confidence": "M",
+   "cover": {
+    "built": 0.805,
+    "woody": 0.117,
+    "herbaceous": 0.068,
+    "water": 0.0,
+    "barren": 0.01
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26918__371_4585",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.002,
+    "woody": 0.762,
+    "herbaceous": 0.235,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "dop20__epsg25832__375_5700",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.282,
+    "woody": 0.515,
+    "herbaceous": 0.2,
+    "water": 0.001,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26915__436_4490",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.185,
+    "woody": 0.701,
+    "herbaceous": 0.113,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1170_4925",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.96,
+    "herbaceous": 0.038,
+    "water": 0.002,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__438_120",
+   "part": "A",
+   "family": "water",
+   "confidence": "M",
+   "cover": {
+    "built": 0.191,
+    "woody": 0.552,
+    "herbaceous": 0.191,
+    "water": 0.063,
+    "barren": 0.004
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25831__420_4474",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.946,
+    "woody": 0.047,
+    "herbaceous": 0.002,
+    "water": 0.001,
+    "barren": 0.004
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26915__440_4494",
+   "part": "A",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.019,
+    "woody": 0.647,
+    "herbaceous": 0.164,
+    "water": 0.157,
+    "barren": 0.013
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1167_4921",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.938,
+    "herbaceous": 0.003,
+    "water": 0.059,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__382_5030",
+   "part": "A",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.167,
+    "woody": 0.708,
+    "herbaceous": 0.114,
+    "water": 0.01,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__90_428",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.736,
+    "woody": 0.237,
+    "herbaceous": 0.01,
+    "water": 0.017,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dop20__epsg25832__538_5666",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.845,
+    "woody": 0.155,
+    "herbaceous": 0.0,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__509_119",
+   "part": "A",
+   "family": "industrial",
+   "confidence": "H",
+   "cover": {
+    "built": 0.763,
+    "woody": 0.024,
+    "herbaceous": 0.202,
+    "water": 0.001,
+    "barren": 0.01
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26914__605_3269",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.521,
+    "woody": 0.35,
+    "herbaceous": 0.111,
+    "water": 0.005,
+    "barren": 0.013
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__463_4330",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.01,
+    "woody": 0.223,
+    "herbaceous": 0.767,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26918__365_4589",
+   "part": "A",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.019,
+    "woody": 0.775,
+    "herbaceous": 0.206,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__506_116",
+   "part": "A",
+   "family": "rural_village",
+   "confidence": "H",
+   "cover": {
+    "built": 0.073,
+    "woody": 0.569,
+    "herbaceous": 0.357,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__181_447",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.864,
+    "herbaceous": 0.136,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25831__421_4474",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.804,
+    "woody": 0.146,
+    "herbaceous": 0.039,
+    "water": 0.004,
+    "barren": 0.007
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__465_4326",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.53,
+    "woody": 0.459,
+    "herbaceous": 0.01,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26917__454_3091",
+   "part": "A",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.043,
+    "woody": 0.148,
+    "herbaceous": 0.002,
+    "water": 0.806,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__396_4938",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.46,
+    "woody": 0.528,
+    "herbaceous": 0.012,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__231_4045",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.801,
+    "woody": 0.138,
+    "herbaceous": 0.052,
+    "water": 0.0,
+    "barren": 0.008
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__577_164",
+   "part": "A",
+   "family": "rural_village",
+   "confidence": "H",
+   "cover": {
+    "built": 0.236,
+    "woody": 0.244,
+    "herbaceous": 0.52,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1174_4925",
+   "part": "A",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.966,
+    "herbaceous": 0.017,
+    "water": 0.004,
+    "barren": 0.013
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__182_448",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.888,
+    "herbaceous": 0.112,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__465_4318",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.403,
+    "herbaceous": 0.597,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__229_569",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.483,
+    "woody": 0.35,
+    "herbaceous": 0.089,
+    "water": 0.077,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__454_5158",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.416,
+    "woody": 0.496,
+    "herbaceous": 0.07,
+    "water": 0.016,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__537_152",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.378,
+    "woody": 0.548,
+    "herbaceous": 0.074,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__230_4046",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.914,
+    "woody": 0.059,
+    "herbaceous": 0.017,
+    "water": 0.0,
+    "barren": 0.011
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__451_102",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.755,
+    "woody": 0.15,
+    "herbaceous": 0.094,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__355_4983",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.712,
+    "woody": 0.271,
+    "herbaceous": 0.018,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__392_4725",
+   "part": "A",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.015,
+    "herbaceous": 0.01,
+    "water": 0.975,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__396_4937",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.49,
+    "woody": 0.507,
+    "herbaceous": 0.001,
+    "water": 0.002,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__389_4722",
+   "part": "A",
+   "family": "industrial",
+   "confidence": "M",
+   "cover": {
+    "built": 0.56,
+    "woody": 0.202,
+    "herbaceous": 0.119,
+    "water": 0.109,
+    "barren": 0.01
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__471_4324",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.191,
+    "woody": 0.216,
+    "herbaceous": 0.378,
+    "water": 0.21,
+    "barren": 0.006
+   }
+  },
+  {
+   "crop_id": "dop20__epsg25832__374_5702",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.308,
+    "woody": 0.357,
+    "herbaceous": 0.308,
+    "water": 0.028,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__507_117",
+   "part": "A",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.019,
+    "woody": 0.881,
+    "herbaceous": 0.098,
+    "water": 0.002,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__470_4324",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.113,
+    "woody": 0.396,
+    "herbaceous": 0.48,
+    "water": 0.01,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26914__605_3264",
+   "part": "A",
+   "family": "industrial",
+   "confidence": "H",
+   "cover": {
+    "built": 0.845,
+    "woody": 0.058,
+    "herbaceous": 0.066,
+    "water": 0.0,
+    "barren": 0.031
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__429_4369",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.888,
+    "woody": 0.083,
+    "herbaceous": 0.001,
+    "water": 0.005,
+    "barren": 0.023
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__449_98",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.764,
+    "woody": 0.222,
+    "herbaceous": 0.013,
+    "water": 0.001,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26915__435_4496",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.359,
+    "woody": 0.486,
+    "herbaceous": 0.154,
+    "water": 0.0,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26914__609_3271",
+   "part": "A",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.601,
+    "woody": 0.252,
+    "herbaceous": 0.141,
+    "water": 0.0,
+    "barren": 0.006
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__240_3970",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.122,
+    "woody": 0.039,
+    "herbaceous": 0.806,
+    "water": 0.0,
+    "barren": 0.033
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25831__420_4475",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.952,
+    "woody": 0.046,
+    "herbaceous": 0.0,
+    "water": 0.0,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__449_101",
+   "part": "A",
+   "family": "dense_urban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.744,
+    "woody": 0.244,
+    "herbaceous": 0.009,
+    "water": 0.0,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__393_4718",
+   "part": "A",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.044,
+    "herbaceous": 0.018,
+    "water": 0.935,
+    "barren": 0.003
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__465_4321",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.047,
+    "woody": 0.138,
+    "herbaceous": 0.813,
+    "water": 0.0,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25829__604_4652",
+   "part": "A",
+   "family": "rural_village",
+   "confidence": "M",
+   "cover": {
+    "built": 0.177,
+    "woody": 0.523,
+    "herbaceous": 0.3,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__452_98",
+   "part": "A",
+   "family": "industrial",
+   "confidence": "M",
+   "cover": {
+    "built": 0.338,
+    "woody": 0.619,
+    "herbaceous": 0.039,
+    "water": 0.004,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__453_5153",
+   "part": "A",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.091,
+    "woody": 0.589,
+    "herbaceous": 0.316,
+    "water": 0.002,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__386_4728",
+   "part": "A",
+   "family": "rural_village",
+   "confidence": "M",
+   "cover": {
+    "built": 0.127,
+    "woody": 0.756,
+    "herbaceous": 0.109,
+    "water": 0.008,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__430_4370",
+   "part": "B",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.968,
+    "woody": 0.029,
+    "herbaceous": 0.001,
+    "water": 0.0,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__429_4370",
+   "part": "B",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.917,
+    "woody": 0.07,
+    "herbaceous": 0.005,
+    "water": 0.0,
+    "barren": 0.009
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__228_568",
+   "part": "B",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.916,
+    "woody": 0.078,
+    "herbaceous": 0.001,
+    "water": 0.004,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__245_3980",
+   "part": "B",
+   "family": "industrial",
+   "confidence": "M",
+   "cover": {
+    "built": 0.911,
+    "woody": 0.054,
+    "herbaceous": 0.018,
+    "water": 0.004,
+    "barren": 0.013
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__395_4937",
+   "part": "B",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.89,
+    "woody": 0.11,
+    "herbaceous": 0.0,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "pnoa_ma__epsg25830__430_4369",
+   "part": "B",
+   "family": "dense_urban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.886,
+    "woody": 0.104,
+    "herbaceous": 0.0,
+    "water": 0.002,
+    "barren": 0.008
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1170_4926",
+   "part": "B",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.983,
+    "herbaceous": 0.017,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__382_5031",
+   "part": "B",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.969,
+    "herbaceous": 0.031,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "trueorto_1720__epsg32633__381_5031",
+   "part": "B",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.952,
+    "herbaceous": 0.048,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26918__369_4588",
+   "part": "B",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.019,
+    "woody": 0.949,
+    "herbaceous": 0.03,
+    "water": 0.002,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__181_448",
+   "part": "B",
+   "family": "forest",
+   "confidence": "H",
+   "cover": {
+    "built": 0.011,
+    "woody": 0.948,
+    "herbaceous": 0.017,
+    "water": 0.024,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26914__600_3272",
+   "part": "B",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.085,
+    "woody": 0.904,
+    "herbaceous": 0.01,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__471_4318",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.032,
+    "woody": 0.005,
+    "herbaceous": 0.937,
+    "water": 0.008,
+    "barren": 0.017
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__577_163",
+   "part": "B",
+   "family": "water",
+   "confidence": "M",
+   "cover": {
+    "built": 0.031,
+    "woody": 0.042,
+    "herbaceous": 0.927,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__470_4322",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.051,
+    "woody": 0.035,
+    "herbaceous": 0.875,
+    "water": 0.036,
+    "barren": 0.002
+   }
+  },
+  {
+   "crop_id": "dop20__epsg25832__374_5700",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.018,
+    "woody": 0.138,
+    "herbaceous": 0.844,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__241_3970",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.078,
+    "woody": 0.084,
+    "herbaceous": 0.809,
+    "water": 0.006,
+    "barren": 0.022
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__506_119",
+   "part": "B",
+   "family": "rural_village",
+   "confidence": "H",
+   "cover": {
+    "built": 0.152,
+    "woody": 0.058,
+    "herbaceous": 0.788,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__394_4725",
+   "part": "B",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.001,
+    "herbaceous": 0.0,
+    "water": 0.999,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__388_4719",
+   "part": "B",
+   "family": "transport",
+   "confidence": "M",
+   "cover": {
+    "built": 0.154,
+    "woody": 0.092,
+    "herbaceous": 0.057,
+    "water": 0.642,
+    "barren": 0.055
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__389_4720",
+   "part": "B",
+   "family": "water",
+   "confidence": "M",
+   "cover": {
+    "built": 0.435,
+    "woody": 0.031,
+    "herbaceous": 0.025,
+    "water": 0.496,
+    "barren": 0.013
+   }
+  },
+  {
+   "crop_id": "ortho25__epsg28992__119_476",
+   "part": "B",
+   "family": "transport",
+   "confidence": "M",
+   "cover": {
+    "built": 0.452,
+    "woody": 0.048,
+    "herbaceous": 0.019,
+    "water": 0.482,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1169_4921",
+   "part": "B",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.499,
+    "herbaceous": 0.05,
+    "water": 0.451,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26915__436_4494",
+   "part": "B",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.103,
+    "woody": 0.218,
+    "herbaceous": 0.283,
+    "water": 0.373,
+    "barren": 0.023
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1533_5218",
+   "part": "B",
+   "family": "mountain",
+   "confidence": "M",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.0,
+    "herbaceous": 0.607,
+    "water": 0.0,
+    "barren": 0.393
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__246_3971",
+   "part": "B",
+   "family": "construction",
+   "confidence": "H",
+   "cover": {
+    "built": 0.59,
+    "woody": 0.005,
+    "herbaceous": 0.186,
+    "water": 0.001,
+    "barren": 0.219
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26911__245_3972",
+   "part": "B",
+   "family": "industrial",
+   "confidence": "H",
+   "cover": {
+    "built": 0.839,
+    "woody": 0.019,
+    "herbaceous": 0.045,
+    "water": 0.0,
+    "barren": 0.097
+   }
+  },
+  {
+   "crop_id": "nz_imagery__epsg2193__1174_4926",
+   "part": "B",
+   "family": "water",
+   "confidence": "H",
+   "cover": {
+    "built": 0.0,
+    "woody": 0.844,
+    "herbaceous": 0.039,
+    "water": 0.031,
+    "barren": 0.086
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26918__366_4588",
+   "part": "B",
+   "family": "industrial",
+   "confidence": "H",
+   "cover": {
+    "built": 0.324,
+    "woody": 0.429,
+    "herbaceous": 0.153,
+    "water": 0.038,
+    "barren": 0.056
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26913__471_4325",
+   "part": "B",
+   "family": "industrial",
+   "confidence": "H",
+   "cover": {
+    "built": 0.405,
+    "woody": 0.112,
+    "herbaceous": 0.305,
+    "water": 0.146,
+    "barren": 0.032
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26915__438_4495",
+   "part": "B",
+   "family": "industrial",
+   "confidence": "M",
+   "cover": {
+    "built": 0.445,
+    "woody": 0.115,
+    "herbaceous": 0.231,
+    "water": 0.18,
+    "barren": 0.03
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__575_166",
+   "part": "B",
+   "family": "rural_village",
+   "confidence": "M",
+   "cover": {
+    "built": 0.293,
+    "woody": 0.232,
+    "herbaceous": 0.474,
+    "water": 0.0,
+    "barren": 0.001
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__392_43",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.201,
+    "woody": 0.311,
+    "herbaceous": 0.488,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26919__387_4718",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.254,
+    "woody": 0.369,
+    "herbaceous": 0.283,
+    "water": 0.091,
+    "barren": 0.004
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__535_151",
+   "part": "B",
+   "family": "suburban",
+   "confidence": "H",
+   "cover": {
+    "built": 0.389,
+    "woody": 0.155,
+    "herbaceous": 0.456,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__452_101",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "M",
+   "cover": {
+    "built": 0.333,
+    "woody": 0.074,
+    "herbaceous": 0.579,
+    "water": 0.003,
+    "barren": 0.011
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26918__370_4595",
+   "part": "B",
+   "family": "transport",
+   "confidence": "H",
+   "cover": {
+    "built": 0.225,
+    "woody": 0.257,
+    "herbaceous": 0.508,
+    "water": 0.0,
+    "barren": 0.011
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__392_42",
+   "part": "B",
+   "family": "agriculture",
+   "confidence": "H",
+   "cover": {
+    "built": 0.098,
+    "woody": 0.2,
+    "herbaceous": 0.702,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  },
+  {
+   "crop_id": "naip_pc__epsg26917__447_3088",
+   "part": "B",
+   "family": "suburban",
+   "confidence": "M",
+   "cover": {
+    "built": 0.339,
+    "woody": 0.422,
+    "herbaceous": 0.17,
+    "water": 0.064,
+    "barren": 0.006
+   }
+  },
+  {
+   "crop_id": "dof050__epsg3794__574_166",
+   "part": "B",
+   "family": "forest",
+   "confidence": "M",
+   "cover": {
+    "built": 0.088,
+    "woody": 0.374,
+    "herbaceous": 0.538,
+    "water": 0.0,
+    "barren": 0.0
+   }
+  }
+ ]
+}
