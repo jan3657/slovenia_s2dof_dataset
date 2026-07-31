@@ -39,7 +39,7 @@ from data.aerial.corpus.label_cover import (                         # noqa: E40
 )
 from data.aerial.corpus.label_scene import (                         # noqa: E402
     DEFAULT_ARCH, REMOTECLIP_FILES, REMOTECLIP_REPO, image_embeddings,
-    load_family_table, load_remoteclip, text_embeddings,
+    load_family_table, load_remoteclip, select_device, text_embeddings,
 )
 
 TRUTH_PATH = REPO_ROOT / "data/aerial/corpus/scene_validation.json"
@@ -54,6 +54,8 @@ def main(argv=None) -> int:
     parser.add_argument("--arch", default=DEFAULT_ARCH,
                         choices=sorted(REMOTECLIP_FILES))
     parser.add_argument("--out", type=Path, default=FIXTURE_PATH)
+    parser.add_argument("--device", default=None,
+                        help="cuda or cpu; default picks cuda when available")
     args = parser.parse_args(argv)
 
     import rasterio
@@ -96,13 +98,20 @@ def main(argv=None) -> int:
           flush=True)
 
     # --- the labelling model ---
+    device = select_device(args.device)
     checkpoint = hf_hub_download(repo_id=REMOTECLIP_REPO,
                                  filename=REMOTECLIP_FILES[args.arch])
-    clip = load_remoteclip(Path(checkpoint), arch=args.arch)
-    print(f"model: {clip.model_id} ({clip.tensors_loaded} tensors)", flush=True)
-    text = text_embeddings(clip.model, clip.tokenizer, table)
+    clip = load_remoteclip(Path(checkpoint), arch=args.arch, device=device)
+    print(f"model: {clip.model_id} ({clip.tensors_loaded} tensors) on {device}",
+          flush=True)
+    t1 = time.monotonic()
+    text = text_embeddings(clip.model, clip.tokenizer, table, device=device)
     images = image_embeddings(clip.model, clip.preprocess,
-                              [args.crops / c.png_path for c in rows])
+                              [args.crops / c.png_path for c in rows],
+                              device=device)
+    encode_seconds = time.monotonic() - t1
+    print(f"encode: {len(rows)} crops in {encode_seconds:.1f}s "
+          f"({encode_seconds / len(rows):.3f} s/crop) on {device}", flush=True)
 
     np.savez_compressed(
         args.out,

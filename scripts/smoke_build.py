@@ -504,7 +504,8 @@ def cover_labels(candidates, report: dict) -> dict:
 
 
 # --- stage 4: scene labels --------------------------------------------------
-def scene_labels(candidates, cover, out_root: Path, report: dict):
+def scene_labels(candidates, cover, out_root: Path, report: dict,
+                 device: str | None = None):
     """RemoteCLIP zero-shot over the ten scene families, LED by WorldCover:
     the measured cover proportions decide which families a crop may belong to
     and the encoder chooses among those. Downloads the ungated checkpoint from
@@ -523,24 +524,33 @@ def scene_labels(candidates, cover, out_root: Path, report: dict):
     A load that cannot prove itself raises `RemoteCLIPLoadError` and takes
     the run down - labelling with a random backbone is worse than not
     labelling, because the labels look exactly like real ones.
+
+    `device` picks where inference runs (design D4): serial CPU inference is
+    0.65 s/crop, 45 h at 250 000 crops, against idle A100s. `None` auto-
+    selects cuda when available; an explicit value is honoured verbatim and
+    never silently downgraded, because GPU float kernels differ from CPU in
+    the last few decimals and a run meant to be reproducible on one device
+    must not quietly produce the other's numbers.
     """
     from huggingface_hub import hf_hub_download
     from data.aerial.corpus.label_scene import (
         DEFAULT_ARCH, REMOTECLIP_FILES, REMOTECLIP_REPO, family_posterior,
         image_embeddings, load_family_table, load_remoteclip,
-        scene_label, text_embeddings,
+        scene_label, select_device, text_embeddings,
     )
 
+    resolved_device = select_device(device)
     table = load_family_table()
     t0 = time.monotonic()
     checkpoint = hf_hub_download(repo_id=REMOTECLIP_REPO,
                                  filename=REMOTECLIP_FILES[DEFAULT_ARCH])
-    clip = load_remoteclip(Path(checkpoint))
+    clip = load_remoteclip(Path(checkpoint), device=resolved_device)
     load_seconds = round(time.monotonic() - t0, 1)
-    text = text_embeddings(clip.model, clip.tokenizer, table)
+    text = text_embeddings(clip.model, clip.tokenizer, table, device=resolved_device)
     rows = [c for c in candidates if c.crop_id in cover]
     paths = [out_root / c.png_path for c in rows]
-    images = image_embeddings(clip.model, clip.preprocess, paths) if paths else []
+    images = (image_embeddings(clip.model, clip.preprocess, paths,
+                               device=resolved_device) if paths else [])
     labels = {}
     for c, emb in zip(rows, images):
         labels[c.crop_id] = scene_label(
@@ -552,6 +562,7 @@ def scene_labels(candidates, cover, out_root: Path, report: dict):
         "load_seconds": load_seconds,
         "model_id": clip.model_id,
         "arch": clip.arch,
+        "device": resolved_device,
         "table_version": table.version,
         "checkpoint_sha256": clip.checkpoint_sha256,
         "tensors_loaded": clip.tensors_loaded,
@@ -787,6 +798,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--skip-calibrate", action="store_true")
     parser.add_argument("--stop-after", default="",
                         choices=["", "discovery", "ingest", "label", "allocate"])
+    parser.add_argument("--device", default=None,
+                        help="cuda or cpu; default picks cuda when available")
     args = parser.parse_args(argv)
 
     from data.aerial.corpus.allocate import BLOCK_SHARES, allocate, quota_table
@@ -889,7 +902,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("stage: labelling", flush=True)
     t_lab = time.monotonic()
     cover = cover_labels(shipped_pool, report)
-    scene, table = scene_labels(shipped_pool, cover, out_root, report)
+    scene, table = scene_labels(shipped_pool, cover, out_root, report,
+                                device=args.device)
     report["timings"]["label_s"] = round(time.monotonic() - t_lab, 1)
     flush()
     if args.stop_after == "label":

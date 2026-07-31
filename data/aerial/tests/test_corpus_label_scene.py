@@ -611,3 +611,77 @@ def test_an_explicit_device_request_is_honoured_even_without_cuda(monkeypatch):
     monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: False)
     assert label_scene.select_device("cuda") == "cuda"
     assert label_scene.select_device("cpu") == "cpu"
+
+
+# --- parallel decode must not reorder the embeddings ---------------------
+# Measured 2026-07-31 on 235 real crops: decode+preprocess was 105.4 ms/crop
+# (89% of wall time) against 12.6 ms/crop for `encode_image` on an idle A100 -
+# a single Python thread feeding the card left it idle almost the whole run.
+# `image_embeddings` now overlaps the NEXT batch's decode, on a thread pool,
+# with the CURRENT batch's `encode_image`. The embeddings are consumed
+# POSITIONALLY against `png_paths` downstream, so this must not change which
+# embedding lands at which index - only when the decode work happens.
+def test_image_embeddings_preserves_order_under_parallel_decode(tmp_path):
+    """Rig each crop's decode to take LONGER the EARLIER it appears in
+    `png_paths`, so a completion-ordered implementation (e.g.
+    `as_completed`) would visibly reorder the output; a submission-ordered
+    one (`concurrent.futures.Executor.map`, which this uses) must not."""
+    import time
+
+    import torch
+    from PIL import Image
+
+    from data.aerial.corpus.label_scene import image_embeddings
+
+    n = 6
+    paths = []
+    for i in range(n):
+        p = tmp_path / f"crop_{i}.png"
+        Image.new("RGB", (4, 4), color=(i * 20, i * 20, i * 20)).save(p)
+        paths.append(p)
+
+    def preprocess(img):
+        value = float(img.getpixel((0, 0))[0]) / 20.0    # recovers i exactly
+        time.sleep((n - 1 - value) * 0.03)                # earlier i sleeps longest
+        return torch.tensor([value, 1.0], dtype=torch.float32)
+
+    class _IdentityModel:
+        def encode_image(self, x):
+            return x
+
+    out = image_embeddings(_IdentityModel(), preprocess, paths,
+                           device="cpu", batch_size=n, workers=n)
+
+    expected = np.stack([np.array([i, 1.0]) / np.linalg.norm([i, 1.0])
+                         for i in range(n)])
+    assert out == pytest.approx(expected)
+
+
+def test_image_embeddings_matches_the_serial_result(tmp_path):
+    """Belt and braces on the same rig: workers=1 (no thread-pool
+    overlap at all) and workers=n (full overlap) must agree exactly."""
+    import torch
+    from PIL import Image
+
+    from data.aerial.corpus.label_scene import image_embeddings
+
+    n = 5
+    paths = []
+    for i in range(n):
+        p = tmp_path / f"crop_{i}.png"
+        Image.new("RGB", (4, 4), color=(i * 30, i * 30, i * 30)).save(p)
+        paths.append(p)
+
+    def preprocess(img):
+        value = float(img.getpixel((0, 0))[0]) / 30.0
+        return torch.tensor([value, 2.0], dtype=torch.float32)
+
+    class _IdentityModel:
+        def encode_image(self, x):
+            return x
+
+    serial = image_embeddings(_IdentityModel(), preprocess, paths,
+                              device="cpu", batch_size=2, workers=1)
+    parallel = image_embeddings(_IdentityModel(), preprocess, paths,
+                                device="cpu", batch_size=2, workers=4)
+    assert parallel == pytest.approx(serial)
