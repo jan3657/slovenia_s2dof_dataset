@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
+from typing import Sequence
 
 import numpy as np
 from scipy.ndimage import median_filter, sobel, uniform_filter
@@ -83,13 +84,23 @@ QC_GAPS = (
     "Wave A uses only unrendered native routes, where the failure mode does not "
     "arise. No QC check depends on it.",
     "orthorectification errors (parent §9): only the georeferencing SHORTFALL is "
-    "measured - ground the crop asked for that the source did not deliver. A route "
-    "that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a "
-    "superset, and that excess is invisible to this check by design; measured on "
-    "real crops it runs to 68 m for nl_pdok. So a source whose transform is "
-    "internally consistent but globally WRONG - every tile shifted the same way - "
-    "is not detected here, only at probe time. Building lean and mosaic smear "
-    "require a reference image and are not detected at all.",
+    "measured - ground the crop asked for that no contributing read delivered. A "
+    "route that can only fetch whole tiles (WMTS) or whole native pixels (COG) "
+    "delivers a superset, and that excess is invisible to this check by design; "
+    "measured on real crops it runs to 68 m for nl_pdok. So a source whose "
+    "transform is internally consistent but globally WRONG - every tile shifted "
+    "the same way - is not detected here, only at probe time. Mosaicking widens "
+    "that gap rather than closing it: the check now measures the UNION of the "
+    "reads, so it sees ground no tile covers, but tiles that are individually "
+    "mis-georeferenced by the SAME offset still tile the crop seamlessly and pass. "
+    "Measured on the 242 crops of the first complete live run, the union left at "
+    "most 0.1021 m uncovered (nz_linz) against a 1.0 m tolerance, and the internal "
+    "tile boundaries of the 14 ch_swisstopo mosaics are radiometrically "
+    "indistinguishable from ordinary scene lines (|diff| across the seam 0.61 to "
+    "1.46x the scene median, every one under the scene's 99th percentile) - which "
+    "is evidence the assembly is sound, not proof the absolute georeferencing is. "
+    "Building lean and mosaic smear require a reference image and are not detected "
+    "at all.",
     "false colour over unvegetated ground: check_false_colour separates CIR from "
     "RGB by the red/green correlation, which collapses only where near-infrared "
     "disagrees with visible red - i.e. over vegetation. Measured: mixing NIR "
@@ -239,16 +250,24 @@ MAX_BAND_SATURATED_FRACTION = 0.35
 MAX_COLOUR_CAST = 0.45
 
 # Same tolerance as probe.checks.check_georeferencing: one target pixel.
-# Measured on the 162 real crops of the first live run, worst SHORTFALL - the
-# ground the crop asked for and the source did not deliver - per source:
-#   si_dof / es_pnoa / de_niedersachsen / nz_linz  0.00 m (exact native window)
-#   us_naip                                        0.10 m (0.6 m COG window
+# UNCHANGED across two recalibrations against real crops. Measured on the 242
+# real crops of the first COMPLETE live run, worst UNCOVERED GAP - ground the
+# crop asked for that no contributing read delivered - per source:
+#   es_pnoa / it_fvg / nl_pdok / si_dof            0.0000 m (the union of the
+#                                                   reads covers the crop exactly)
+#   swissimage_dop10 (ch_swisstopo, 4-8 tiles/crop) 0.0410 m
+#   de_niedersachsen                               0.0970 m
+#   us_naip                                        0.1000 m (0.6 m COG window
 #                                                   snapped to whole pixels)
-#   nl_pdok                                       -1.60 m (worst case; the WMTS
-#                                                   tile mosaic has 1.6 to 68.2 m
-#                                                   of ground to spare)
-# 1.0 m therefore sits 10x above the worst real shortfall, and a mosaic
-# displaced far enough to uncover the crop still fails by the full displacement.
+#   nz_linz                                        0.1021 m  <- worst in the pool
+# 1.0 m therefore sits ~10x above the worst real gap, and every one of those
+# gaps is under half a native pixel of its own source. A mosaic displaced far
+# enough to uncover the crop still fails by the full displacement.
+#
+# The margin is a MEASURED one, not an assumed one. Of the 242 crops, 218 had
+# a gap of exactly 0.0000 m, 24 had one at all, the largest 15 of those lay
+# between 0.0233 and 0.1021 m, and NOT ONE lay anywhere between 0.1021 m and
+# the tolerance. Nothing in the real population is a marginal call here.
 ORTHO_TOL_M = 1.0
 
 # Product geometries that parent §9's "oblique imagery" rejection admits.
@@ -386,37 +405,138 @@ def check_oblique(geometry: str) -> CheckResult:
                        {"geometry": geometry})
 
 
-def check_orthorectification(provenance: Provenance,
-                             bbox: tuple[float, float, float, float], *,
-                             tol_m: float = ORTHO_TOL_M) -> CheckResult:
-    """Ground the crop asked for that the source did not deliver. The
-    transform and the window are both NATIVE, so a 0.5 m source reading a 2048
-    px window lands on the same 1024 m of ground as a 1.0 m source reading
-    1024 px.
-
-    The statistic is the SHORTFALL - how far the requested rectangle sticks
-    out past the delivered one on its worst side - not the corner
-    displacement. A route that cannot read an arbitrary native window
-    delivers a superset and the crop is cut from it by ground coordinates:
-    WMTS fetches whole tiles, a COG window snaps to whole native pixels.
-    Excess is tile-grid padding and costs the crop nothing; shortfall is
-    ground the crop will never have. Corner displacement conflates the two
-    and, measured on the first live run, rejected all 16 nl_pdok crops for
-    34-106 m of padding around ground that was delivered in full.
-    """
+def delivered_bbox(provenance: Provenance) -> tuple[float, float, float, float]:
+    """The ground one native read actually delivered. Transform and window are
+    both NATIVE, so a 0.5 m source reading a 2048 px window lands on the same
+    1024 m of ground as a 1.0 m source reading 1024 px."""
     a, _, c, _, e, f = provenance.transform
     _, _, w, h = provenance.native_window
-    got = (c, f + e * h, c + a * w, f)
-    gx0, gy0, gx1, gy1 = got
+    return (c, f + e * h, c + a * w, f)
+
+
+def uncovered_gap_m(bbox: tuple[float, float, float, float],
+                    delivered: Sequence[tuple[float, float, float, float]]) -> float:
+    """How deep the deepest hole in the crop's ground is, in metres: the side
+    of the largest square that fits inside the ground the crop asked for and
+    the UNION of the reads did not deliver.
+
+    Formally the maximum over all axis-aligned rectangles lying wholly in the
+    uncovered region of that rectangle's SHORTER side. That is the statistic a
+    1.0 m tolerance can be stated against, and it is the only one of the
+    obvious candidates that is neither loose nor trigger-happy:
+
+      * an AREA cannot be compared with a length - a 1024 m x 0.02 m sliver
+        left by pixel snapping is 20 m2 and harmless, a 5 m x 5 m hole is
+        25 m2 and is not;
+      * measuring the extent of the whole uncovered REGION rejects that same
+        sliver, because four reads each snapping 0.05 m short of their shared
+        internal edges leave a cross that spans the crop end to end. Both the
+        us_naip L (0.10 m) and the ch_swisstopo cross (0.04 m) are exactly
+        this shape in the real data;
+      * measuring one cut-up piece of it under-reports, because a neighbouring
+        read's edge can split a hole at an arbitrary line.
+
+    The largest inscribed rectangle has none of those failures: the 0.05 m
+    cross measures 0.05 m, a mosaic displaced 12 m measures 12 m, and a
+    missing tile measures the whole of the ground it owed.
+
+    Union, not the outer hull: four reads meeting at the crop's centre and
+    each falling 8 m short of it have a hull that contains the crop exactly
+    and a 16 m hole in the middle.
+    """
     ex0, ey0, ex1, ey1 = bbox
-    shortfall = max(gx0 - ex0, gy0 - ey0, ex1 - gx1, ey1 - gy1)
-    delta = max(abs(g - r) for g, r in zip(got, bbox))
+    if ex1 <= ex0 or ey1 <= ey0:
+        return 0.0
+    # Cut the crop on the grid of every read edge that falls inside it: within
+    # one cell the cover is constant, so the exact geometry survives.
+    xs = sorted({ex0, ex1} | {min(max(v, ex0), ex1)
+                              for b in delivered for v in (b[0], b[2])})
+    ys = sorted({ey0, ey1} | {min(max(v, ey0), ey1)
+                              for b in delivered for v in (b[1], b[3])})
+    nx, ny = len(xs) - 1, len(ys) - 1
+    open_cell = [[False] * ny for _ in range(nx)]
+    for i in range(nx):
+        cx = 0.5 * (xs[i] + xs[i + 1])
+        for j in range(ny):
+            cy = 0.5 * (ys[j] + ys[j + 1])
+            open_cell[i][j] = not any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
+                                      for b in delivered)
+    worst = 0.0
+    # Every band of consecutive rows, then the longest runs of columns
+    # uncovered right through it. The grid is bounded by the tiles per crop,
+    # so this is a few thousand operations at most.
+    for j0 in range(ny):
+        band = list(open_cell[i][j0] for i in range(nx))
+        for j1 in range(j0, ny):
+            if j1 > j0:
+                band = [band[i] and open_cell[i][j1] for i in range(nx)]
+            if not any(band):
+                break
+            height = ys[j1 + 1] - ys[j0]
+            if height <= worst:
+                continue
+            i = 0
+            while i < nx:
+                if not band[i]:
+                    i += 1
+                    continue
+                start = i
+                while i < nx and band[i]:
+                    i += 1
+                worst = max(worst, min(xs[i] - xs[start], height))
+    return worst
+
+
+def check_orthorectification(provenances: Provenance | Sequence[Provenance],
+                             bbox: tuple[float, float, float, float], *,
+                             tol_m: float = ORTHO_TOL_M) -> CheckResult:
+    """Ground the crop asked for that the source did not deliver.
+
+    The statistic is the SHORTFALL - ground the crop will never have - not the
+    corner displacement. A route that cannot read an arbitrary native window
+    delivers a superset and the crop is cut from it by ground coordinates:
+    WMTS fetches whole tiles, a COG window snaps to whole native pixels.
+    Excess is tile-grid padding and costs the crop nothing. Corner
+    displacement conflates the two and, measured on the first live run,
+    rejected all 16 nl_pdok crops for 34-106 m of padding around ground that
+    was delivered in full.
+
+    The shortfall is measured over EVERY contributing read, not the primary
+    one. A crop assembled from several source tiles gets one read per tile,
+    and `fetch._read_crop` clips each to the ground ITS OWN TILE declares -
+    so the primary read is SUPPOSED to be short by whatever the others owe.
+    Measured on the first complete live run, reading the primary alone
+    rejected 48 of 242 crops, every one of them a mosaic and no single-tile
+    crop at all: all 14 ch_swisstopo (whose 1 km tiles mean every crop is a
+    mosaic), 15/51 si_dof, 9/23 de_niedersachsen, 5/12 nz_linz, 5/94 us_naip.
+    Their unions covered the requested ground with 0.10 m to spare at worst,
+    and 34 of the 48 were 100% valid pixels.
+    """
+    if isinstance(provenances, Provenance):
+        provenances = (provenances,)
+    reads = tuple(provenances)
+    if not reads:
+        raise ValueError("check_orthorectification needs at least one read; a "
+                         "crop with no provenance cannot be re-fetched at all")
+    delivered = [delivered_bbox(p) for p in reads]
+    gap = uncovered_gap_m(bbox, delivered)
+
+    # Reported, never the verdict: the PRIMARY read's own signed shortfall,
+    # negative when it delivered more ground than the crop asked for. It is
+    # the number the live run rejected on, kept so the padding and the
+    # per-read geometry stay auditable.
+    px0, py0, px1, py1 = delivered[0]
+    ex0, ey0, ex1, ey1 = bbox
+    shortfall = max(px0 - ex0, py0 - ey0, ex1 - px1, ey1 - py1)
+    delta = max(abs(g - r) for g, r in zip(delivered[0], bbox))
     metrics = {"max_corner_delta_m": delta, "ground_shortfall_m": shortfall,
-               "got_bbox": list(got), "expected_bbox": list(bbox)}
-    if shortfall > tol_m:
+               "uncovered_gap_m": gap, "source_reads": len(reads),
+               "got_bbox": list(delivered[0]), "expected_bbox": list(bbox)}
+    if gap > tol_m:
         return CheckResult("orthorectification_error", "fail",
-                           f"the source delivered {shortfall:.3f} m less ground "
-                           f"than the crop asked for, exceeding {tol_m} m", metrics)
+                           f"{len(reads)} read(s) left {gap:.3f} m of the ground "
+                           f"the crop asked for uncovered, exceeding {tol_m} m",
+                           metrics)
     return CheckResult("orthorectification_error", "pass", metrics=metrics)
 
 
@@ -760,14 +880,24 @@ class QcResult:
 
 
 def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
-           provenance: Provenance, bbox: tuple[float, float, float, float]
-           ) -> QcResult:
+           provenance: Provenance, bbox: tuple[float, float, float, float],
+           provenances: Sequence[Provenance] | None = None) -> QcResult:
     """Every parent §9 check, every time. No short-circuit: a report that
     stops at the first failure cannot say why a crop was bad.
+
+    `provenances` is EVERY read the crop was assembled from, primary first;
+    `provenance` alone is the primary, which is all the shipped candidate
+    table carries. Only `check_orthorectification` needs the full set, and it
+    needs it: a crop mosaicked from four tiles has four reads that each cover
+    only their own tile's share of it, so measuring the primary alone reads
+    the other tiles' share as missing ground. A caller that passes only the
+    primary gets the primary measured, which is correct for the 108 of 242
+    real crops that come from one tile.
 
     `measure_sharpening_halo` is run alongside but is not a check: it is a
     reported statistic with no verdict attached (QC_GAPS says why), and its
     metrics are merged into the record like any other."""
+    reads = tuple(provenances) if provenances else (provenance,)
     checks = (
         check_missing_pixels(valid),
         check_source_border(rgb, valid),
@@ -779,7 +909,7 @@ def run_qc(rgb: np.ndarray, valid: np.ndarray, *, geometry: str,
         check_false_colour(rgb, valid),
         check_colour_failure(rgb, valid),
         check_oblique(geometry),
-        check_orthorectification(provenance, bbox),
+        check_orthorectification(reads, bbox),
     )
     metrics: dict = dict(measure_sharpening_halo(rgb, valid))
     for c in checks:

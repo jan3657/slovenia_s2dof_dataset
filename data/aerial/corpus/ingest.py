@@ -56,8 +56,15 @@ def qc_candidates(records: Sequence[IngestRecord], *,
     for record in records:
         rgb = load_rgb(out_root, record)
         valid = load_valid_mask(out_root, record)
+        # Both: `provenance` is the primary read, which is what the shipped
+        # candidate table carries; `provenances` is every read the crop was
+        # assembled from, which is what the orthorectification check has to
+        # measure. Handing it the primary alone reads the other tiles' share
+        # of a mosaicked crop as missing ground - 48 of 242 crops on the first
+        # complete live run, including all 14 ch_swisstopo.
         verdict = run_qc(rgb, valid, geometry=record.geometry,
-                         provenance=record.provenance, bbox=record.bbox)
+                         provenance=record.provenance, bbox=record.bbox,
+                         provenances=record.provenances or (record.provenance,))
         out.append(record.to_candidate(
             qc_status=verdict.status, qc_reasons=verdict.reasons,
             quality_score=verdict.score, dedup_group="", dedup_survivor=False))
