@@ -32,21 +32,26 @@ Per-crop unit costs, which is what extrapolates:
 | unit | cost | basis |
 |---|---|---|
 | fetch + decode | **17.1 thread-s/crop** | `(990.3 − 473.7) × 8 ÷ 242` |
-| QC | **1.753 s/crop** | warm ingest per crop minus measured dedup |
-| dedup descriptors | **0.205 s/crop** | measured directly (below) |
-| ├ embedding | 157.7 ms | `default_embedding` on 60 real crops |
+| QC | **1.910 s/crop** | warm ingest per crop minus measured dedup |
+| dedup, production path | **0.047 s/crop** | PNG decode + pHash per representative |
 | ├ PNG decode | 37.0 ms | `Image.open().convert("RGB")` |
 | └ pHash | 9.9 ms | `phash_for` |
+| dedup embedding | 157.7 ms | `default_embedding` — **never runs**, see below |
 | scene label | **0.65 s/crop** | warm `label_s ÷ 235`, ViT-L/14 on CPU |
+
+The embedding is measured but **not** part of the production cost. Both live runs
+report `embeddings_computed: 0` and `pairs_compared: 2`: every candidate pair
+fails the pHash gate before an embedding is ever requested. Dedup's real per-crop
+work is the unconditional decode + pHash over representatives, 47 ms.
 
 Extrapolated to 250,000 crops on the current code:
 
 | stage | serial / as-is | why |
 |---|---|---|
 | fetch | **148 h** | 17.1 s/crop ÷ 8 concurrent |
-| QC | **121.7 h** | strictly serial loop |
+| QC | **132.6 h** | strictly serial loop |
 | label | 45 h | strictly serial |
-| dedup descriptors | 14.2 h | strictly serial |
+| dedup | 3.3 h | strictly serial |
 
 ≈ **13 days**, and that is the number this design attacks.
 
@@ -108,8 +113,8 @@ Move it to a `ProcessPoolExecutor` over the 32 available cores. Results are
 collected **by input index**, not by completion order, so `candidates.parquet` is
 byte-identical to the serial build.
 
-*Rationale.* This is the single largest serial cost in the pipeline: 121.7 h →
-**~3.8 h**. Processes, not threads: `run_qc` is CPU-bound numpy and the GIL would
+*Rationale.* This is the single largest serial cost in the pipeline: 132.6 h →
+**~4.1 h**. Processes, not threads: `run_qc` is CPU-bound numpy and the GIL would
 serialise it.
 
 *Rationale for pickling crops rather than sharing memory:* a crop is 3 MB and
@@ -118,20 +123,21 @@ memory would be a real complication for no measurable gain.
 
 ### D3 — Dedup descriptors are parallel; bucketing and union-find stay serial
 
-pHash and embedding are per-crop pure functions of the pixels. Compute them in
-the same process pool. **Leave `phash_buckets`, the pair loop, and the union-find
-serial** — they take microseconds, and the union-find is order-sensitive, so
-parallelising it would risk changing group membership for no gain.
+The unconditional work is one decode + `phash_for` per dedup representative.
+Compute those in the same process pool. **Leave `phash_buckets`, the pair loop,
+and the union-find serial** — they take microseconds, and the union-find is
+order-sensitive, so parallelising it would risk changing group membership for no
+gain.
 
-14.2 h → **~0.44 h**.
+3.3 h → **~0.10 h**.
 
-*Note.* The current pair loop computes embeddings **lazily**, only for crops that
-survive the pHash gate. Precomputing all of them eagerly is more total work
-(0.205 s × every crop, versus only the candidates) but is parallel, so wall clock
-falls anyway. The plan must measure this rather than assume it: if the pHash gate
-rejects most crops, eager precompute could be a net loss on a corpus with few
-near-duplicates, and the lazy path should then be parallelised per bucket
-instead.
+*The embedding stays lazy, and is not precomputed.* Both live runs report
+`embeddings_computed: 0` and `pairs_compared: 2` — every candidate pair fails the
+pHash gate before an embedding is requested. Eagerly precomputing embeddings
+would add 157.7 ms × 250,000 ≈ 11 h of work that currently never runs, to
+parallelise a code path that is already free. If a future corpus has enough
+near-duplicates to make the gate pass often, revisit with that measurement in
+hand.
 
 ### D4 — Scene labelling batches on one A100, and the GPU is authoritative
 
@@ -221,8 +227,8 @@ weakened to accommodate any of this.
 | stage | now | after | how |
 |---|---|---|---|
 | fetch | 148 h | **18.6 h** | per-host concurrency (D1) |
-| QC | 121.7 h | **3.8 h** | process pool (D2) |
-| dedup | 14.2 h | **0.44 h** | parallel descriptors (D3) |
+| QC | 132.6 h | **4.1 h** | process pool (D2) |
+| dedup | 3.3 h | **0.10 h** | parallel pHash (D3) |
 | label | 45 h | **~min** | A100 batching (D4) |
 | **250k total** | **~13 days** | **~23 h** | |
 | **50k pilot** | ~2.6 days | **~4.6 h** | |
