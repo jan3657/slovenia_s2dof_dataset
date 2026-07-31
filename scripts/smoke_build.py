@@ -699,7 +699,13 @@ def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
     """
     faulthandler.enable()
     if hasattr(signal, "SIGUSR1"):
-        faulthandler.register(signal.SIGUSR1, all_threads=True, chain=True)
+        # chain=False is load-bearing: chain=True re-raises to the PREVIOUS
+        # handler, which for SIGUSR1 is SIG_DFL, and the default action for
+        # SIGUSR1 is to TERMINATE the process. Registered with chain=True on
+        # 2026-07-31, every stack dump killed the run it was diagnosing - the
+        # log ended cleanly at the dump with no traceback, which read exactly
+        # like a silent crash.
+        faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
 
     def crops() -> int:
         return sum(1 for p in out_root.rglob("*.png") if not p.name.endswith(".valid.png"))
