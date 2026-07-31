@@ -405,10 +405,19 @@ def test_no_host_exceeds_its_limit_while_hosts_run_concurrently(tmp_path):
     """Eight per host, all hosts at once - the Phase 0 knee is per endpoint.
 
     Records enter/exit around every read and asserts two things at once: no
-    host ever exceeds `workers` in flight, and at least two hosts are in
-    flight at the same moment. The second half is what fails on the old
-    global-cap code, where one `ThreadPoolExecutor(max_workers=workers)`
-    serialised every host behind a single shared pool.
+    host ever exceeds `workers` in flight, and ALL THREE hosts are in flight
+    at the same moment - not just two. Three hosts x 12 entries each,
+    workers=4: `max_in_flight` defaults to 4 x 3 = 12, and round-robin
+    dispatch (fetch.py) puts exactly 4 groups per host in the first 12
+    submissions, which is exactly the pool's thread count, so all three
+    hosts should reach their full 4-deep width at once, not merely overlap
+    by chance. `>= 3` (there are only three hosts, so this is `== 3`) pins
+    that rather than the weaker `>= 2`, which a queue-boundary artefact could
+    satisfy with zero margin even while one host was still starved: with the
+    OLD host-clustered dispatch order, a thread that blocks on a full
+    semaphore keeps its task instead of returning it to the queue, so the
+    pool's first `threads` workers can land entirely on one host and only
+    that host's tail end ever reaches a second one.
 
     The fake raster raises after recording its window rather than returning a
     real `NativeRead`: `fetch_crop` treats any read failure as an ordinary
@@ -447,7 +456,70 @@ def test_no_host_exceeds_its_limit_while_hosts_run_concurrently(tmp_path):
                out_root=tmp_path, workers=4)
 
     assert max(peak.values()) <= 4, f"a host exceeded its limit: {peak}"
-    assert hosts_together[0] >= 2, "hosts were serialised; the cap is still global"
+    assert hosts_together[0] >= 3, (
+        f"not every host reached concurrency at once (host-clustered dispatch "
+        f"artefact): {hosts_together[0]} of 3")
+
+
+def test_the_semaphore_covers_driver_construction_not_just_the_reads(tmp_path):
+    """`driver_for` opens the HTTP session, which is already contact with the
+    host - `one_group` calls it INSIDE `with semaphore_for(...)`, not before.
+    A regression that hoisted `driver_for` out of that block would leave
+    every read still obeying the cap while driver construction itself ran
+    unconstrained, and the read-only test above cannot see that: it would
+    stay green. This records concurrency around `driver_for` itself, the same
+    way the test above does around `read_native`.
+    """
+    from data.aerial.corpus.fetch import fetch_pool, host_of
+
+    live: dict[str, int] = {}
+    peak: dict[str, int] = {}
+    lock = threading.Lock()
+
+    class _Raster:
+        name = "counting"
+
+        def read_native(self, req, *, transport):
+            raise RuntimeError("fake host - no real read")
+
+    def driver_for(entry):
+        host = host_of(entry)
+        with lock:
+            live[host] = live.get(host, 0) + 1
+            peak[host] = max(peak.get(host, 0), live[host])
+        time.sleep(0.02)
+        with lock:
+            live[host] -= 1
+        return _Raster(), _LocalTransport()
+
+    entries = []
+    for h in ("a.example", "b.example", "c.example"):
+        for i in range(12):
+            e = _entry(href=f"https://{h}/x/{i}.tif", tile_id=f"driver-{h}-{i}")
+            entries.append(dataclasses.replace(e, crop_id=f"driver-{h}-{i}"))
+
+    fetch_pool(entries, driver_for=driver_for, out_root=tmp_path, workers=4)
+
+    assert max(peak.values()) <= 4, (
+        f"driver construction exceeded its host limit - the semaphore does "
+        f"not cover it: {peak}")
+
+
+def test_default_cache_budget_scales_with_pool_width():
+    """`DEFAULT_CACHE_BYTES` was sized for `workers` whole-tile reads against
+    ONE host. `workers` is now a per-host limit, so a multi-host run can have
+    up to `workers x len(hosts)` groups live at once - an unscaled cache
+    would start evicting tiles a still-running group needs, and every
+    eviction is a re-read: an extra request to the host this task exists to
+    protect."""
+    from data.aerial.corpus.fetch import DEFAULT_CACHE_BYTES, _cache_bytes_for
+
+    # single host: max_in_flight == workers, no scaling - identical to before.
+    assert _cache_bytes_for(DEFAULT_CACHE_BYTES, 8, 8) == DEFAULT_CACHE_BYTES
+    # eight hosts at the default width: the cache widens by the same 8x.
+    assert _cache_bytes_for(DEFAULT_CACHE_BYTES, 64, 8) == DEFAULT_CACHE_BYTES * 8
+    # a caller's explicit (non-default) budget is a deliberate choice, kept as-is.
+    assert _cache_bytes_for(123, 64, 8) == 123
 
 
 def test_registry_driver_factory_builds_the_routes_declared_drivers():
