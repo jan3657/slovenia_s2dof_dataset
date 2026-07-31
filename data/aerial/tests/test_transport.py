@@ -144,3 +144,33 @@ def test_s3_rejects_a_known_but_unsupported_auth_mode_distinctly():
         assert not isinstance(e, UnsupportedAuthModeError)
     else:
         raise AssertionError("expected ValueError for an unknown auth mode")
+
+
+# ── /vsicurl reads must be able to give up ───────────────────────────────────
+def test_gdal_env_sets_http_timeouts():
+    """GDAL's /vsicurl layer has NO default timeout, so a stalled read blocks
+    its worker forever. Measured 2026-07-31: a live corpus run wedged after 83
+    crops with 0% CPU, zero disk I/O and 83 sleeping threads, having last
+    touched nz_linz - whose reads already averaged 43 s. The `requests` path
+    carries a 60 s timeout; the GDAL path carried none, so only the GDAL path
+    could hang."""
+    env = HttpsTransport().gdal_env()
+    assert int(env["GDAL_HTTP_TIMEOUT"]) > 0
+    assert int(env["GDAL_HTTP_CONNECTTIMEOUT"]) > 0
+
+
+def test_gdal_env_retries_a_stalled_read_rather_than_failing_the_crop():
+    """A timeout that gives up on first stall would turn a slow public
+    endpoint into a rejected crop. Bounded retry is the point: give up on a
+    hang, not on the source."""
+    env = HttpsTransport().gdal_env()
+    assert int(env["GDAL_HTTP_MAX_RETRY"]) >= 1
+    assert int(env["GDAL_HTTP_RETRY_DELAY"]) >= 1
+
+
+def test_gdal_env_still_pins_the_ca_bundle():
+    """The timeouts must not displace the certifi pinning design §5.8
+    requires."""
+    env = HttpsTransport().gdal_env()
+    assert env["GDAL_HTTP_CAINFO"].endswith("cacert.pem")
+    assert env["CURL_CA_BUNDLE"] == env["GDAL_HTTP_CAINFO"]

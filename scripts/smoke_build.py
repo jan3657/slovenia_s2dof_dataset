@@ -50,9 +50,11 @@ where the per-crop wire figure for the COG routes comes from.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -683,6 +685,46 @@ def dedup_measurements(candidates, out_root: Path, report: dict) -> None:
 
 
 # --- main -------------------------------------------------------------------
+def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
+    """Dump every thread's stack when the run stops producing crops.
+
+    A live run wedged on 2026-07-31 with 0% CPU, zero disk I/O and 83 sleeping
+    threads, and ptrace was not permitted, so no stack could be taken from
+    outside - the cause had to be inferred. That must not repeat: the process
+    now dumps its own stacks, and answers SIGUSR1 on demand.
+
+    This only reports. It does not kill the run, because a slow source and a
+    hung one look identical for the first few minutes and killing a healthy
+    slow read would be worse than waiting.
+    """
+    faulthandler.enable()
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True, chain=True)
+
+    def crops() -> int:
+        return sum(1 for p in out_root.rglob("*.png") if not p.name.endswith(".valid.png"))
+
+    def watch() -> None:
+        last, since = -1, time.monotonic()
+        while True:
+            time.sleep(60)
+            try:
+                n = crops()
+            except OSError:
+                continue
+            if n != last:
+                last, since = n, time.monotonic()
+                continue
+            idle = time.monotonic() - since
+            if idle >= stall_seconds:
+                print(f"\n=== STALL: {n} crops, no new crop for {idle/60:.0f} min; "
+                      f"dumping all thread stacks ===", flush=True)
+                faulthandler.dump_traceback(all_threads=True)
+                since = time.monotonic()   # re-arm rather than spam
+
+    threading.Thread(target=watch, name="stall-watchdog", daemon=True).start()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, default=200,
@@ -711,6 +753,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from data.aerial.sources.stores import LicenceStore
 
     out_root = Path(args.out)
+    _install_stall_watchdog(out_root)
     out_root.mkdir(parents=True, exist_ok=True)
     report: dict = {"command": f"python scripts/smoke_build.py --limit {args.limit} "
                                f"--out {args.out} --seed {args.seed}",
