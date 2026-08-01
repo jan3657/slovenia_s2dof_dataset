@@ -1,31 +1,31 @@
 {
   "allocation": {
     "binding_caps_total": {
-      "min_separation": 35
+      "min_separation": 98
     },
     "blocks": [
       {
         "block": "si_neighbours",
-        "deficit": 42,
-        "filled": 18,
+        "deficit": 32,
+        "filled": 28,
         "target": 60
       },
       {
         "block": "eu_rest",
-        "deficit": 79,
-        "filled": 11,
+        "deficit": 73,
+        "filled": 17,
         "target": 90
       },
       {
         "block": "naip",
-        "deficit": 68,
-        "filled": 37,
+        "deficit": 33,
+        "filled": 72,
         "target": 105
       },
       {
         "block": "southern",
-        "deficit": 43,
-        "filled": 2,
+        "deficit": 39,
+        "filled": 6,
         "target": 45
       }
     ],
@@ -33,66 +33,102 @@
       {
         "absorbed": 0,
         "block": "si_neighbours",
-        "deficit": 13,
-        "eligible": 0,
+        "deficit": 8,
+        "eligible": 7,
         "eligible_exhausted": true,
         "family": "agriculture",
-        "filled": 0,
-        "rejections": {},
+        "filled": 5,
+        "rejections": {
+          "min_separation": 2
+        },
         "target": 13
       },
       {
         "absorbed": 0,
         "block": "si_neighbours",
-        "deficit": 11,
-        "eligible": 0,
+        "deficit": 6,
+        "eligible": 10,
         "eligible_exhausted": true,
         "family": "forest",
-        "filled": 0,
-        "rejections": {},
+        "filled": 5,
+        "rejections": {
+          "min_separation": 5
+        },
         "target": 11
       },
       {
         "absorbed": 0,
         "block": "si_neighbours",
-        "deficit": 5,
-        "eligible": 4,
+        "deficit": 4,
+        "eligible": 12,
         "eligible_exhausted": true,
         "family": "rural_village",
-        "filled": 4,
-        "rejections": {},
+        "filled": 5,
+        "rejections": {
+          "min_separation": 7
+        },
         "target": 9
       },
       {
         "absorbed": 0,
         "block": "si_neighbours",
-        "deficit": 7,
-        "eligible": 0,
+        "deficit": 1,
+        "eligible": 12,
         "eligible_exhausted": true,
         "family": "suburban",
-        "filled": 0,
-        "rejections": {},
+        "filled": 6,
+        "rejections": {
+          "min_separation": 6
+        },
         "target": 7
       },
       {
         "absorbed": 0,
         "block": "si_neighbours",
-        "deficit": 2,
-        "eligible": 3,
+        "deficit": 1,
+        "eligible": 12,
         "eligible_exhausted": true,
         "family": "dense_urban",
-        "filled": 3,
-        "rejections": {},
+        "filled": 4,
+        "rejections": {
+          "min_separation": 8
+        },
         "target": 5
       },
       {
         "absorbed": 0,
         "block": "si_neighbours",
         "deficit": 3,
-        "eligible": 0,
+        "eligible": 12,
+        "eligible_exhausted": true,
+        "family": "industrial",
+        "filled": 1,
+        "rejections": {
+          "min_separation": 11
+        },
+        "target": 4
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 3,
+        "eligible": 7,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 0,
+        "rejections": {
+          "min_separation": 7
+        },
+        "target": 3
+      },
+      {
+        "absorbed": 0,
+        "block": "si_neighbours",
+        "deficit": 1,
+        "eligible": 2,
         "eligible_exhausted": true,
         "family": "water",
-        "filled": 0,
+        "filled": 2,
         "rejections": {},
         "target": 3
       },
@@ -121,59 +157,63 @@
       {
         "absorbed": 0,
         "block": "eu_rest",
-        "deficit": 20,
-        "eligible": 0,
+        "deficit": 19,
+        "eligible": 1,
         "eligible_exhausted": true,
         "family": "agriculture",
-        "filled": 0,
+        "filled": 1,
         "rejections": {},
         "target": 20
       },
       {
         "absorbed": 0,
         "block": "eu_rest",
-        "deficit": 15,
-        "eligible": 2,
+        "deficit": 13,
+        "eligible": 6,
         "eligible_exhausted": true,
         "family": "forest",
-        "filled": 1,
+        "filled": 3,
         "rejections": {
-          "min_separation": 1
+          "min_separation": 3
         },
         "target": 16
       },
       {
         "absorbed": 0,
         "block": "eu_rest",
-        "deficit": 14,
-        "eligible": 0,
+        "deficit": 12,
+        "eligible": 4,
         "eligible_exhausted": true,
         "family": "rural_village",
-        "filled": 0,
-        "rejections": {},
+        "filled": 2,
+        "rejections": {
+          "min_separation": 2
+        },
         "target": 14
       },
       {
         "absorbed": 0,
         "block": "eu_rest",
-        "deficit": 11,
-        "eligible": 0,
+        "deficit": 7,
+        "eligible": 6,
         "eligible_exhausted": true,
         "family": "suburban",
-        "filled": 0,
-        "rejections": {},
+        "filled": 4,
+        "rejections": {
+          "min_separation": 2
+        },
         "target": 11
       },
       {
         "absorbed": 0,
         "block": "eu_rest",
         "deficit": 3,
-        "eligible": 6,
+        "eligible": 22,
         "eligible_exhausted": true,
         "family": "dense_urban",
         "filled": 4,
         "rejections": {
-          "min_separation": 2
+          "min_separation": 18
         },
         "target": 7
       },
@@ -187,6 +227,19 @@
         "filled": 1,
         "rejections": {},
         "target": 6
+      },
+      {
+        "absorbed": 0,
+        "block": "eu_rest",
+        "deficit": 3,
+        "eligible": 5,
+        "eligible_exhausted": true,
+        "family": "transport",
+        "filled": 1,
+        "rejections": {
+          "min_separation": 4
+        },
+        "target": 4
       },
       {
         "absorbed": 0,
@@ -226,69 +279,64 @@
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 23,
-        "eligible": 0,
+        "deficit": 17,
+        "eligible": 7,
         "eligible_exhausted": true,
         "family": "agriculture",
-        "filled": 0,
-        "rejections": {},
+        "filled": 6,
+        "rejections": {
+          "min_separation": 1
+        },
         "target": 23
       },
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 14,
-        "eligible": 5,
+        "deficit": 4,
+        "eligible": 16,
         "eligible_exhausted": true,
         "family": "forest",
-        "filled": 5,
-        "rejections": {},
+        "filled": 15,
+        "rejections": {
+          "min_separation": 1
+        },
         "target": 19
       },
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 15,
-        "eligible": 2,
+        "deficit": 8,
+        "eligible": 8,
         "eligible_exhausted": true,
         "family": "rural_village",
-        "filled": 1,
-        "rejections": {
-          "min_separation": 1
-        },
+        "filled": 8,
+        "rejections": {},
         "target": 16
       },
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 13,
-        "eligible": 0,
-        "eligible_exhausted": true,
-        "family": "suburban",
-        "filled": 0,
-        "rejections": {},
-        "target": 13
-      },
-      {
-        "absorbed": 0,
-        "block": "naip",
-        "deficit": 7,
-        "eligible": 2,
+        "deficit": 4,
+        "eligible": 7,
         "eligible_exhausted": true,
         "family": "dense_urban",
-        "filled": 2,
-        "rejections": {},
+        "filled": 5,
+        "rejections": {
+          "min_separation": 2
+        },
         "target": 9
       },
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 6,
-        "eligible": 1,
+        "deficit": 2,
+        "eligible": 7,
         "eligible_exhausted": true,
         "family": "industrial",
-        "filled": 1,
-        "rejections": {},
+        "filled": 5,
+        "rejections": {
+          "min_separation": 2
+        },
         "target": 7
       },
       {
@@ -305,11 +353,11 @@
       {
         "absorbed": 0,
         "block": "naip",
-        "deficit": 4,
-        "eligible": 0,
+        "deficit": 3,
+        "eligible": 1,
         "eligible_exhausted": true,
         "family": "construction",
-        "filled": 0,
+        "filled": 1,
         "rejections": {},
         "target": 4
       },
@@ -327,12 +375,14 @@
       {
         "absorbed": 0,
         "block": "southern",
-        "deficit": 8,
-        "eligible": 0,
+        "deficit": 5,
+        "eligible": 8,
         "eligible_exhausted": true,
         "family": "forest",
-        "filled": 0,
-        "rejections": {},
+        "filled": 3,
+        "rejections": {
+          "min_separation": 5
+        },
         "target": 8
       },
       {
@@ -396,17 +446,6 @@
         "deficit": 1,
         "eligible": 1,
         "eligible_exhausted": true,
-        "family": "water",
-        "filled": 1,
-        "rejections": {},
-        "target": 2
-      },
-      {
-        "absorbed": 0,
-        "block": "southern",
-        "deficit": 1,
-        "eligible": 1,
-        "eligible_exhausted": true,
         "family": "mountain",
         "filled": 1,
         "rejections": {},
@@ -425,10 +464,10 @@
       }
     ],
     "excluded_reasons": {
-      "family_disputed": 86
+      "family_disputed": 14
     },
-    "selected": 68,
-    "transition_fraction": 0.6029,
+    "selected": 123,
+    "transition_fraction": 0.6667,
     "transition_swaps": 0
   },
   "calibration": {
@@ -444,8 +483,8 @@
         3
       ],
       "route_id": "stac_cog",
-      "seconds": 1.91,
-      "wire_bytes": 7038917
+      "seconds": 2.65,
+      "wire_bytes": 7013179
     },
     "es_pnoa/pnoa_ma": {
       "delivered_gsd_m": 0.5,
@@ -456,8 +495,8 @@
         3
       ],
       "route_id": "ign_wms",
-      "seconds": 0.47,
-      "wire_bytes": 13745122
+      "seconds": 0.69,
+      "wire_bytes": 13797147
     },
     "it_fvg/trueorto_1720": {
       "delivered_gsd_m": 0.2,
@@ -468,8 +507,8 @@
         3
       ],
       "route_id": "irdat_wms",
-      "seconds": 48.15,
-      "wire_bytes": 103507554
+      "seconds": 46.46,
+      "wire_bytes": 109207100
     },
     "nl_pdok/ortho25": {
       "delivered_gsd_m": 0.42,
@@ -480,8 +519,8 @@
         3
       ],
       "route_id": "pdok_wmts_rd",
-      "seconds": 14.16,
-      "wire_bytes": 7053215
+      "seconds": 16.04,
+      "wire_bytes": 11705667
     },
     "nz_linz/nz_imagery": {
       "delivered_gsd_m": 0.25,
@@ -492,8 +531,8 @@
         3
       ],
       "route_id": "s3_static_cog",
-      "seconds": 13.89,
-      "wire_bytes": 41271427
+      "seconds": 17.13,
+      "wire_bytes": 41312775
     },
     "si_dof/dof050": {
       "delivered_gsd_m": 0.5,
@@ -504,8 +543,8 @@
         3
       ],
       "route_id": "jv_download_dof",
-      "seconds": 10.09,
-      "wire_bytes": 125647287
+      "seconds": 9.17,
+      "wire_bytes": 124585210
     },
     "us_naip/naip_pc": {
       "delivered_gsd_m": 0.6,
@@ -516,54 +555,54 @@
         4
       ],
       "route_id": "pc_blob_cog",
-      "seconds": 0.98,
-      "wire_bytes": 14110667
+      "seconds": 1.39,
+      "wire_bytes": 13537407
     }
   },
   "command": "python scripts/smoke_build.py --limit 300 --out data/aerial/corpus_smoke --seed 20260731",
   "counts": {
     "candidates": 242,
-    "dedup_survivors": 189,
-    "qc_pass": 189
+    "dedup_survivors": 235,
+    "qc_pass": 235
   },
   "cover": {
     "failed": 0,
     "failure_sample": {},
-    "labelled": 189,
-    "seconds": 8.8,
-    "transition": 115,
+    "labelled": 235,
+    "seconds": 9.7,
+    "transition": 151,
     "unusable": 0
   },
   "dedup_measurement": {
-    "crops_compared": 189,
+    "crops_compared": 235,
     "duplicate_rows_collapsed": 0,
     "embed_cosine_cross_source": {
       "max": 0.9914,
-      "median": 0.9162,
+      "median": 0.9167,
       "min": 0.0865,
-      "n": 12959,
-      "p01": 0.2732,
-      "p05": 0.7278,
-      "p95": 0.97,
+      "n": 21364,
+      "p01": 0.3014,
+      "p05": 0.6623,
+      "p95": 0.9703,
       "what": "cosine, different sources"
     },
     "embed_cosine_same_source": {
       "max": 0.9954,
-      "median": 0.9169,
+      "median": 0.9187,
       "min": 0.0816,
-      "n": 4807,
-      "p01": 0.2165,
-      "p05": 0.4814,
-      "p95": 0.9767,
+      "n": 6131,
+      "p01": 0.2466,
+      "p05": 0.5355,
+      "p95": 0.9755,
       "what": "cosine, same source"
     },
-    "embed_pairs_at_or_above_threshold": 17517,
+    "embed_pairs_at_or_above_threshold": 27179,
     "embed_threshold": 0.3,
     "phash_hamming": {
       "max": 48.0,
       "median": 32.0,
       "min": 14.0,
-      "n": 17766,
+      "n": 27495,
       "p01": 22.0,
       "p05": 24.0,
       "p95": 38.0,
@@ -608,7 +647,7 @@
           "width_m": 1027.8
         }
       ],
-      "seconds": 1.41,
+      "seconds": 1.01,
       "synthetic": false,
       "tiles": 36
     },
@@ -687,7 +726,7 @@
           "width_m": 2048.0
         }
       ],
-      "seconds": 0.05,
+      "seconds": 0.06,
       "synthetic": true,
       "tiles": 4
     },
@@ -805,7 +844,7 @@
           "width_m": 2847.0
         }
       ],
-      "seconds": 7.23,
+      "seconds": 7.8,
       "synthetic": false,
       "tiles": 12
     },
@@ -847,7 +886,7 @@
           "width_m": 2250.0
         }
       ],
-      "seconds": 0.38,
+      "seconds": 0.39,
       "synthetic": false,
       "tiles": 22
     },
@@ -891,12 +930,12 @@
           "width_m": 6627.2
         }
       ],
-      "seconds": 1.94,
+      "seconds": 1.96,
       "synthetic": false,
       "tiles": 56
     }
   },
-  "finished_utc": "2026-07-31T09:07:32Z",
+  "finished_utc": "2026-07-31T12:35:38Z",
   "gate": {
     "release_ready": [
       "ch_swisstopo/swissimage_dop10",
@@ -913,8 +952,8 @@
     "cache": {
       "bytes_held": 0,
       "evictions": 0,
-      "hits": 44,
-      "misses": 22,
+      "hits": 0,
+      "misses": 0,
       "oversized": 0
     },
     "cap_binds": {
@@ -927,11 +966,11 @@
     "counts": {
       "candidates": 242,
       "dedup_survivors": 242,
-      "fetch_rejected": 10,
-      "fetch_skipped": 0,
-      "fetch_written": 242,
+      "fetch_rejected": 0,
+      "fetch_skipped": 252,
+      "fetch_written": 0,
       "pool_entries": 252,
-      "qc_pass": 189
+      "qc_pass": 235
     },
     "dedup": {
       "geographic": {
@@ -967,9 +1006,7 @@
       "pHash is a global low-frequency signature: it will not match a duplicate that has been rotated, mirrored or re-cropped to a different footprint. Wave A only ever compares crops cut to the same 1024 m footprint on a north-up lattice, so this is not a live failure mode, but it does mean this stage is not a general near-duplicate detector.",
       "the pre-filter degrades to all-pairs WITHIN one bucket. If thousands of crops share a 16-bit band value - a pathological pool of near-identical featureless frames - that bucket costs O(k^2) distance evaluations. Measured on 5,000 crops of distinct ground the whole stage compares well under 1% of all pairs, but the bound is a distribution property, not a guarantee."
     ],
-    "fetch_rejections": {
-      "valid_fraction_below_minimum": 10
-    },
+    "fetch_rejections": {},
     "pool_refusals": [
       {
         "product_id": "naip_visualization",
@@ -1004,7 +1041,7 @@
     ],
     "qc_gaps": [
       "watermarks / labels / overlays (parent \u00a79): no reliable detector after three failed attempts; unresolved. It is a route-and-level property measured by data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. Wave A uses only unrendered native routes, where the failure mode does not arise. No QC check depends on it.",
-      "orthorectification errors (parent \u00a79): only the georeferencing SHORTFALL is measured - ground the crop asked for that the source did not deliver. A route that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a superset, and that excess is invisible to this check by design; measured on real crops it runs to 68 m for nl_pdok. So a source whose transform is internally consistent but globally WRONG - every tile shifted the same way - is not detected here, only at probe time. Building lean and mosaic smear require a reference image and are not detected at all.",
+      "orthorectification errors (parent \u00a79): only the georeferencing SHORTFALL is measured - ground the crop asked for that no contributing read delivered. A route that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a superset, and that excess is invisible to this check by design; measured on real crops it runs to 68 m for nl_pdok. So a source whose transform is internally consistent but globally WRONG - every tile shifted the same way - is not detected here, only at probe time. Mosaicking widens that gap rather than closing it: the check now measures the UNION of the reads, so it sees ground no tile covers, but tiles that are individually mis-georeferenced by the SAME offset still tile the crop seamlessly and pass. Measured on the 242 crops of the first complete live run, the union left at most 0.1021 m uncovered (nz_linz) against a 1.0 m tolerance, and the internal tile boundaries of the 14 ch_swisstopo mosaics are radiometrically indistinguishable from ordinary scene lines (|diff| across the seam 0.61 to 1.46x the scene median, every one under the scene's 99th percentile) - which is evidence the assembly is sound, not proof the absolute georeferencing is. Building lean and mosaic smear require a reference image and are not detected at all.",
       "false colour over unvegetated ground: check_false_colour separates CIR from RGB by the red/green correlation, which collapses only where near-infrared disagrees with visible red - i.e. over vegetation. Measured: mixing NIR towards the visible band lifts the correlation past the 0.30 threshold at a 30% mix, so a wholly built-up or bare-rock CIR crop is NOT detected. Band order is asserted at probe time (probe.checks.check_pixel_semantics), which is where this failure is actually caught.",
       "strong colour failure vs vivid natural colour: the colour-cast populations overlap (worst legitimate scene 0.34, worst failure 0.54, no gap). The threshold is a judgement placed at the geometric midpoint, so a crop just either side of 0.45 may be misjudged in either direction. The other two colour-failure signatures - a constant band and a clipped band - do separate cleanly and are what the check mainly rests on.",
       "a frame edge filled entirely by one uniform surface (calm water, unbroken snow) quantises to constant 8-bit lines and reads as a burned-in border. Four consecutive full-width constant lines are required, which makes this rare, but it is a false-positive direction, not a false-negative one.",
@@ -1016,7 +1053,6 @@
     ],
     "qc_rejections": {
       "missing_pixels": 6,
-      "orthorectification_error": 48,
       "source_border": 7
     },
     "shortfalls": {
@@ -1041,8 +1077,8 @@
       "sources.json",
       "splits.json"
     ],
-    "rows": 59,
-    "shard_bytes": 117483520,
+    "rows": 101,
+    "shard_bytes": 199342080,
     "shards": 1
   },
   "per_source_pool": {
@@ -1058,14 +1094,12 @@
   "per_source_qc_reasons": {
     "ch_swisstopo/swissimage_dop10": {
       "_crops": 14,
-      "_pass": 0,
-      "orthorectification_error": 14
+      "_pass": 14
     },
     "de_niedersachsen/dop20": {
       "_crops": 23,
-      "_pass": 11,
+      "_pass": 18,
       "missing_pixels": 5,
-      "orthorectification_error": 9,
       "source_border": 5
     },
     "es_pnoa/pnoa_ma": {
@@ -1082,88 +1116,20 @@
     },
     "nz_linz/nz_imagery": {
       "_crops": 12,
-      "_pass": 7,
-      "orthorectification_error": 5
+      "_pass": 12
     },
     "si_dof/dof050": {
       "_crops": 51,
-      "_pass": 36,
-      "orthorectification_error": 15
+      "_pass": 51
     },
     "us_naip/naip_pc": {
       "_crops": 94,
-      "_pass": 87,
+      "_pass": 92,
       "missing_pixels": 1,
-      "orthorectification_error": 5,
       "source_border": 2
     }
   },
-  "per_source_reads": {
-    "ch_swisstopo/swissimage_dop10": {
-      "decoded_bytes": 5159124276,
-      "read_failures": 0,
-      "reads": 64,
-      "seconds": 197.1126458242652,
-      "wire_bytes": 0,
-      "wire_bytes_measured": false
-    },
-    "de_niedersachsen/dop20": {
-      "decoded_bytes": 2881452342,
-      "read_failures": 0,
-      "reads": 66,
-      "seconds": 97.33274558885023,
-      "wire_bytes": 0,
-      "wire_bytes_measured": false
-    },
-    "es_pnoa/pnoa_ma": {
-      "decoded_bytes": 201326592,
-      "read_failures": 0,
-      "reads": 16,
-      "seconds": 8.82720807811711,
-      "wire_bytes": 201596224,
-      "wire_bytes_measured": true
-    },
-    "it_fvg/trueorto_1720": {
-      "decoded_bytes": 1258291200,
-      "read_failures": 0,
-      "reads": 16,
-      "seconds": 819.9491615049774,
-      "wire_bytes": 1258479360,
-      "wire_bytes_measured": true
-    },
-    "nl_pdok/ortho25": {
-      "decoded_bytes": 350945280,
-      "read_failures": 0,
-      "reads": 16,
-      "seconds": 213.52105549001135,
-      "wire_bytes": 19673129,
-      "wire_bytes_measured": true
-    },
-    "nz_linz/nz_imagery": {
-      "decoded_bytes": 1227644928,
-      "read_failures": 0,
-      "reads": 33,
-      "seconds": 533.9781470097369,
-      "wire_bytes": 0,
-      "wire_bytes_measured": false
-    },
-    "si_dof/dof050": {
-      "decoded_bytes": 1782000000,
-      "read_failures": 0,
-      "reads": 22,
-      "seconds": 237.66079773701495,
-      "wire_bytes": 2491444472,
-      "wire_bytes_measured": true
-    },
-    "us_naip/naip_pc": {
-      "decoded_bytes": 4199768972,
-      "read_failures": 0,
-      "reads": 223,
-      "seconds": 902.190306787903,
-      "wire_bytes": 0,
-      "wire_bytes_measured": false
-    }
-  },
+  "per_source_reads": {},
   "per_source_rejections": {
     "nz_linz/nz_imagery": {
       "valid_fraction_below_minimum": 10
@@ -1186,98 +1152,135 @@
     "southern": 76
   },
   "scene": {
+    "admissible_set_size": {
+      "1": 52,
+      "2": 35,
+      "3": 118,
+      "4": 27,
+      "5": 3
+    },
+    "arch": "ViT-L-14",
+    "checkpoint_sha256": "fcc2a7e21e171f4ffcb7a9c0206b8b74ac0c9eb83c67b576958b7a4ed6c8cecb",
     "dispute_reasons": {
-      "low_margin": 12,
-      "worldcover_inconsistent": 74
+      "low_margin": 14
     },
-    "disputed": 86,
+    "disputed": 14,
+    "encoder_agreement": 0.5872,
+    "encoder_families": {
+      "agriculture": 6,
+      "construction": 16,
+      "dense_urban": 25,
+      "forest": 36,
+      "industrial": 22,
+      "mountain": 4,
+      "rural_village": 27,
+      "suburban": 55,
+      "transport": 14,
+      "water": 30
+    },
     "families": {
-      "dense_urban": 16,
-      "forest": 18,
+      "agriculture": 15,
+      "construction": 1,
+      "dense_urban": 41,
+      "family_disputed": 14,
+      "forest": 40,
       "industrial": 20,
-      "mountain": 17,
-      "rural_village": 21,
-      "transport": 59,
-      "water": 38
+      "mountain": 1,
+      "rural_village": 24,
+      "suburban": 36,
+      "transport": 24,
+      "water": 19
     },
-    "labelled": 189,
-    "model_id": "chendelong/RemoteCLIP:RemoteCLIP-ViT-B-32.pt",
-    "seconds": 509.5
+    "labelled": 235,
+    "load_seconds": 15.2,
+    "model_id": "chendelong/RemoteCLIP:RemoteCLIP-ViT-L-14.pt",
+    "parameters_loaded": 427616513,
+    "seconds": 143.3,
+    "table_version": "scene_families_v2",
+    "tensors_loaded": 446
   },
   "seasons": {
-    "spring": 6,
-    "summer": 20,
-    "unknown": 163
+    "spring": 13,
+    "summer": 21,
+    "unknown": 201
   },
   "seed": 20260731,
   "shipped_by_source": {
-    "de_niedersachsen/dop20": 3,
+    "ch_swisstopo/swissimage_dop10": 5,
+    "de_niedersachsen/dop20": 7,
     "es_pnoa/pnoa_ma": 4,
     "it_fvg/trueorto_1720": 4,
     "nl_pdok/ortho25": 4,
-    "nz_linz/nz_imagery": 2,
-    "si_dof/dof050": 14,
-    "us_naip/naip_pc": 28
+    "nz_linz/nz_imagery": 6,
+    "si_dof/dof050": 19,
+    "us_naip/naip_pc": 52
   },
   "splits": {
     "balance": {
       "test": {
-        "admin_region": 0.9661,
-        "block": 0.5254,
-        "family": 0.4237,
-        "provider": 0.5254,
-        "season": 0.2712
+        "admin_region": 0.9109,
+        "block": 0.374,
+        "family": 0.4433,
+        "provider": 0.4158,
+        "season": 0.2178
       },
       "train": {
-        "admin_region": 0.0678,
-        "block": 0.0382,
-        "family": 0.0308,
-        "provider": 0.0382,
-        "season": 0.0197
+        "admin_region": 0.1188,
+        "block": 0.0542,
+        "family": 0.0359,
+        "provider": 0.0561,
+        "season": 0.0294
       },
       "val": {
-        "admin_region": 0.9661,
-        "block": 0.5254,
-        "family": 0.4237,
-        "provider": 0.5254,
-        "season": 0.2712
+        "admin_region": 0.9703,
+        "block": 0.4851,
+        "family": 0.7129,
+        "provider": 0.4851,
+        "season": 0.2178
       }
     },
     "counts": {
-      "test": 2,
-      "train": 55,
-      "val": 2
+      "test": 9,
+      "train": 89,
+      "val": 3
     },
     "discard_reasons": {
-      "buffer_10km:test:naip_pc__epsg26913__471_4324": 1,
-      "buffer_10km:test:naip_pc__epsg26915__435_4490": 4,
-      "buffer_10km:val:naip_pc__epsg26917__453_3088": 4
+      "buffer_10km:test:dop20__epsg25832__374_5704": 2,
+      "buffer_10km:test:naip_pc__epsg26913__469_4329": 1,
+      "buffer_10km:test:naip_pc__epsg26913__470_4322": 1,
+      "buffer_10km:test:naip_pc__epsg26913__470_4324": 2,
+      "buffer_10km:test:naip_pc__epsg26913__471_4318": 1,
+      "buffer_10km:test:naip_pc__epsg26915__437_4491": 6,
+      "buffer_10km:test:naip_pc__epsg26915__441_4490": 1,
+      "buffer_10km:val:naip_pc__epsg26917__452_3086": 7,
+      "buffer_10km:val:naip_pc__epsg26917__453_3088": 1
     },
-    "discarded": 9,
+    "discarded": 22,
     "min_inter_split_distance_m": null,
     "shortfalls": [
-      "val holds 2 crops against the pilot cap of 15; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks",
-      "test holds 2 crops against the pilot cap of 15; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks",
-      "val differs from the corpus by total variation 0.525 on block; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "val differs from the corpus by total variation 0.424 on family; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "val differs from the corpus by total variation 0.271 on season; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "val differs from the corpus by total variation 0.525 on provider; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "val differs from the corpus by total variation 0.966 on admin_region; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "test differs from the corpus by total variation 0.525 on block; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "test differs from the corpus by total variation 0.424 on family; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "test differs from the corpus by total variation 0.271 on season; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "test differs from the corpus by total variation 0.525 on provider; parent \u00a710 asks for region/scene/season/provider balance within each split",
-      "test differs from the corpus by total variation 0.966 on admin_region; parent \u00a710 asks for region/scene/season/provider balance within each split"
+      "val holds 3 crops against the pilot cap of 15; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks",
+      "test holds 9 crops against the pilot cap of 15; the 90/5/5 block hash and the 10 km buffer did not leave enough blocks",
+      "train differs from the corpus by total variation 0.119 on admin_region; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "val differs from the corpus by total variation 0.485 on block; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "val differs from the corpus by total variation 0.713 on family; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "val differs from the corpus by total variation 0.218 on season; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "val differs from the corpus by total variation 0.485 on provider; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "val differs from the corpus by total variation 0.970 on admin_region; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "test differs from the corpus by total variation 0.374 on block; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "test differs from the corpus by total variation 0.443 on family; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "test differs from the corpus by total variation 0.218 on season; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "test differs from the corpus by total variation 0.416 on provider; parent \u00a710 asks for region/scene/season/provider balance within each split",
+      "test differs from the corpus by total variation 0.911 on admin_region; parent \u00a710 asks for region/scene/season/provider balance within each split"
     ]
   },
-  "started_utc": "2026-07-31T08:40:05Z",
+  "started_utc": "2026-07-31T12:22:37Z",
   "timings": {
     "allocate_s": 0.0,
-    "discovery_s": 11.9,
-    "ingest_s": 990.3,
-    "label_s": 522.2,
-    "package_s": 0.3,
-    "total_s": 1524.7
+    "discovery_s": 12.1,
+    "ingest_s": 473.7,
+    "label_s": 153.1,
+    "package_s": 0.6,
+    "total_s": 639.5
   },
   "workers": 8
 }

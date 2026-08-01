@@ -2,8 +2,8 @@
   "cache": {
     "bytes_held": 0,
     "evictions": 0,
-    "hits": 44,
-    "misses": 22,
+    "hits": 0,
+    "misses": 0,
     "oversized": 0
   },
   "cap_binds": {
@@ -16,11 +16,11 @@
   "counts": {
     "candidates": 242,
     "dedup_survivors": 242,
-    "fetch_rejected": 10,
-    "fetch_skipped": 0,
-    "fetch_written": 242,
+    "fetch_rejected": 0,
+    "fetch_skipped": 252,
+    "fetch_written": 0,
     "pool_entries": 252,
-    "qc_pass": 189
+    "qc_pass": 235
   },
   "dedup": {
     "geographic": {
@@ -56,9 +56,7 @@
     "pHash is a global low-frequency signature: it will not match a duplicate that has been rotated, mirrored or re-cropped to a different footprint. Wave A only ever compares crops cut to the same 1024 m footprint on a north-up lattice, so this is not a live failure mode, but it does mean this stage is not a general near-duplicate detector.",
     "the pre-filter degrades to all-pairs WITHIN one bucket. If thousands of crops share a 16-bit band value - a pathological pool of near-identical featureless frames - that bucket costs O(k^2) distance evaluations. Measured on 5,000 crops of distinct ground the whole stage compares well under 1% of all pairs, but the bound is a distribution property, not a guarantee."
   ],
-  "fetch_rejections": {
-    "valid_fraction_below_minimum": 10
-  },
+  "fetch_rejections": {},
   "pool_refusals": [
     {
       "product_id": "naip_visualization",
@@ -93,7 +91,7 @@
   ],
   "qc_gaps": [
     "watermarks / labels / overlays (parent \u00a79): no reliable detector after three failed attempts; unresolved. It is a route-and-level property measured by data/aerial/probe/watermark.py, not a per-crop one, so no check lives here. Wave A uses only unrendered native routes, where the failure mode does not arise. No QC check depends on it.",
-    "orthorectification errors (parent \u00a79): only the georeferencing SHORTFALL is measured - ground the crop asked for that the source did not deliver. A route that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a superset, and that excess is invisible to this check by design; measured on real crops it runs to 68 m for nl_pdok. So a source whose transform is internally consistent but globally WRONG - every tile shifted the same way - is not detected here, only at probe time. Building lean and mosaic smear require a reference image and are not detected at all.",
+    "orthorectification errors (parent \u00a79): only the georeferencing SHORTFALL is measured - ground the crop asked for that no contributing read delivered. A route that can only fetch whole tiles (WMTS) or whole native pixels (COG) delivers a superset, and that excess is invisible to this check by design; measured on real crops it runs to 68 m for nl_pdok. So a source whose transform is internally consistent but globally WRONG - every tile shifted the same way - is not detected here, only at probe time. Mosaicking widens that gap rather than closing it: the check now measures the UNION of the reads, so it sees ground no tile covers, but tiles that are individually mis-georeferenced by the SAME offset still tile the crop seamlessly and pass. Measured on the 242 crops of the first complete live run, the union left at most 0.1021 m uncovered (nz_linz) against a 1.0 m tolerance, and the internal tile boundaries of the 14 ch_swisstopo mosaics are radiometrically indistinguishable from ordinary scene lines (|diff| across the seam 0.61 to 1.46x the scene median, every one under the scene's 99th percentile) - which is evidence the assembly is sound, not proof the absolute georeferencing is. Building lean and mosaic smear require a reference image and are not detected at all.",
     "false colour over unvegetated ground: check_false_colour separates CIR from RGB by the red/green correlation, which collapses only where near-infrared disagrees with visible red - i.e. over vegetation. Measured: mixing NIR towards the visible band lifts the correlation past the 0.30 threshold at a 30% mix, so a wholly built-up or bare-rock CIR crop is NOT detected. Band order is asserted at probe time (probe.checks.check_pixel_semantics), which is where this failure is actually caught.",
     "strong colour failure vs vivid natural colour: the colour-cast populations overlap (worst legitimate scene 0.34, worst failure 0.54, no gap). The threshold is a judgement placed at the geometric midpoint, so a crop just either side of 0.45 may be misjudged in either direction. The other two colour-failure signatures - a constant band and a clipped band - do separate cleanly and are what the check mainly rests on.",
     "a frame edge filled entirely by one uniform surface (calm water, unbroken snow) quantises to constant 8-bit lines and reads as a burned-in border. Four consecutive full-width constant lines are required, which makes this rare, but it is a false-positive direction, not a false-negative one.",
@@ -105,7 +103,6 @@
   ],
   "qc_rejections": {
     "missing_pixels": 6,
-    "orthorectification_error": 48,
     "source_border": 7
   },
   "shortfalls": {
