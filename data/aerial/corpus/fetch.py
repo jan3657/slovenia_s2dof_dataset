@@ -441,8 +441,52 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
 
 # ── pool driver ───────────────────────────────────────────────────────────────
 # 8 is the measured concurrency knee for OGC routes (Phase 0 throughput
-# probes); more connections queue at the server rather than moving more bytes.
+# spike) - and it is a property of ONE ENDPOINT, not of the run. Applying it
+# globally left seven sources idle while one was served. It is now the
+# PER-HOST limit; `max_in_flight` bounds the total.
 DEFAULT_WORKERS = 8
+
+
+def host_of(entry) -> str:
+    """The URL authority a fetch will actually contact.
+
+    Two products served by one agency share a limit, which is the point: the
+    politeness budget belongs to the endpoint, not to our source ids.
+
+    `.hostname`, not `.netloc`: netloc keeps userinfo, port and case, so
+    `https://ipi.eprostor.gov.si/x` and `https://IPI.eprostor.gov.si:443/x`
+    would land on two DIFFERENT semaphores and `2 x workers` would reach one
+    real server - which breaks the one invariant this task exists to hold.
+    `.hostname` lower-cases the host and strips both.
+
+    `entry.href` is accessed directly, not through `getattr(..., "")`:
+    `PoolEntry.href` is a required field, so a default here would silently
+    degrade every host to `source_id` if the field were ever renamed, turning
+    a broken invariant into a quiet one instead of a loud one.
+    """
+    from urllib.parse import urlsplit
+
+    return urlsplit(entry.href).hostname or entry.source_id
+
+
+def _cache_bytes_for(max_cache_bytes: int, max_in_flight: int, workers: int) -> int:
+    """Scale the tile cache's byte budget to how wide the pool actually runs.
+
+    `DEFAULT_CACHE_BYTES` was sized for `workers` whole-tile reads (each
+    ~100 MB-scale) in flight against ONE host. `workers` is now a per-host
+    limit rather than a global one, so a multi-host run can have up to
+    `max_in_flight` groups live at once - `workers x len(hosts)` by default.
+    Left unscaled, a cache sized for the old single-host width would start
+    evicting tiles a still-running group needs as soon as the pool is wider
+    than one host's worth of workers, and every eviction is a re-read: an
+    extra request to the very host this task exists to protect.
+
+    An explicit, non-default `max_cache_bytes` is a deliberate caller choice
+    and is returned unchanged - this only widens the one nobody set.
+    """
+    if max_cache_bytes != DEFAULT_CACHE_BYTES:
+        return max_cache_bytes
+    return max_cache_bytes * max(1, max_in_flight) // max(1, workers)
 
 
 @dataclass(frozen=True)
@@ -495,6 +539,7 @@ def registry_driver_factory(registry, **driver_kwargs):
 
 def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                workers: int = DEFAULT_WORKERS,
+               max_in_flight: int | None = None,
                tile_cache: NativeReadCache | None = None,
                max_cache_bytes: int = DEFAULT_CACHE_BYTES,
                discard_after_group: bool = True) -> FetchReport:
@@ -516,24 +561,63 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     Peak memory is therefore bounded by the tiles the in-flight groups need
     together rather than by `workers x tile size`; the cache's own byte bound
     still backstops it, at the cost of a re-read if a tile is evicted before
-    its last group runs (`cache_stats.evictions` reports that).
+    its last group runs (`cache_stats.evictions` reports that). A caller who
+    leaves `max_cache_bytes` at its default gets it SCALED to the pool's
+    actual width (see `_cache_bytes_for`): `DEFAULT_CACHE_BYTES` was sized
+    for `workers` whole-tile reads against one host, and `workers` is now a
+    per-host limit, so a multi-host run can have `max_in_flight` (up to
+    `workers x len(hosts)`) groups live at once. An unscaled cache under that
+    wider pool would evict tiles a still-running group needs, and every
+    eviction is a re-read - an extra request to the very host this task
+    exists to protect.
 
     Resumability is carried entirely by the per-crop sidecars, so this needs
     no shared mutable state beyond the cache and an interrupted run is
     restarted by calling it again with the same entries.
+
+    `workers` is now a PER-HOST limit, not a global one: eight independent
+    public map servers each get their own `workers`-deep semaphore, so one
+    slow or throttled host no longer holds the other seven idle behind a
+    single shared cap. `max_in_flight` bounds how many groups run at once
+    across ALL hosts combined (default: `workers` times the number of hosts
+    actually present, i.e. no tighter than letting every host run at its own
+    limit simultaneously). With a single host - every existing caller and
+    test - "N per host" and "N globally" are the same number, so behaviour is
+    unchanged.
+
+    Dispatch order is round-robin BY HOST, not the group order itself: groups
+    are sorted by their tile-set key first (so the `outstanding`/`discard`
+    accounting still sees neighbouring tiles close together, which is what
+    makes a shared tile's last consumer usually run soon after its first),
+    but that sort leaves every host's groups contiguous. `Executor.map`
+    submits every task up front and a thread that blocks on a semaphore
+    keeps its task rather than returning it to the queue, so a host-clustered
+    submission order means the pool's first `threads` workers can ALL land on
+    the same host - `workers` of them proceed, the rest sit blocked on that
+    host's semaphore while other hosts' work waits untouched further down the
+    queue. Interleaving round-robin by host, while preserving each host's
+    internal order, spreads the first `threads` submissions across hosts so
+    the width the semaphores allow is the width that is actually reached.
     """
     import threading
     from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
-
-    if tile_cache is None:
-        tile_cache = NativeReadCache(max_bytes=max_cache_bytes)
+    from itertools import zip_longest
 
     groups: dict[str, list[PoolEntry]] = {}
     for entry in entries:
         groups.setdefault(crop_group_key(entry), []).append(entry)
     ordered = [(key, sorted(groups[key], key=lambda e: e.crop_id))
                for key in sorted(groups)]
+
+    hosts = {host_of(group[0]) for _, group in ordered}
+    if max_in_flight is None:
+        max_in_flight = max(1, workers) * max(1, len(hosts))
+    threads = max(1, min(max_in_flight, len(ordered)))
+
+    if tile_cache is None:
+        tile_cache = NativeReadCache(
+            max_bytes=_cache_bytes_for(max_cache_bytes, max_in_flight, workers))
 
     # Work items still to come that need each source tile. Sorting the groups
     # by their key keeps crops over neighbouring tiles adjacent in the queue,
@@ -543,26 +627,52 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         outstanding.update(entry_tile_keys(group[0]))
     counter_lock = threading.Lock()
 
+    # One semaphore per host, built lazily: it is the only thing standing
+    # between "eight independent agencies" and "one shared queue that treats
+    # them as if they were the same server".
+    sems: dict[str, threading.Semaphore] = {}
+    sems_lock = threading.Lock()
+
+    def semaphore_for(host: str) -> threading.Semaphore:
+        with sems_lock:
+            sem = sems.get(host)
+            if sem is None:
+                sem = sems[host] = threading.Semaphore(max(1, workers))
+            return sem
+
     def one_group(item) -> list[FetchOutcome]:
         key, group = item
         # One driver pair per group, not per crop: a rasterio handle and an
         # HTTP session are not safe to share across threads, but a group runs
-        # entirely in one thread.
-        raster, transport = driver_for(group[0])
-        try:
-            return [fetch_crop(entry, raster=raster, transport=transport,
-                               out_root=out_root, tile_cache=tile_cache)
-                    for entry in group]
-        finally:
-            if discard_after_group:
-                with counter_lock:
-                    for tile_key in entry_tile_keys(group[0]):
-                        outstanding[tile_key] -= 1
-                        if outstanding[tile_key] <= 0:
-                            tile_cache.discard(tile_key)
+        # entirely in one thread. The semaphore covers driver construction
+        # too - opening the HTTP session is already contact with the host,
+        # not just the reads that follow it.
+        with semaphore_for(host_of(group[0])):
+            raster, transport = driver_for(group[0])
+            try:
+                return [fetch_crop(entry, raster=raster, transport=transport,
+                                   out_root=out_root, tile_cache=tile_cache)
+                        for entry in group]
+            finally:
+                if discard_after_group:
+                    with counter_lock:
+                        for tile_key in entry_tile_keys(group[0]):
+                            outstanding[tile_key] -= 1
+                            if outstanding[tile_key] <= 0:
+                                tile_cache.discard(tile_key)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        outcomes = [o for chunk in pool.map(one_group, ordered) for o in chunk]
+    # Round-robin the SUBMISSION order across hosts so the first `threads`
+    # tasks the pool pulls span every host instead of exhausting one - see
+    # the docstring. Each host's own relative order (its tile-set key sort)
+    # is preserved; only the interleaving across hosts changes.
+    by_host: dict[str, list] = {}
+    for item in ordered:
+        by_host.setdefault(host_of(item[1][0]), []).append(item)
+    dispatch_order = [item for row in zip_longest(*by_host.values())
+                      for item in row if item is not None]
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        outcomes = [o for chunk in pool.map(one_group, dispatch_order) for o in chunk]
 
     outcomes.sort(key=lambda o: o.crop_id)
     rejections = Counter(o.reason for o in outcomes if o.status == "rejected")

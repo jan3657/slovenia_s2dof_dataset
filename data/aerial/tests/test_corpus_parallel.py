@@ -1,0 +1,102 @@
+"""Ordering and determinism for the shared process-pool map.
+
+`candidates.parquet` is compared byte-for-byte against the serial build, so the
+only property that matters here is that parallel output equals serial output
+element for element, whatever order the workers happen to finish in.
+"""
+import os
+import time
+from unittest import mock
+
+from data.aerial.corpus.parallel import default_workers, ordered_map
+
+
+def _slow_square(n: int) -> int:
+    # Descending sleep: without index-keyed collection the first item finishes
+    # LAST, so any completion-ordered implementation fails this test.
+    time.sleep((20 - n) * 0.005)
+    return n * n
+
+
+def _identity(x):
+    return x
+
+
+def test_parallel_output_is_in_input_order_not_completion_order():
+    items = list(range(20))
+    assert ordered_map(_slow_square, items, workers=4) == tuple(n * n for n in items)
+
+
+def test_parallel_result_equals_serial_result():
+    items = list(range(20))
+    assert ordered_map(_slow_square, items, workers=4) == ordered_map(
+        _slow_square, items, workers=1)
+
+
+def test_one_worker_runs_inline_and_still_returns_a_tuple():
+    assert ordered_map(_identity, [1, 2, 3], workers=1) == (1, 2, 3)
+
+
+def test_empty_input_is_allowed():
+    assert ordered_map(_identity, [], workers=4) == ()
+
+
+def test_default_workers_leaves_headroom_and_is_at_least_one():
+    import os
+    assert default_workers() >= 1
+    assert default_workers() <= max(1, (os.cpu_count() or 1))
+
+
+def test_default_workers_respects_aerial_workers_override(monkeypatch):
+    """Valid AERIAL_WORKERS environment variable overrides detected value."""
+    monkeypatch.setenv("AERIAL_WORKERS", "16")
+    assert default_workers() == 16
+
+
+def test_default_workers_ignores_invalid_aerial_workers(monkeypatch):
+    """Invalid AERIAL_WORKERS values fall back to detection."""
+    # Monkeypatch both sched_getaffinity and cpu_count to ensure fallback detection
+    monkeypatch.setenv("AERIAL_WORKERS", "banana")
+    with mock.patch("os.sched_getaffinity") as mock_affinity:
+        mock_affinity.return_value = {0, 1, 2, 3, 4, 5, 6, 7}  # 8 cpus
+        result = default_workers()
+        assert result == 6  # 8 - 2
+
+
+def test_default_workers_ignores_zero_or_negative_aerial_workers(monkeypatch):
+    """Non-positive AERIAL_WORKERS values fall back to detection."""
+    for bad_value in ["0", "-4", "-1"]:
+        monkeypatch.setenv("AERIAL_WORKERS", bad_value)
+        with mock.patch("os.sched_getaffinity") as mock_affinity:
+            mock_affinity.return_value = {0, 1, 2, 3}  # 4 cpus
+            result = default_workers()
+            assert result == 2  # 4 - 2
+
+
+def test_default_workers_prefers_affinity_mask_over_cpu_count(monkeypatch):
+    """Affinity mask takes priority over os.cpu_count().
+
+    This is the test that would have caught the original bug on a 256-core
+    machine cgroup-limited to 32. Verify that affinity (32) is used, not
+    cpu_count (256).
+    """
+    monkeypatch.delenv("AERIAL_WORKERS", raising=False)
+    with mock.patch("os.sched_getaffinity") as mock_affinity, \
+         mock.patch("os.cpu_count") as mock_cpu_count:
+        # Simulate 256-core machine limited to 32 via cgroup
+        mock_affinity.return_value = set(range(32))  # 32 cpus available
+        mock_cpu_count.return_value = 256  # But os.cpu_count says 256
+        result = default_workers()
+        # Should use affinity (32), not cpu_count (256)
+        assert result == 30  # 32 - 2
+        # Verify that affinity was called and cpu_count was NOT called
+        mock_affinity.assert_called()
+        mock_cpu_count.assert_not_called()
+
+
+def test_default_workers_result_is_always_at_least_one():
+    """Result is never less than 1, even with tiny affinity masks."""
+    with mock.patch("os.sched_getaffinity") as mock_affinity:
+        mock_affinity.return_value = {0}  # Only 1 cpu
+        result = default_workers()
+        assert result >= 1

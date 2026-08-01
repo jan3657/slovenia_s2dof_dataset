@@ -582,3 +582,110 @@ def test_the_real_load_does_not_import_transformers():
         del sys.modules[name]
     load_remoteclip(_cached_checkpoint(), arch="ViT-B-32")
     assert "transformers" not in sys.modules
+
+
+# --- device selection ---------------------------------------------------
+# Serial CPU inference is 0.65 s/crop, 45 h at 250 000 crops; this host has
+# five idle A100-40GBs. select_device is the only place that decision is
+# made, and it is deliberately indirected through `_cuda_is_available` so it
+# is testable without a GPU: a contributor's laptop with no CUDA must not
+# fail this suite, and CI without a GPU must not either.
+def test_select_device_prefers_cuda_when_present_and_falls_back_when_not(
+        monkeypatch):
+    """No GPU on a contributor's laptop must not mean a failing suite."""
+    from data.aerial.corpus import label_scene
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: True)
+    assert label_scene.select_device() == "cuda"
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: False)
+    assert label_scene.select_device() == "cpu"
+
+
+def test_an_explicit_device_request_is_honoured_even_without_cuda(monkeypatch):
+    """An explicit --device is an instruction, not a hint: it must not be
+    silently downgraded, or a run that was meant to be reproducible on GPU
+    would quietly produce CPU numbers instead."""
+    from data.aerial.corpus import label_scene
+
+    monkeypatch.setattr(label_scene, "_cuda_is_available", lambda: False)
+    assert label_scene.select_device("cuda") == "cuda"
+    assert label_scene.select_device("cpu") == "cpu"
+
+
+# --- parallel decode must not reorder the embeddings ---------------------
+# Measured 2026-07-31 on 235 real crops: decode+preprocess was 105.4 ms/crop
+# (89% of wall time) against 12.6 ms/crop for `encode_image` on an idle A100 -
+# a single Python thread feeding the card left it idle almost the whole run.
+# `image_embeddings` now overlaps the NEXT batch's decode, on a thread pool,
+# with the CURRENT batch's `encode_image`. The embeddings are consumed
+# POSITIONALLY against `png_paths` downstream, so this must not change which
+# embedding lands at which index - only when the decode work happens.
+def test_image_embeddings_preserves_order_under_parallel_decode(tmp_path):
+    """Rig each crop's decode to take LONGER the EARLIER it appears in
+    `png_paths`, so a completion-ordered implementation (e.g.
+    `as_completed`) would visibly reorder the output; a submission-ordered
+    one (`concurrent.futures.Executor.map`, which this uses) must not."""
+    import time
+
+    import torch
+    from PIL import Image
+
+    from data.aerial.corpus.label_scene import image_embeddings
+
+    n = 6
+    paths = []
+    for i in range(n):
+        p = tmp_path / f"crop_{i}.png"
+        Image.new("RGB", (4, 4), color=(i * 20, i * 20, i * 20)).save(p)
+        paths.append(p)
+
+    def preprocess(img):
+        value = float(img.getpixel((0, 0))[0]) / 20.0    # recovers i exactly
+        time.sleep((n - 1 - value) * 0.03)                # earlier i sleeps longest
+        return torch.tensor([value, 1.0], dtype=torch.float32)
+
+    class _IdentityModel:
+        def encode_image(self, x):
+            return x
+
+    out = image_embeddings(_IdentityModel(), preprocess, paths,
+                           device="cpu", batch_size=2, workers=n)
+
+    expected = np.stack([np.array([i, 1.0]) / np.linalg.norm([i, 1.0])
+                         for i in range(n)])
+    assert out == pytest.approx(expected)
+
+
+def test_image_embeddings_matches_the_serial_result(tmp_path):
+    """Parity check between worker counts: both are pipelined (workers=1
+    still decodes batch i+1 while encoding batch i), so results must agree.
+    This is not a deterministic order guard - it only works because preprocess
+    has no sleeps, so completion order coincides with submission order by luck.
+    The order guard against batch reordering is the other test, which injects
+    sleeps to make completion order diverge from submission order."""
+    import torch
+    from PIL import Image
+
+    from data.aerial.corpus.label_scene import image_embeddings
+
+    n = 5
+    paths = []
+    for i in range(n):
+        p = tmp_path / f"crop_{i}.png"
+        Image.new("RGB", (4, 4), color=(i * 30, i * 30, i * 30)).save(p)
+        paths.append(p)
+
+    def preprocess(img):
+        value = float(img.getpixel((0, 0))[0]) / 30.0
+        return torch.tensor([value, 2.0], dtype=torch.float32)
+
+    class _IdentityModel:
+        def encode_image(self, x):
+            return x
+
+    serial = image_embeddings(_IdentityModel(), preprocess, paths,
+                              device="cpu", batch_size=2, workers=1)
+    parallel = image_embeddings(_IdentityModel(), preprocess, paths,
+                                device="cpu", batch_size=2, workers=4)
+    assert parallel == pytest.approx(serial)
