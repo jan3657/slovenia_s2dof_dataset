@@ -30,6 +30,8 @@ import dataclasses
 import json
 import os
 import tempfile
+import threading
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -47,6 +49,7 @@ from data.aerial.corpus.tile_cache import (
     tile_cache_key_for, window_native_read,
 )
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
+from data.aerial.drivers.transport.resolver import install_bounded_resolver
 from data.aerial.grid.resample import (
     MIN_VALID_FRACTION, ResampleError, grid_for_bbox, to_target_grid,
 )
@@ -67,6 +70,11 @@ FETCH_REJECT_REASONS = (
     "missing_rgb_bands",
     "wrong_crop_size",
     "too_many_source_tiles",        # over MAX_TILES_PER_CROP; never truncated
+    # The two below are facts about an ENDPOINT, not about a crop, so unlike
+    # every reason above they are NOT persisted as a `.reject.json`: a resumed
+    # run must retry them. See `abandoned` inside `fetch_pool`.
+    "fetch_timeout",                # the group blew its wall-clock budget
+    "host_circuit_open",            # its host had already been taken out
 )
 
 
@@ -446,6 +454,20 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
 # PER-HOST limit; `max_in_flight` bounds the total.
 DEFAULT_WORKERS = 8
 
+# Wall-clock budget for ONE work item (one tile set, all its crops). Deliberately
+# generous: the slowest healthy route measured on this pipeline is nz_linz at
+# ~43 s per read, and a group may read up to `MAX_TILES_PER_CROP` tiles, so a
+# healthy group finishes two orders of magnitude inside this. It is a hang
+# detector, not a latency target - the fault it exists for consumed 3m50s of CPU
+# in 10h31m of wall clock.
+DEFAULT_GROUP_TIMEOUT_S = 900.0
+
+# Consecutive timed-out groups after which a host is dropped from the schedule
+# for the rest of the run. Small on purpose: the whole point is that one dead
+# endpoint cannot spend the run's thread budget, and every trip costs
+# `host_failure_limit x group_timeout_s` of one thread before it fires.
+DEFAULT_HOST_FAILURE_LIMIT = 3
+
 
 def host_of(entry) -> str:
     """The URL authority a fetch will actually contact.
@@ -489,6 +511,51 @@ def _cache_bytes_for(max_cache_bytes: int, max_in_flight: int, workers: int) -> 
     return max_cache_bytes * max(1, max_in_flight) // max(1, workers)
 
 
+class _HostBreaker:
+    """Consecutive-timeout counter per host, and the set it has taken out.
+
+    "Consecutive" is counted per host and reset by any group that completes,
+    so a merely slow host that still delivers is never tripped - only one that
+    has stopped answering. Once open a host stays open for the rest of the
+    run. Measured, the fault does not recover on its own - the dumps 200 s
+    apart show every stuck thread in the byte-identical frame, and one run
+    stayed that way for 10h31m - so re-probing would just spend another
+    `group_timeout_s` of a thread each time.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self._limit = max(1, int(limit))
+        self._lock = threading.Lock()
+        self._consecutive: Counter = Counter()
+        self._timeouts: Counter = Counter()
+        self._open: list[str] = []
+
+    def is_open(self, host: str) -> bool:
+        with self._lock:
+            return host in self._open
+
+    def record_timeout(self, host: str) -> None:
+        with self._lock:
+            self._timeouts[host] += 1
+            self._consecutive[host] += 1
+            if self._consecutive[host] >= self._limit and host not in self._open:
+                self._open.append(host)
+
+    def record_success(self, host: str) -> None:
+        with self._lock:
+            self._consecutive[host] = 0
+
+    @property
+    def timeouts(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._timeouts)
+
+    @property
+    def tripped(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._open)
+
+
 @dataclass(frozen=True)
 class FetchReport:
     outcomes: tuple[FetchOutcome, ...]
@@ -498,6 +565,11 @@ class FetchReport:
     rejected: int
     rejections: dict          # reason -> count, for the QC report (§5 invariant 5)
     cache_stats: CacheStats
+    # A stall must be visible in the REPORT, not only in a watchdog dump: these
+    # are what tell an operator, after the fact, that a run's shortfall was one
+    # dead endpoint rather than missing coverage.
+    host_timeouts: dict = dataclasses.field(default_factory=dict)  # host -> groups
+    breaker_trips: tuple[str, ...] = ()      # hosts dropped, in trip order
 
 
 def registry_driver_factory(registry, **driver_kwargs):
@@ -542,7 +614,9 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                max_in_flight: int | None = None,
                tile_cache: NativeReadCache | None = None,
                max_cache_bytes: int = DEFAULT_CACHE_BYTES,
-               discard_after_group: bool = True) -> FetchReport:
+               discard_after_group: bool = True,
+               group_timeout_s: float = DEFAULT_GROUP_TIMEOUT_S,
+               host_failure_limit: int = DEFAULT_HOST_FAILURE_LIMIT) -> FetchReport:
     """Ingest every entry, resumably and in parallel, ONE SOURCE TILE SET AT A TIME.
 
     Work is grouped by the crop's whole TILE SET and dispatched per group, not
@@ -598,11 +672,83 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     queue. Interleaving round-robin by host, while preserving each host's
     internal order, spreads the first `threads` submissions across hosts so
     the width the semaphores allow is the width that is actually reached.
+
+    LIVENESS. Verification runs stalled at 51, 66, 83 and 108 crops and stayed
+    stalled - one of them for 10h31m. What that is, MEASURED (faulthandler
+    dumps 200 s apart off a live wedge, every thread in a byte-identical
+    frame):
+
+      * It is not the proxy. A 4 MiB range-read ramp through it at concurrency
+        1 -> 64 gave zero failures and 7.8 -> 62.7 MB/s, still climbing.
+      * It is not concurrency, and it is NOT a regression from the per-host
+        cap above. It reproduces identically at `workers=1` - the same total
+        width as the old global cap. Do not try to fix it by narrowing the
+        pool.
+      * It is THREE distinct unbounded network waits, all inside a work item:
+        `socket.getaddrinfo` (from `https.get` and from `geotiff_file._fetch`;
+        no timeout for it exists at the Python level), `rasterio.open`, and
+        `src.read`. The last two run inside `rasterio.Env(**gdal_env())` with
+        `GDAL_HTTP_TIMEOUT=300` and `MAX_RETRY=3` verified bound - and still
+        do not fire.
+      * And that is what killed the POOL rather than just those crops: with
+        most workers dead in those calls, the rest blocked on the per-host
+        semaphore behind them, and `pool.map` never returned.
+
+    None of those three can be interrupted from Python. So the pool does not
+    try to interrupt them; it bounds what it can and finishes anyway, in three
+    parts.
+
+    A group gets `group_timeout_s` of wall clock. It runs on its own DAEMON
+    thread and the pool worker waits on that thread rather than doing the work
+    inline; when the budget expires the worker records the group's crops as
+    `fetch_timeout` and returns, so `pool.map` keeps draining and the run
+    finishes. The deadline is therefore on the RESULT side, which is the only
+    side that can hold one - and it covers all three hang paths at once,
+    because all three are below `run_group`. Be exact about what that is and is
+    not: the read is NOT cancelled, and nothing here pretends otherwise. The
+    abandoned thread is left holding its host semaphore permit ON PURPOSE - the
+    permit is retired along with the thread, so the pool stops SCHEDULING
+    behind a wedge even though it cannot unwedge it. Daemon, because a
+    non-daemon thread stuck in libcurl would hold the interpreter open at exit
+    and turn a partial run into no run at all. THE RUN COMPLETES AND REPORTS
+    WITH THREADS STILL PARKED; that is the design, not an accident of it. The
+    cost is one supervising thread per in-flight group, which is cheap next to
+    a 100 MB download.
+
+    The semaphore acquire is bounded too, and that is not decoration: two of
+    the ten threads in the measured wedge were blocked on exactly that line,
+    queued behind workers that would never come back. A timed-out group never
+    returns its permit, so an unbounded acquire here would simply move the
+    wedge one level up.
+
+    After `host_failure_limit` CONSECUTIVE timeouts a host is dropped from the
+    schedule for the rest of the run and its remaining groups are shed as
+    `host_circuit_open` without being attempted. This is the load-bearing part
+    once several workers are stuck: without it, a host whose permits have all
+    been retired would cost every one of its remaining groups a full
+    `group_timeout_s` of a thread - which is how a few dozen crops became ten
+    hours.
+
+    Neither reason is written to disk as a `.reject.json`. Every other
+    rejection is a fact about the crop and is persisted so the QC report can be
+    rebuilt without re-fetching; these two are facts about an ENDPOINT, and
+    persisting them would permanently retire every crop behind a host that was
+    briefly down - tens of thousands of them on a 250k run, unrecoverable by
+    any resumed pass. They are reported instead: through `rejections`, and
+    through `host_timeouts` and `breaker_trips`, which reach
+    `ingest_report.json`.
+
+    A run in which nothing times out is unaffected: every group completes
+    inside its budget, releases its permit, and produces exactly the outcomes
+    it did before.
     """
-    import threading
-    from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
     from itertools import zip_longest
+
+    # Process-wide, idempotent, and done here because the fetch pool is what
+    # needs it: 11 of the stalled run's threads were parked in
+    # `socket.getaddrinfo`, which honours no Python timeout of any kind.
+    install_bounded_resolver()
 
     groups: dict[str, list[PoolEntry]] = {}
     for entry in entries:
@@ -640,26 +786,97 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 sem = sems[host] = threading.Semaphore(max(1, workers))
             return sem
 
-    def one_group(item) -> list[FetchOutcome]:
-        key, group = item
+    breaker = _HostBreaker(host_failure_limit)
+
+    def release_tiles(group: list[PoolEntry]) -> None:
+        """Drop this group's claim on its tiles. Run by the SUPERVISOR, not by
+        the group's own thread, so an abandoned group still releases the tiles
+        the rest of the run is waiting to see freed."""
+        if not discard_after_group:
+            return
+        with counter_lock:
+            for tile_key in entry_tile_keys(group[0]):
+                outstanding[tile_key] -= 1
+                if outstanding[tile_key] <= 0:
+                    tile_cache.discard(tile_key)
+
+    def abandoned(group: list[PoolEntry], reason: str,
+                  detail: str) -> list[FetchOutcome]:
+        """Outcomes for a group the pool gave up on. NO reject sidecar - see
+        the docstring: this is a fact about the host, and a resumed run must be
+        free to retry the crops."""
+        return [FetchOutcome(entry.crop_id, "rejected", reason, detail)
+                for entry in group]
+
+    def run_group(group: list[PoolEntry]) -> list[FetchOutcome]:
         # One driver pair per group, not per crop: a rasterio handle and an
         # HTTP session are not safe to share across threads, but a group runs
-        # entirely in one thread. The semaphore covers driver construction
-        # too - opening the HTTP session is already contact with the host,
-        # not just the reads that follow it.
-        with semaphore_for(host_of(group[0])):
-            raster, transport = driver_for(group[0])
+        # entirely in one thread. This runs INSIDE the host's semaphore, driver
+        # construction included - opening the HTTP session is already contact
+        # with the host, not just the reads that follow it.
+        raster, transport = driver_for(group[0])
+        return [fetch_crop(entry, raster=raster, transport=transport,
+                           out_root=out_root, tile_cache=tile_cache)
+                for entry in group]
+
+    def one_group(item) -> list[FetchOutcome]:
+        key, group = item
+        host = host_of(group[0])
+        if breaker.is_open(host):
+            release_tiles(group)
+            return abandoned(group, "host_circuit_open",
+                             f"host {host!r} was dropped after "
+                             f"{host_failure_limit} consecutive timeouts")
+
+        sem = semaphore_for(host)
+        # Bounded, because a timed-out group never gives its permit back: an
+        # unbounded acquire here would re-create the wedge one level up.
+        if not sem.acquire(timeout=group_timeout_s):
+            breaker.record_timeout(host)
+            release_tiles(group)
+            return abandoned(group, "fetch_timeout",
+                             f"no slot free on host {host!r} within "
+                             f"{group_timeout_s}s; its workers are wedged")
+        if breaker.is_open(host):        # tripped while this group queued
+            sem.release()
+            release_tiles(group)
+            return abandoned(group, "host_circuit_open",
+                             f"host {host!r} was dropped while this group "
+                             f"waited for a slot")
+
+        box: dict = {}
+        done = threading.Event()
+
+        def body():
             try:
-                return [fetch_crop(entry, raster=raster, transport=transport,
-                                   out_root=out_root, tile_cache=tile_cache)
-                        for entry in group]
+                box["outcomes"] = run_group(group)
+            except BaseException as exc:      # noqa: BLE001 - re-raised below
+                box["error"] = exc
             finally:
-                if discard_after_group:
-                    with counter_lock:
-                        for tile_key in entry_tile_keys(group[0]):
-                            outstanding[tile_key] -= 1
-                            if outstanding[tile_key] <= 0:
-                                tile_cache.discard(tile_key)
+                done.set()
+
+        # Daemon: if the read is wedged in libcurl this thread never returns,
+        # and a non-daemon one would hold the interpreter open at exit.
+        threading.Thread(target=body, name=f"fetch-group-{key}",
+                         daemon=True).start()
+        finished = done.wait(group_timeout_s)
+        try:
+            if not finished:
+                breaker.record_timeout(host)
+                return abandoned(group, "fetch_timeout",
+                                 f"group exceeded its {group_timeout_s}s budget on "
+                                 f"host {host!r}; the read cannot be cancelled, so "
+                                 f"its host slot is retired with the thread")
+            if "error" in box:
+                # `driver_for` raising is a configuration fault, not a host
+                # fault: it has always aborted the run and still does.
+                raise box["error"]
+            breaker.record_success(host)
+            return box["outcomes"]
+        finally:
+            if finished:
+                sem.release()
+            release_tiles(group)
 
     # Round-robin the SUBMISSION order across hosts so the first `threads`
     # tasks the pool pulls span every host instead of exhausting one - see
@@ -683,4 +900,6 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         skipped=sum(1 for o in outcomes if o.status == "skipped"),
         rejected=sum(1 for o in outcomes if o.status == "rejected"),
         rejections=dict(rejections),
-        cache_stats=tile_cache.stats)
+        cache_stats=tile_cache.stats,
+        host_timeouts=breaker.timeouts,
+        breaker_trips=breaker.tripped)

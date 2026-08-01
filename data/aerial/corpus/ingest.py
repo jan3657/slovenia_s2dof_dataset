@@ -90,6 +90,13 @@ def write_ingest_report(result: IngestResult, path: Path) -> Path:
         "cap_binds": dict(result.pool.cap_binds),
         "shortfalls": dict(result.pool.shortfalls),
         "fetch_rejections": dict(result.fetch.rejections),
+        # Liveness, not quality: how many work items each host swallowed whole
+        # and which hosts were dropped from the schedule for it. Without these
+        # a run short on crops because one endpoint died is indistinguishable
+        # from one short on crops because the coverage was not there, and the
+        # only other record of it is a watchdog dump nobody kept.
+        "fetch_host_timeouts": dict(result.fetch.host_timeouts),
+        "fetch_breaker_trips": list(result.fetch.breaker_trips),
         "qc_rejections": dict(result.qc_rejections),
         "qc_gaps": list(QC_GAPS),
         "dedup": (result.dedup.as_dict() if result.dedup is not None

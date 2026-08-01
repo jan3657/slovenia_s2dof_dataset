@@ -902,3 +902,237 @@ def test_a_mosaicked_crop_still_writes_one_png_and_one_sidecar(tmp_path):
     assert first.status == "written" and second.status == "skipped"
     assert second.record == first.record
     assert load_records(root) == (first.record,)
+
+
+# ── liveness: no single host may stall the pool ───────────────────────────────
+# The fault these tests exist for, measured: verification runs stalled at 51,
+# 66, 83 and 108 crops, one of them for 10h31m, with every thread in the
+# byte-identical frame across dumps 200 s apart. Three unbounded network waits
+# (`socket.getaddrinfo`, `rasterio.open`, `src.read`), none of them
+# interruptible from Python, and the rest of the pool queued on the per-host
+# semaphore behind them. It is NOT the proxy (a 1->64 concurrency ramp through
+# it had zero failures) and NOT concurrency (it reproduces at `workers=1`), so
+# the guard has to live in the pool: a group gets a wall-clock budget, a host
+# that keeps exceeding it is taken out of the schedule, and neither costs the
+# other hosts anything.
+#
+# NOTHING HERE TOUCHES THE NETWORK. The hang is built from a `threading.Event`
+# that is never set, which is a truer model of the real wedge than a sleep
+# would be: it is genuinely uninterruptible from the pool's side, exactly like
+# a read parked in libcurl.
+
+
+def _run_bounded(fn, *, seconds):
+    """`fn()`, required to return inside `seconds`.
+
+    A liveness assertion must be able to FAIL. Calling `fetch_pool` straight
+    from the test body would simply hang forever if the guard were removed,
+    and a test that hangs proves nothing and blocks the suite - which is the
+    precise trap a liveness test has to avoid. Running it on a daemon thread
+    and joining with a deadline turns "wedged" into a red assertion and lets
+    the interpreter exit regardless.
+    """
+    box = {}
+
+    def body():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:               # noqa: BLE001 - re-raised below
+            box["error"] = exc
+
+    thread = threading.Thread(target=body, daemon=True, name="bounded-call")
+    thread.start()
+    thread.join(seconds)
+    assert not thread.is_alive(), (
+        f"call did not return within {seconds}s - the pool is wedged, which is "
+        f"the whole fault this guard exists to prevent")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+class _HangingRaster:
+    """A read that never returns until the test releases it.
+
+    `fetch_crop` cannot rescue this: the block is inside the read, below every
+    `except`. Only abandoning the group can.
+    """
+    name = "hanging"
+
+    def __init__(self, gate, attempts=None, lock=None):
+        self.gate, self.attempts, self.lock = gate, attempts, lock
+
+    def read_native(self, req, *, transport):
+        if self.attempts is not None:
+            with self.lock:
+                self.attempts.append(req.tile.tile_id)
+        self.gate.wait()
+        raise RuntimeError("released by the test, never by the host")
+
+
+def _hosted_entries(tmp_path, host, n):
+    """`n` single-crop groups whose `href` names `host`, each over a real
+    sheet so a healthy host's crops are genuinely written, not faked.
+
+    Only `PoolEntry.href` carries the host - `tile.href` stays the local
+    sheet, which is what `_LocalTransport` opens. Tile ids are namespaced by
+    host as well: `crop_group_key` is built from them, so two hosts sharing an
+    id would be dispatched as ONE group and the test would silently stop
+    testing two hosts.
+    """
+    (tmp_path / host).mkdir(parents=True, exist_ok=True)
+    out = []
+    for i, e in enumerate(_entries_for(_cell_tifs(tmp_path / host, n))):
+        tile_id = f"{host}-{i}"
+        out.append(dataclasses.replace(
+            e, href=f"https://{host}/{i}.tif", tile_id=tile_id,
+            crop_id=f"{e.crop_id}__{host}",
+            tile=dataclasses.replace(e.tile, tile_id=tile_id)))
+    return out
+
+
+def test_one_hung_host_does_not_stall_the_other_hosts(tmp_path):
+    """The headline requirement. One host never answers; the other two must
+    still finish every crop, and the pool must return."""
+    from data.aerial.corpus.fetch import fetch_pool, host_of
+
+    gate = threading.Event()
+    healthy = (_hosted_entries(tmp_path, "a.example", 2)
+               + _hosted_entries(tmp_path, "b.example", 2))
+    dead = _hosted_entries(tmp_path, "dead.example", 2)
+
+    def driver_for(entry):
+        if host_of(entry) == "dead.example":
+            return _HangingRaster(gate), _LocalTransport()
+        return CogRaster(), _LocalTransport()
+
+    try:
+        report = _run_bounded(
+            # 6 s is well past a healthy group here (a real 2048 px sheet
+            # resampled and PNG-written measures a few tenths of a second) and
+            # is what the dead host costs the run, once, in wall clock.
+            lambda: fetch_pool(healthy + dead, driver_for=driver_for,
+                               out_root=tmp_path / "corpus", workers=2,
+                               group_timeout_s=6.0, host_failure_limit=1),
+            seconds=120)
+    finally:
+        gate.set()
+
+    assert report.written == 4, report.rejections
+    assert report.rejected == 2
+    stalled = report.rejections.get("fetch_timeout", 0)
+    shed = report.rejections.get("host_circuit_open", 0)
+    assert stalled + shed == 2, report.rejections
+    assert stalled >= 1, "the hung group must be recorded as timed out"
+    # requirement 4: the stall is IN THE REPORT, not only in a watchdog dump
+    assert report.host_timeouts == {"dead.example": stalled}
+    assert report.breaker_trips == ("dead.example",)
+
+
+def test_a_timed_out_group_is_not_written_to_disk_so_a_rerun_retries_it(tmp_path):
+    """A timeout is a fact about the endpoint, not about the crop. Persisting
+    it as a `.reject.json` would make the crop permanently done - a dead host
+    would quietly retire tens of thousands of crops from a 250k run, and no
+    resumed pass could ever recover them."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    dead = _hosted_entries(tmp_path, "dead.example", 1)
+    root = tmp_path / "corpus"
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(dead,
+                               driver_for=lambda e: (_HangingRaster(gate),
+                                                     _LocalTransport()),
+                               out_root=root, workers=1, group_timeout_s=0.3),
+            seconds=60)
+    finally:
+        gate.set()
+
+    assert report.rejections == {"fetch_timeout": 1}
+    assert list(root.rglob("*.reject.json")) == []
+
+
+def test_the_breaker_stops_scheduling_a_host_that_keeps_timing_out(tmp_path):
+    """Requirement 2. One dead endpoint must not be able to spend the whole
+    run's thread budget: after `host_failure_limit` consecutive timeouts the
+    host is dropped from the schedule and its remaining groups are shed
+    without ever being attempted.
+
+    `max_in_flight=1` runs the six groups strictly one at a time, which is
+    what makes the count exact rather than a race: groups 1 and 2 each hang
+    out their budget, the second trip opens the breaker, and 3 to 6 are shed
+    untouched. `workers=4` leaves the host's semaphore with spare permits
+    throughout, so it is unambiguously the BREAKER shedding them and not the
+    permits retired by the two timeouts.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    attempts, lock = [], threading.Lock()
+    dead = _hosted_entries(tmp_path, "dead.example", 6)
+
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(dead,
+                               driver_for=lambda e: (
+                                   _HangingRaster(gate, attempts, lock),
+                                   _LocalTransport()),
+                               out_root=tmp_path / "corpus", workers=4,
+                               max_in_flight=1,
+                               group_timeout_s=0.3, host_failure_limit=2),
+            seconds=60)
+    finally:
+        gate.set()
+
+    assert len(attempts) == 2, f"the breaker let more groups through: {attempts}"
+    assert report.rejections == {"fetch_timeout": 2, "host_circuit_open": 4}
+    assert report.breaker_trips == ("dead.example",)
+    assert report.host_timeouts == {"dead.example": 2}
+
+
+def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cancel(
+        tmp_path):
+    """The honest half of requirement 1. A read parked in libcurl CANNOT be
+    cancelled from Python, so the guard does not pretend to: the abandoned
+    thread keeps the host slot it holds. The slot is retired with it, which is
+    what stops the pool scheduling more work behind a wedge.
+
+    Two workers, three groups, one host, and the breaker held open
+    (`host_failure_limit` far above the group count) so that only the retired
+    slots can be doing the work: the third group must never reach the host.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    attempts, lock = [], threading.Lock()
+    dead = _hosted_entries(tmp_path, "dead.example", 3)
+
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(dead,
+                               driver_for=lambda e: (
+                                   _HangingRaster(gate, attempts, lock),
+                                   _LocalTransport()),
+                               out_root=tmp_path / "corpus", workers=2,
+                               group_timeout_s=0.3, host_failure_limit=99),
+            seconds=60)
+    finally:
+        gate.set()
+
+    assert len(attempts) == 2, (
+        f"a timed-out group released its host slot, so the pool scheduled "
+        f"more work behind a wedged read: {attempts}")
+    assert report.rejections == {"fetch_timeout": 3}
+    assert report.breaker_trips == ()
+
+
+def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):
+    """Requirement 5: the guard is invisible when nothing goes wrong."""
+    entries = _entries_for(_cell_tifs(tmp_path, 3))
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=2)
+    assert report.written == 3 and report.rejected == 0
+    assert report.host_timeouts == {}
+    assert report.breaker_trips == ()

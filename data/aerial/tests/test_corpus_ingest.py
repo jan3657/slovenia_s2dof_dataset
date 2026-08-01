@@ -171,8 +171,14 @@ def test_the_report_names_every_refusal_and_rejection_reason(tmp_path):
     payload = json.loads(res.report_path.read_text())
     assert res.report_path.name == REPORT_FILENAME
     for key in ("pool_refusals", "cap_binds", "shortfalls", "fetch_rejections",
-                "qc_rejections", "qc_gaps", "counts"):
+                "qc_rejections", "qc_gaps", "counts",
+                # A stalled host must be legible AFTER the run, not only in a
+                # watchdog dump: a shortfall caused by one dead endpoint and a
+                # shortfall caused by missing coverage look identical without
+                # these two.
+                "fetch_host_timeouts", "fetch_breaker_trips"):
         assert key in payload
+    assert payload["fetch_host_timeouts"] == {} and payload["fetch_breaker_trips"] == []
     assert payload["counts"]["candidates"] == 2
     assert any("watermark" in g.lower() for g in payload["qc_gaps"])
 

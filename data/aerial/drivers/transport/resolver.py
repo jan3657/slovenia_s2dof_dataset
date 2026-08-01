@@ -1,0 +1,140 @@
+"""A name resolver with a deadline, because ``getaddrinfo`` has none.
+
+``socket.getaddrinfo`` is a blocking libc call. It honours no Python socket
+timeout, no ``requests`` timeout and no GDAL setting, so a thread that enters it
+and does not come out is gone for good. That is one of the three ways a live
+corpus run wedges: in faulthandler dumps taken 200 s apart off a stalled run,
+two of the ten threads were at ``socket.py:974 getaddrinfo`` in BOTH dumps -
+one under ``https.get``, one under ``geotiff_file._fetch``.
+
+The lookups are not slow because the resolver is loaded. A control test of 45
+concurrent lookups across all eight source hosts returned in 0.04 s with zero
+errors while a run was wedged. So the hang is not contention and cannot be
+cured by asking less often. THE DEADLINE IS THE FIX; the cache only limits how
+many threads can be lost to it.
+
+  * A DEADLINE. The real lookup runs on a daemon thread and the caller waits
+    on it for ``timeout`` seconds, then raises ``socket.gaierror`` - which
+    ``fetch_crop`` already records as an ordinary ``read_failed``. Be exact
+    about what that buys: the libc call is NOT cancelled - it cannot be - and
+    its thread is leaked. What is returned is the CALLER, which is the thread
+    the pool needs back.
+  * SINGLE FLIGHT plus a short-TTL cache. Every thread asking for a host that
+    is already being resolved waits on the one lookup in progress rather than
+    starting its own, and a resolved host is not asked about again until its
+    entry expires. This bounds the leak to one abandoned thread per host per
+    stuck lookup instead of one per fetch worker. ``http_session`` already
+    attacked the frequency of resolutions from the other side (one pooled
+    session instead of one connection per call).
+
+Failures are never cached: a cached ``gaierror`` would take a host out for the
+whole TTL over one blip, and the cache exists to spare the resolver, not to
+remember bad news.
+"""
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from typing import Callable
+
+# Long enough that a merely slow resolver still answers - the proxy's own DNS
+# round trip is milliseconds when healthy - and short enough that a wedged one
+# costs a fetch worker seconds rather than hours.
+DEFAULT_RESOLVE_TIMEOUT_S = 15.0
+
+# Short: this is a liveness cache, not a DNS cache. It exists to collapse the
+# burst of lookups a wide pool makes against the handful of hosts a run talks
+# to, not to outlive a legitimate DNS change.
+DEFAULT_RESOLVE_TTL_S = 300.0
+
+
+class _Lookup:
+    __slots__ = ("done", "value", "error")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.value: list | None = None
+        self.error: BaseException | None = None
+
+
+class BoundedResolver:
+    """``getaddrinfo`` with a deadline, single flight and a short-TTL cache."""
+
+    def __init__(self, resolve: Callable[..., list], *,
+                 timeout: float = DEFAULT_RESOLVE_TIMEOUT_S,
+                 ttl: float = DEFAULT_RESOLVE_TTL_S,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.resolve = resolve
+        self.timeout = float(timeout)
+        self.ttl = float(ttl)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._cache: dict[tuple, tuple[float, list]] = {}
+        self._pending: dict[tuple, _Lookup] = {}
+
+    def getaddrinfo(self, host, port, family=0, type=0, proto=0, flags=0):
+        key = (host, port, family, type, proto, flags)
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None and cached[0] > self._clock():
+                return list(cached[1])
+            lookup = self._pending.get(key)
+            leader = lookup is None
+            if leader:
+                lookup = self._pending[key] = _Lookup()
+
+        if leader:
+            # Daemon: if the libc call never returns, this thread never
+            # returns, and the process must still be able to exit.
+            threading.Thread(target=self._resolve_into, args=(key, lookup),
+                             name=f"resolve-{host}", daemon=True).start()
+
+        if not lookup.done.wait(self.timeout):
+            raise socket.gaierror(
+                socket.EAI_AGAIN,
+                f"name resolution for {host!r}:{port} exceeded {self.timeout}s; "
+                f"the lookup is not cancellable and has been abandoned")
+        if lookup.error is not None:
+            raise lookup.error
+        return list(lookup.value or [])
+
+    def _resolve_into(self, key: tuple, lookup: _Lookup) -> None:
+        try:
+            lookup.value = self.resolve(*key)
+        except BaseException as exc:              # noqa: BLE001 - re-raised in caller
+            lookup.error = exc
+        with self._lock:
+            # Cache success only, and drop the pending entry either way so the
+            # next caller after a failure gets a fresh attempt.
+            if lookup.error is None:
+                self._cache[key] = (self._clock() + self.ttl, list(lookup.value or []))
+            if self._pending.get(key) is lookup:
+                del self._pending[key]
+        lookup.done.set()
+
+
+_install_lock = threading.Lock()
+_installed: BoundedResolver | None = None
+
+
+def install_bounded_resolver(
+        *, timeout: float = DEFAULT_RESOLVE_TIMEOUT_S,
+        ttl: float = DEFAULT_RESOLVE_TTL_S) -> BoundedResolver:
+    """Replace ``socket.getaddrinfo`` process-wide, once.
+
+    Process-wide rather than per-transport because the callers that hang are
+    not ours: ``socket.create_connection`` and urllib3 both reach the module
+    global, and there is no hook either of them offers to swap a resolver in.
+
+    Idempotent, and it must be - ``fetch_pool`` calls it on every run, and
+    wrapping the wrapper would add a full ``timeout`` to the worst case per
+    layer.
+    """
+    global _installed
+    with _install_lock:
+        if _installed is None:
+            resolver = BoundedResolver(socket.getaddrinfo, timeout=timeout, ttl=ttl)
+            socket.getaddrinfo = resolver.getaddrinfo
+            _installed = resolver
+        return _installed
