@@ -50,7 +50,7 @@ from data.aerial.corpus.tile_cache import (
 )
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
 from data.aerial.drivers.transport.resolver import (
-    ResolveTimeout, install_bounded_resolver,
+    install_bounded_resolver, is_resolve_timeout,
 )
 from data.aerial.grid.resample import (
     MIN_VALID_FRACTION, ResampleError, grid_for_bbox, to_target_grid,
@@ -367,18 +367,24 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
         reads = _read_crop(entry, raster, transport, tile_cache)
     except TileWindowError as exc:
         return _reject(entry, reject_path, "tile_window_error", str(exc))
-    except ResolveTimeout as exc:
-        # A host whose name stopped resolving, NOT a crop that cannot be read.
-        # Deliberately ahead of the `read_failed` catch-all and deliberately
-        # not persisted: `read_failed` writes a sidecar, so treating this as
-        # one would permanently retire every crop behind a host that stopped
-        # answering for a while, one deadline at a time. `fetch_pool` also
-        # counts it against the host, so the run sheds the host instead of
-        # grinding its whole backlog.
-        return FetchOutcome(entry.crop_id, "rejected", "resolve_timeout", repr(exc))
     except Exception as exc:            # noqa: BLE001 - one bad tile must not
         # abort a 85,000-crop run; the reason is persisted and the crop can be
         # retried by deleting its reject sidecar.
+        if is_resolve_timeout(exc):
+            # A host whose name stopped resolving, NOT a crop that cannot be
+            # read - and NOT persisted: `read_failed` writes a sidecar, so
+            # treating it as one would permanently retire every crop behind a
+            # host that stopped answering for a while, one deadline at a time.
+            # `fetch_pool` also counts it against the host, so the run sheds
+            # the host instead of grinding its whole backlog.
+            #
+            # Classified from the exception CHAIN, not from the type caught:
+            # `requests` never lets a `gaierror` out, so an
+            # `except ResolveTimeout` clause here would be dead code on every
+            # production path. See `is_resolve_timeout` for the measured
+            # wrapping.
+            return FetchOutcome(entry.crop_id, "rejected", "resolve_timeout",
+                                repr(exc))
         return _reject(entry, reject_path, "read_failed", repr(exc))
 
     natives: list[NativeRead] = []

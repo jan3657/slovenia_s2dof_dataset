@@ -25,7 +25,9 @@ from data.aerial.corpus.fetch import (
 )
 from data.aerial.corpus.plan_pool import PoolEntry
 from data.aerial.drivers.raster.cog import CogRaster
-from data.aerial.drivers.transport.resolver import ResolveTimeout
+from data.aerial.drivers.transport.resolver import (
+    ResolveTimeout, install_bounded_resolver, is_resolve_timeout,
+)
 from data.aerial.sources.schema import (
     RIGHTS, AccessRoute, Licence, Product, Registry, Source,
 )
@@ -1188,8 +1190,20 @@ def test_a_group_queueing_behind_healthy_work_is_never_charged_to_the_breaker(
 
 
 class _ResolveTimeoutRaster:
-    """A read whose name lookup never came back. Returns promptly - which is
-    exactly the danger: it looks like an ordinary read failure."""
+    """A read whose name lookup never came back - through the REAL transport.
+
+    It would be far easier to `raise ResolveTimeout(...)` here, and that is
+    exactly the mistake this class exists to avoid. `requests` and `urllib3`
+    do not let a `gaierror` out: a raise from `socket.getaddrinfo` arrives at
+    `fetch_crop` as `requests.exceptions.ProxyError` (proxied) or
+    `ConnectionError` (direct), three or four wrappers up and not a `gaierror`
+    at all. A fake that raises the exception itself pins the mechanism and
+    says nothing about whether anything can ever deliver it - so this drives
+    `HttpsTransport.get` and lets the real stack do the wrapping.
+
+    No network: `socket.getaddrinfo` is patched to raise, so no socket is ever
+    opened.
+    """
     name = "unresolvable"
 
     def __init__(self, attempts=None, lock=None):
@@ -1199,10 +1213,47 @@ class _ResolveTimeoutRaster:
         if self.attempts is not None:
             with self.lock:
                 self.attempts.append(req.tile.tile_id)
+        transport.get("https://unresolvable.example/sheet.tif", timeout=5)
+        raise AssertionError("the patched resolver should have stopped this")
+
+
+@pytest.fixture
+def unresolvable_names(monkeypatch):
+    """Every name lookup in the process gives up, as the bounded resolver
+    makes them do. Installed OVER the bounded resolver (which `fetch_pool`
+    installs, idempotently) so the patch is what `urllib3` reaches whatever
+    ran before this test."""
+    install_bounded_resolver()
+
+    def gave_up(*args, **kwargs):
         raise ResolveTimeout(socket.EAI_AGAIN, "no answer within the deadline")
 
+    monkeypatch.setattr(socket, "getaddrinfo", gave_up)
 
-def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(tmp_path):
+
+def test_the_real_transport_stack_still_delivers_a_resolve_timeout(
+        unresolvable_names):
+    """The reachability of the classification, pinned on its own.
+
+    `except ResolveTimeout` was dead code on every production path: nothing
+    `requests` raises is one. What arrives is a wrapper, and the only way to
+    recognise it is to look at what CAUSED it.
+    """
+    from data.aerial.drivers.transport.https import HttpsTransport
+
+    with pytest.raises(Exception) as caught:
+        HttpsTransport().get("https://unresolvable.example/sheet.tif", timeout=5)
+
+    assert not isinstance(caught.value, ResolveTimeout), (
+        "if requests ever starts letting these through, the chain walk is "
+        "still correct - but this test's premise needs revisiting")
+    assert is_resolve_timeout(caught.value), (
+        f"the lookup that gave up is unreachable from "
+        f"{type(caught.value).__name__}, so fetch cannot classify it")
+
+
+def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(
+        tmp_path, unresolvable_names):
     """The bounded resolver turns a parked thread into a prompt failure, and
     that must not become its own kind of stall: if a resolve timeout counted
     as an ordinary `read_failed`, the breaker would see a SUCCESSFUL group,
@@ -1215,11 +1266,13 @@ def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(tmp_path):
     attempts, lock = [], threading.Lock()
     entries = _hosted_entries(tmp_path, "unresolvable.example", 5)
     root = tmp_path / "corpus"
+    from data.aerial.drivers.transport.https import HttpsTransport
+
     report = _run_bounded(
         lambda: fetch_pool(entries,
                            driver_for=lambda e: (
                                _ResolveTimeoutRaster(attempts, lock),
-                               _LocalTransport()),
+                               HttpsTransport()),
                            out_root=root, workers=1, max_in_flight=1,
                            group_timeout_s=30.0, host_failure_limit=2),
         seconds=60)

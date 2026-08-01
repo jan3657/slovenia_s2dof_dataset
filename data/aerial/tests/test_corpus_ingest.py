@@ -189,6 +189,30 @@ def test_the_report_names_every_refusal_and_rejection_reason(tmp_path):
     assert any("watermark" in g.lower() for g in payload["qc_gaps"])
 
 
+def test_a_stalled_hosts_counters_survive_into_the_report_file(tmp_path):
+    """The empty case above proves the KEYS are written. It cannot prove the
+    values survive, and a `host -> rule` map is exactly the shape that gets
+    flattened to a list of names on the way through JSON - which would throw
+    away the one thing that distinguishes a dead endpoint from a host that
+    merely ran out of width."""
+    res = _run(tmp_path)
+    stalled = dataclasses.replace(
+        res.fetch,
+        host_timeouts={"nz_linz.example": 4, "swisstopo.example": 1},
+        host_permits_retired={"nz_linz.example": 8},
+        breaker_trips={"nz_linz.example": "permits_exhausted",
+                       "swisstopo.example": "consecutive_timeouts"})
+    path = ingest.write_ingest_report(dataclasses.replace(res, fetch=stalled),
+                                      tmp_path / "stalled_report.json")
+    payload = json.loads(path.read_text())
+    assert payload["fetch_host_timeouts"] == {"nz_linz.example": 4,
+                                              "swisstopo.example": 1}
+    assert payload["fetch_permits_retired"] == {"nz_linz.example": 8}
+    assert payload["fetch_breaker_trips"] == {
+        "nz_linz.example": "permits_exhausted",
+        "swisstopo.example": "consecutive_timeouts"}
+
+
 def test_ingest_is_resumable_and_reproducible(tmp_path):
     root = tmp_path / "corpus"
     first = _run(tmp_path, out_root=root)

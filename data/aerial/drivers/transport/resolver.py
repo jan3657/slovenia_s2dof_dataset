@@ -60,6 +60,37 @@ class ResolveTimeout(socket.gaierror):
     """
 
 
+def is_resolve_timeout(exc: BaseException | None) -> bool:
+    """Did this failure come from a lookup that gave up, however deep?
+
+    Classify on the CHAIN, never on the type you caught, because nothing a
+    caller catches is a ``ResolveTimeout`` - or even a ``gaierror``. Measured
+    against the installed ``requests 2.33.1`` / ``urllib3 2.6.3``, with
+    ``socket.getaddrinfo`` patched to raise one and the real
+    ``HttpsTransport.get`` called::
+
+        proxied : ProxyError -> MaxRetryError -> urllib3.ProxyError
+                             -> NameResolutionError -> ResolveTimeout
+        direct  : ConnectionError -> MaxRetryError
+                             -> NameResolutionError -> ResolveTimeout
+
+    ``urllib3`` raises ``NameResolutionError ... from e``, and every wrapper
+    above it is raised inside an ``except``, so the whole chain is reachable
+    through ``__cause__``/``__context__``. An ``except ResolveTimeout`` clause
+    is dead code on every production path; this is what replaces it.
+
+    Cycle-safe: chained exceptions can form loops, and a walk that trusted
+    them not to would hang - which would be a poor joke in this module.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, ResolveTimeout):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 class _Lookup:
     __slots__ = ("done", "value", "error", "started")
 
