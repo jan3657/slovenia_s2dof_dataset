@@ -19,13 +19,14 @@ from rasterio.transform import from_origin
 
 from data.aerial.corpus.attribution import CentroidRegion
 from data.aerial.corpus import ingest
-from data.aerial.corpus.candidate import read_parquet
+from data.aerial.corpus.candidate import CropCandidate, read_parquet
 from data.aerial.corpus.fetch import (
     CROP_PX, IngestRecord, valid_mask_path, write_ingest_record,
 )
 from data.aerial.corpus.ingest import (
-    CANDIDATES_FILENAME, REPORT_FILENAME, run_ingest,
+    CANDIDATES_FILENAME, POOL_FILENAME, REPORT_FILENAME, run_ingest,
 )
+from data.aerial.corpus.plan_pool import read_pool, write_pool
 from data.aerial.corpus.qc import run_qc
 from data.aerial.drivers.raster.cog import CogRaster
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
@@ -116,20 +117,24 @@ def _boundaries():
 TARGET = 100
 
 
-def _tiles(href):
+def _tiles(href, bbox=TILE_BBOX):
     return [SourceTile(source_id="si_dof", product_id="dof050", tile_id="t000",
-                       bbox=TILE_BBOX, tile_crs=CRS, native_gsd_m=1.0,
+                       bbox=bbox, tile_crs=CRS, native_gsd_m=1.0,
                        acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
                        acquired_precision="day", href=href)]
 
 
-def _run(tmp_path, out_root=None):
+def _run(tmp_path, out_root=None, *, tiles_by_product=None, pool=None,
+         stop_after_fetch=False):
     href = _smooth_tif(tmp_path / "src.tif")
+    if tiles_by_product is None and pool is None:
+        tiles_by_product = {("si_dof", "dof050"): _tiles(href)}
     return run_ingest(
         registry=_registry(), probe_store=_store(tmp_path),
-        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        tiles_by_product=tiles_by_product,
         targets={"si_neighbours": TARGET}, seed=7, boundaries=_boundaries(),
-        out_root=out_root or (tmp_path / "corpus"),
+        out_root=out_root or (tmp_path / "corpus"), pool=pool,
+        stop_after_fetch=stop_after_fetch,
         driver_for=lambda e: (CogRaster(), _LocalTransport()), workers=2)
 
 
@@ -219,6 +224,121 @@ def test_ingest_is_resumable_and_reproducible(tmp_path):
     second = _run(tmp_path, out_root=root)
     assert second.fetch.written == 0 and second.fetch.skipped == 2
     assert read_parquet(first.parquet_path) == read_parquet(second.parquet_path)
+
+
+# ── the fetch-only stop point: network here, CPU/GPU there ───────────────────
+#
+# The compute nodes reach IPv4-only hosts only through an institutional proxy
+# and the login nodes have no GPU, so the network stage and the CPU/GPU stages
+# must be able to run on DIFFERENT MACHINES. `stop_after_fetch` is the barrier
+# between them and `pool.json` is what crosses it: discovery is itself a network
+# call, and two machines' discovery can legitimately disagree (a STAC catalogue
+# changes, a WMS advertises a new vintage, a manifest is re-cut), so the pool
+# the fetch actually ran on is persisted and the resuming run consumes THAT
+# rather than re-deriving one from its own view of the catalogues.
+
+# A drifted discovery: the same tile id re-cut over twice the ground, so a
+# REBUILT pool holds four crops where the fetched one holds two. This is what
+# makes the tests below load-bearing rather than decorative - a resumed run
+# that rebuilt its pool would both move the table and go back to the network.
+DRIFTED_TILE_BBOX = (460_800.0, 99_328.0, 462_848.0, 101_376.0)
+
+
+def _drifted(tmp_path):
+    href = _smooth_tif(tmp_path / "drifted.tif", w=2048, h=2048)
+    return {("si_dof", "dof050"): _tiles(href, bbox=DRIFTED_TILE_BBOX)}
+
+
+def test_stop_after_fetch_leaves_the_crops_but_writes_no_candidate_table(tmp_path):
+    root = tmp_path / "corpus"
+    res = _run(tmp_path, out_root=root, stop_after_fetch=True)
+
+    assert res.fetch.written == 2
+    assert len(list((root / "crops").rglob("*.png"))) == 2
+    assert res.candidates == ()
+    assert res.parquet_path is None
+    assert not (root / CANDIDATES_FILENAME).exists()
+
+
+def test_the_fetch_only_report_records_the_fetch_and_its_liveness_fields(tmp_path):
+    """The machine that did the fetching is the only one that can report on
+    it, so the fetch-only run still writes `ingest_report.json` - counts and
+    all three liveness fields included. `stopped_after` is what keeps a
+    fetch-only report from reading like a run whose QC rejected everything:
+    both carry zero candidates."""
+    res = _run(tmp_path, stop_after_fetch=True)
+    payload = json.loads(res.report_path.read_text())
+
+    assert payload["stopped_after"] == "fetch"
+    assert payload["counts"]["pool_entries"] == 2
+    assert payload["counts"]["fetch_written"] == 2
+    assert payload["counts"]["candidates"] == 0
+    assert payload["fetch_rejections"] == {}
+    for key in ("fetch_host_timeouts", "fetch_permits_retired",
+                "fetch_breaker_trips"):
+        assert key in payload, key
+
+
+def test_a_resumed_run_over_a_fetched_pool_refetches_nothing(tmp_path):
+    """The per-crop sidecars carry resumability across the split exactly as
+    they carry it across an interrupted run: every crop is already on disk, so
+    the resuming machine touches no endpoint at all."""
+    root = tmp_path / "corpus"
+    _run(tmp_path, out_root=root, stop_after_fetch=True)
+
+    resumed = _run(tmp_path, out_root=root, pool=read_pool(root / POOL_FILENAME))
+
+    assert resumed.fetch.written == 0
+    assert resumed.fetch.skipped == 2
+
+
+def test_a_resumed_run_operates_on_the_persisted_pool_byte_for_byte(tmp_path):
+    root = tmp_path / "corpus"
+    fetched = _run(tmp_path, out_root=root, stop_after_fetch=True)
+
+    # The resuming machine's own discovery disagrees with the fetching
+    # machine's. It must not matter: the pool it fetched is the pool it works.
+    resumed = _run(tmp_path, out_root=root, tiles_by_product=_drifted(tmp_path),
+                   pool=read_pool(root / POOL_FILENAME))
+
+    assert resumed.pool.entries == fetched.pool.entries
+    round_tripped = tmp_path / "round_tripped.json"
+    write_pool(resumed.pool, round_tripped)
+    assert round_tripped.read_bytes() == (root / POOL_FILENAME).read_bytes()
+    assert resumed.fetch.written == 0
+    assert ({c.crop_id for c in resumed.candidates}
+            == {e.crop_id for e in fetched.pool.entries})
+
+    # ...and the drift really is a drift: rebuilding from it gives a different
+    # pool over different ground, so the assertions above are not comparing a
+    # fixture with itself.
+    rebuilt = _run(tmp_path, out_root=tmp_path / "rebuilt",
+                   tiles_by_product=_drifted(tmp_path), stop_after_fetch=True)
+    assert len(rebuilt.pool.entries) == 4
+
+
+def test_splitting_the_run_at_fetch_does_not_change_the_candidate_table(tmp_path):
+    """Requirement 4: splitting the run must not change a single value. The
+    resumed half rebuilds its records from the crop sidecars rather than from
+    the fetch it never ran, so this compares the table column by column, not
+    row counts."""
+    whole = _run(tmp_path, out_root=tmp_path / "whole")
+
+    split_root = tmp_path / "split"
+    _run(tmp_path, out_root=split_root, stop_after_fetch=True)
+    split = _run(tmp_path, out_root=split_root,
+                 pool=read_pool(split_root / POOL_FILENAME))
+
+    rows_whole = read_parquet(whole.parquet_path)
+    rows_split = read_parquet(split.parquet_path)
+    assert len(rows_whole) == 2
+    assert [r.crop_id for r in rows_whole] == [r.crop_id for r in rows_split]
+    for a, b in zip(rows_whole, rows_split):
+        for field in dataclasses.fields(CropCandidate):
+            assert getattr(a, field.name) == getattr(b, field.name), field.name
+    # and, since every value survives, so does the file: same rows, same order,
+    # same encoder, same bytes.
+    assert whole.parquet_path.read_bytes() == split.parquet_path.read_bytes()
 
 
 def test_nothing_from_an_ungated_product_reaches_the_table(tmp_path):

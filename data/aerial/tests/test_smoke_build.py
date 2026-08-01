@@ -4,12 +4,14 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
 from PIL import Image
 
 from data.aerial.corpus.candidate import CropCandidate
+from data.aerial.corpus.plan_pool import PoolRefusal, PoolResult, write_pool
 from data.aerial.types import Provenance
 
 
@@ -129,3 +131,84 @@ def test_calibration_pair_count_is_bounded_by_the_sample(tmp_path):
     assert a["dedup_measurement"]["phash_hamming"]["n"] == 10 * 9 // 2
     assert a["dedup_measurement"]["sample_seed"] == 7
     assert a["dedup_measurement"] == b["dedup_measurement"]
+
+
+# ── the fetch-only stop point, at the CLI ────────────────────────────────────
+#
+# The two halves of a split run, each exercised through `main` because that is
+# where the wiring can be wrong: a stop that returns too late reads a candidate
+# table that was never written, and a resume that runs discovery anyway defeats
+# the persisted pool it was supposed to honour. Discovery is stubbed - no test
+# reaches the network - which leaves the pool empty, so these assert on the
+# CONTROL FLOW and the artefacts, not on crops.
+
+
+def test_stop_after_fetch_returns_before_any_candidate_table_is_read(tmp_path,
+                                                                     monkeypatch):
+    import data.aerial.corpus.boundaries as boundaries_module
+    import scripts.smoke_build as smoke
+
+    monkeypatch.setattr(boundaries_module, "load_wave_a_boundaries", lambda: None)
+    monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
+
+    rc = smoke.main(["--out", str(tmp_path), "--limit", "10",
+                     "--stop-after", "fetch", "--skip-calibrate"])
+
+    assert rc == 0
+    assert not (tmp_path / "candidates.parquet").exists()
+    payload = json.loads((tmp_path / "ingest_report.json").read_text())
+    assert payload["stopped_after"] == "fetch"
+    # the pool it fetched, written down for whichever machine resumes
+    assert (tmp_path / "pool.json").exists()
+
+
+def test_resume_fetched_skips_discovery_and_works_the_persisted_pool(tmp_path,
+                                                                     monkeypatch):
+    from data.aerial.corpus import ingest as ingest_module
+    import scripts.smoke_build as smoke
+
+    def refuse(plans, report):
+        raise AssertionError("a resumed run must not re-run discovery: it is a "
+                             "second network call and may answer differently")
+
+    monkeypatch.setattr(smoke, "discover", refuse)
+    write_pool(PoolResult(entries=(),
+                          refusals=(PoolRefusal("si_dof", "dof050", "no_tiles_discovered"),),
+                          cap_binds={"provider": 3}, shortfalls={"naip": 5}),
+               tmp_path / "pool.json")
+
+    seen: dict = {}
+    real_run_ingest = ingest_module.run_ingest
+
+    def spy_run_ingest(**kwargs):
+        seen.update(kwargs)
+        return real_run_ingest(**kwargs)
+
+    monkeypatch.setattr(ingest_module, "run_ingest", spy_run_ingest)
+
+    rc = smoke.main(["--out", str(tmp_path), "--limit", "10",
+                     "--resume-fetched", "--stop-after", "ingest"])
+
+    assert rc == 0
+    assert seen["tiles_by_product"] is None
+    assert seen["pool"] is not None
+    # the persisted pool's own findings, not a re-derived pool's: only the
+    # machine that built it knows why a product contributed nothing
+    payload = json.loads((tmp_path / "ingest_report.json").read_text())
+    assert payload["pool_refusals"] == [{"source_id": "si_dof",
+                                         "product_id": "dof050",
+                                         "reason": "no_tiles_discovered"}]
+    assert payload["cap_binds"] == {"provider": 3}
+    assert payload["shortfalls"] == {"naip": 5}
+
+
+def test_resume_fetched_without_a_persisted_pool_refuses(tmp_path, monkeypatch):
+    """Loudly, not by quietly rebuilding: a silently re-derived pool is the one
+    failure this whole mechanism exists to prevent."""
+    import pytest
+    import scripts.smoke_build as smoke
+
+    monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
+
+    with pytest.raises(SystemExit, match="pool"):
+        smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched"])

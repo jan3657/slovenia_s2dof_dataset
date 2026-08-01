@@ -29,6 +29,7 @@ from data.aerial.corpus.fetch import (
 from data.aerial.corpus.parallel import ordered_map
 from data.aerial.corpus.plan_pool import (
     DEFAULT_POOL_CAPS, PoolCaps, PoolResult, build_pool, pool_targets,
+    write_pool,
 )
 from data.aerial.corpus.qc import QC_GAPS, run_qc
 from data.aerial.gate import DEFAULT_USES
@@ -36,6 +37,7 @@ from data.aerial.sources.schema import Registry
 
 CANDIDATES_FILENAME = "candidates.parquet"
 REPORT_FILENAME = "ingest_report.json"
+POOL_FILENAME = "pool.json"
 
 
 @dataclass(frozen=True)
@@ -45,8 +47,14 @@ class IngestResult:
     candidates: tuple[CropCandidate, ...]
     qc_rejections: dict
     dedup: DedupReport | None
-    parquet_path: Path
+    # None when the run stopped after fetch: there is no table yet, and naming
+    # a path nothing was written to would be worse than saying so.
+    parquet_path: Path | None
     report_path: Path
+    # "" for a run that went the whole way, "fetch" for one that stopped at the
+    # network boundary. Read the report, not just the counts: a fetch-only run
+    # and a run whose QC rejected every crop both report zero candidates.
+    stopped_after: str = ""
 
 
 def _qc_one(args: tuple[Path, IngestRecord]) -> CropCandidate:
@@ -100,6 +108,10 @@ def write_ingest_report(result: IngestResult, path: Path) -> Path:
         "fetch_breaker_trips": dict(result.fetch.breaker_trips),
         "qc_rejections": dict(result.qc_rejections),
         "qc_gaps": list(QC_GAPS),
+        # Which stage barrier the run stopped at, "" for none. A fetch-only run
+        # reports zero candidates and no QC or dedup rejections, and so does a
+        # run where every crop failed QC; this is what tells them apart.
+        "stopped_after": result.stopped_after,
         "dedup": (result.dedup.as_dict() if result.dedup is not None
                   else {"geographic": None, "perceptual": None,
                         "total_removed": 0}),
@@ -124,7 +136,7 @@ def write_ingest_report(result: IngestResult, path: Path) -> Path:
     return path
 
 
-def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
+def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
                out_root: Path, seed: int,
                targets: Mapping[str, int] | None = None,
                caps: PoolCaps = DEFAULT_POOL_CAPS,
@@ -132,26 +144,74 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product,
                workers: int = DEFAULT_WORKERS,
                qc_workers: int | None = None,
                dedup_workers: int | None = None,
-               uses: Sequence[str] = DEFAULT_USES) -> IngestResult:
-    out_root = Path(out_root)
-    if boundaries is None:
-        # Six of the nine Wave A sources carry no region field of any kind, so
-        # without a resolver `admin_region_for` refuses every one of their
-        # crops - loudly and countably, but the pool comes back empty. The
-        # licensed layers are the production default; pass `boundaries=`
-        # explicitly only to substitute a different resolver.
-        from data.aerial.corpus import boundaries as boundaries_module
-        boundaries = boundaries_module.load_wave_a_boundaries()
+               uses: Sequence[str] = DEFAULT_USES,
+               pool: PoolResult | None = None,
+               stop_after_fetch: bool = False) -> IngestResult:
+    """One ingest run: pool -> fetch -> QC -> dedup -> Parquet.
 
-    pool = build_pool(registry=registry, probe_store=probe_store,
-                      tiles_by_product=tiles_by_product,
-                      targets=dict(targets) if targets is not None else pool_targets(),
-                      seed=seed, caps=caps, boundaries=boundaries, uses=uses)
+    The run can be SPLIT AT THE FETCH BOUNDARY, so the network stage and the
+    CPU/GPU stages can run on different machines - which is what this cluster
+    forces, its compute nodes reaching IPv4-only hosts only through a proxy and
+    its login nodes having no GPU.
+
+      * `stop_after_fetch=True` stops once the bytes are down, before QC. The
+        crops and their sidecars are on disk and `ingest_report.json` is
+        written, so the fetch's outcome - liveness fields included - is
+        recorded on the machine that did the fetching. No candidate table is
+        written and `parquet_path` is None.
+      * `pool=` resumes from a pool built earlier, INSTEAD of building one.
+        This is not an optimisation, it is the whole point: `build_pool` is
+        derived from `tiles_by_product`, which is discovery output, which is a
+        network call, and the resuming machine's discovery is a DIFFERENT
+        network call that may legitimately answer differently. Passing the
+        pool the fetch ran on (`plan_pool.read_pool(out_root / POOL_FILENAME)`)
+        is what makes the split half byte-identical to the whole. When `pool=`
+        is given, `tiles_by_product`, `targets`, `caps`, `seed`, `uses` and
+        `boundaries` are not consulted at all - the pool is a decision already
+        taken, not one to re-take.
+
+    A run that BUILDS its pool persists it to `out_root / POOL_FILENAME`; a run
+    handed one leaves that file exactly as the fetching machine wrote it.
+    """
+    out_root = Path(out_root)
+    if pool is None:
+        if tiles_by_product is None:
+            raise ValueError(
+                "run_ingest needs either tiles_by_product, to build a pool from "
+                "discovery, or pool=, to resume the pool an earlier run fetched")
+        if boundaries is None:
+            # Six of the nine Wave A sources carry no region field of any kind,
+            # so without a resolver `admin_region_for` refuses every one of
+            # their crops - loudly and countably, but the pool comes back
+            # empty. The licensed layers are the production default; pass
+            # `boundaries=` explicitly only to substitute a different resolver.
+            # Inside this branch because a resumed run builds no pool and must
+            # not require boundary layers the fetching machine already applied.
+            from data.aerial.corpus import boundaries as boundaries_module
+            boundaries = boundaries_module.load_wave_a_boundaries()
+
+        pool = build_pool(
+            registry=registry, probe_store=probe_store,
+            tiles_by_product=tiles_by_product,
+            targets=dict(targets) if targets is not None else pool_targets(),
+            seed=seed, caps=caps, boundaries=boundaries, uses=uses)
+        write_pool(pool, out_root / POOL_FILENAME)
 
     if driver_for is None:
         driver_for = registry_driver_factory(registry)
     report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
                         workers=workers)
+
+    if stop_after_fetch:
+        # The network half is done. Everything below is CPU work over crops
+        # that are now on disk, and the per-crop sidecars carry it to whichever
+        # machine runs it next.
+        result = IngestResult(pool=pool, fetch=report, candidates=(),
+                              qc_rejections={}, dedup=None, parquet_path=None,
+                              report_path=out_root / REPORT_FILENAME,
+                              stopped_after="fetch")
+        write_ingest_report(result, result.report_path)
+        return result
 
     candidates = qc_candidates(report.records, out_root=out_root,
                                workers=qc_workers)

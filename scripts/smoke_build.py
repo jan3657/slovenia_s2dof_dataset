@@ -810,17 +810,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="8 is the measured concurrency knee for OGC routes")
     parser.add_argument("--skip-calibrate", action="store_true")
     parser.add_argument("--stop-after", default="",
-                        choices=["", "discovery", "ingest", "label", "allocate"])
+                        choices=["", "discovery", "fetch", "ingest", "label",
+                                 "allocate"])
+    parser.add_argument("--resume-fetched", action="store_true",
+                        help="skip discovery and reuse the pool an earlier "
+                             "`--stop-after fetch` run persisted under --out. "
+                             "Every crop that run FETCHED is skipped from its "
+                             "sidecar; any crop it did not fetch is attempted "
+                             "here, so run this only against a completed fetch "
+                             "unless this machine can reach the endpoints too")
     parser.add_argument("--device", default=None,
                         help="cuda or cpu; default picks cuda when available")
     args = parser.parse_args(argv)
+    if args.resume_fetched and args.stop_after == "discovery":
+        parser.error("--resume-fetched runs no discovery, so --stop-after "
+                     "discovery would never be reached")
 
     from data.aerial.corpus.allocate import BLOCK_SHARES, allocate, quota_table
     from data.aerial.corpus.candidate import read_parquet
     from data.aerial.corpus.ccr import build_ccr
-    from data.aerial.corpus.ingest import run_ingest
+    from data.aerial.corpus.ingest import POOL_FILENAME, run_ingest
     from data.aerial.corpus.package import package
-    from data.aerial.corpus.plan_pool import pool_targets
+    from data.aerial.corpus.plan_pool import pool_targets, read_pool
     from data.aerial.corpus.season import season_shortfalls, season_table
     from data.aerial.corpus.splits import make_splits
     from data.aerial.gate import DEFAULT_USES, usable_products
@@ -855,24 +866,47 @@ def main(argv: Sequence[str] | None = None) -> int:
                          f"a smoke build that skips a product proves nothing about it")
 
     # --- discovery ---
-    print("stage: discovery", flush=True)
-    t_disc = time.monotonic()
-    report["discovery"] = {}
-    tiles_by_product = discover(plans, report["discovery"])
-    report["timings"] = {"discovery_s": round(time.monotonic() - t_disc, 1)}
-    flush()
-    if args.stop_after == "discovery":
-        return 0
+    # Skipped entirely when resuming a fetch that ran elsewhere: discovery is a
+    # network call, and repeating it here would produce a SECOND view of the
+    # catalogues, from which a rebuilt pool could ask for crops the fetch never
+    # fetched. The pool that fetch ran on is the pool this run works.
+    tiles_by_product = None
+    pool = None
+    report["timings"] = {}
+    if args.resume_fetched:
+        pool_path = out_root / POOL_FILENAME
+        if not pool_path.exists():
+            raise SystemExit(f"--resume-fetched found no pool at {pool_path}; it "
+                             f"resumes a `--stop-after fetch` run over the same "
+                             f"--out, which is what writes that file")
+        pool = read_pool(pool_path)
+        report["resumed_pool"] = {"path": str(pool_path),
+                                  "entries": len(pool.entries)}
+        print(f"resuming the persisted pool: {len(pool.entries)} entries from "
+              f"{pool_path}", flush=True)
+    else:
+        print("stage: discovery", flush=True)
+        t_disc = time.monotonic()
+        report["discovery"] = {}
+        tiles_by_product = discover(plans, report["discovery"])
+        report["timings"]["discovery_s"] = round(time.monotonic() - t_disc, 1)
+        flush()
+        if args.stop_after == "discovery":
+            return 0
 
     # --- ingest ---
-    print("stage: ingest (pool -> fetch -> QC -> dedup)", flush=True)
+    stop_after_fetch = args.stop_after == "fetch"
+    print("stage: ingest (pool -> fetch)" if stop_after_fetch
+          else "stage: ingest (pool -> fetch -> QC -> dedup)", flush=True)
     meter = _Meter()
     targets = pool_targets(total_crops=args.limit)
     report["pool_targets"] = targets
     t_ing = time.monotonic()
     result = run_ingest(
         registry=registry, probe_store=probe_store,
-        tiles_by_product=tiles_by_product, out_root=out_root, seed=args.seed,
+        tiles_by_product=tiles_by_product, pool=pool,
+        stop_after_fetch=stop_after_fetch,
+        out_root=out_root, seed=args.seed,
         targets=targets, workers=args.workers,
         driver_for=smoke_driver_factory(plans, registry, meter))
     report["timings"]["ingest_s"] = round(time.monotonic() - t_ing, 1)
@@ -887,6 +921,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"  pool {len(result.pool.entries)} -> written {result.fetch.written}, "
           f"rejected {result.fetch.rejected}, skipped {result.fetch.skipped}", flush=True)
     flush()
+    if stop_after_fetch:
+        # The bytes are down and `ingest_report.json` records how that went.
+        # Everything from here is CPU and GPU work over crops now on disk;
+        # resume it, on this machine or another, with --resume-fetched.
+        print(f"  stopped after fetch; resume with --resume-fetched --out "
+              f"{args.out}", flush=True)
+        return 0
     if args.stop_after == "ingest":
         return 0
 
@@ -899,7 +940,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     dedup_measurements(candidates, out_root, report)
     flush()
 
-    if not args.skip_calibrate:
+    # Not when resuming: calibration measures what one crop read costs on the
+    # wire, and the machine resuming a fetch is by definition not the machine
+    # that did the fetching - it has no discovery output to pick a tile from,
+    # and its network figures would describe the wrong host.
+    if not args.skip_calibrate and not args.resume_fetched:
         print("stage: per-source wire-byte calibration", flush=True)
         calibrate(plans, tiles_by_product, report)
         flush()

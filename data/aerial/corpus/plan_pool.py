@@ -33,10 +33,13 @@ charged against the §7.2 source-tile cap.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Mapping, Sequence
 
 from pyproj import CRS
@@ -390,3 +393,104 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
                   if t - per_block.get(b, 0) > 0}
     return PoolResult(entries=tuple(accepted), refusals=tuple(refusals),
                       cap_binds=cap_binds, shortfalls=shortfalls)
+
+
+# ── carrying a built pool to another machine ─────────────────────────────────
+#
+# The pool is derived from `tiles_by_product`, which is discovery output, which
+# is a network call. A run split across two machines - the one that can reach
+# the endpoints, and the one with the GPUs - therefore CANNOT re-derive the
+# pool on the second machine: discovery there is a second, different network
+# call, and it may legitimately answer differently (a STAC catalogue changes, a
+# WMS advertises a new vintage, a static manifest is re-cut). A rebuilt pool
+# would ask for crops the fetch never fetched and silently drop others.
+#
+# So a built pool is written down, whole - entries AND the refusals, cap binds
+# and shortfalls, because those are facts about pool construction that only the
+# machine which built it can know, and `ingest_report.json` reports them on
+# both sides of the split.
+#
+# JSON, for the same reason the crop sidecars and the ingest report are JSON:
+# it is inspectable with no tooling, and `PoolEntry`/`SourceTile` are already
+# flat, frozen dataclasses of scalars, tuples and dates. Floats round-trip
+# exactly (`repr` is what `json` emits), which is what lets a resumed run be
+# byte-identical to the run it resumes rather than merely equivalent.
+# Written COMPACTLY, unlike the report: a 250k-crop pool is ~150 MB compact and
+# twice that indented, and this is a transport record between two machines, not
+# a document anybody reads end to end - `python -m json.tool` reflows it.
+def _date_str(value: date | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _date_or_none(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
+
+
+def _tile_to_json(tile: SourceTile) -> dict:
+    d = {f.name: getattr(tile, f.name) for f in dataclasses.fields(tile)}
+    d["bbox"] = list(tile.bbox)
+    d["acquired_start"] = _date_str(tile.acquired_start)
+    d["acquired_end"] = _date_str(tile.acquired_end)
+    return d
+
+
+def _tile_from_json(d: dict) -> SourceTile:
+    return SourceTile(**{**d, "bbox": tuple(d["bbox"]),
+                         "acquired_start": _date_or_none(d["acquired_start"]),
+                         "acquired_end": _date_or_none(d["acquired_end"])})
+
+
+def _entry_to_json(entry: PoolEntry) -> dict:
+    d = {f.name: getattr(entry, f.name) for f in dataclasses.fields(entry)}
+    d["bbox"] = list(entry.bbox)
+    d["centroid_lonlat"] = list(entry.centroid_lonlat)
+    d["declared_bands"] = list(entry.declared_bands)
+    d["acquired_start"] = _date_str(entry.acquired_start)
+    d["acquired_end"] = _date_str(entry.acquired_end)
+    d["tile"] = _tile_to_json(entry.tile)
+    d["extra_tiles"] = [_tile_to_json(t) for t in entry.extra_tiles]
+    return d
+
+
+def _entry_from_json(d: dict) -> PoolEntry:
+    return PoolEntry(**{**d,
+                        "bbox": tuple(d["bbox"]),
+                        "centroid_lonlat": tuple(d["centroid_lonlat"]),
+                        "declared_bands": tuple(d["declared_bands"]),
+                        "acquired_start": _date_or_none(d["acquired_start"]),
+                        "acquired_end": _date_or_none(d["acquired_end"]),
+                        "tile": _tile_from_json(d["tile"]),
+                        "extra_tiles": tuple(_tile_from_json(t)
+                                             for t in d["extra_tiles"])})
+
+
+def _pool_to_json(result: PoolResult) -> dict:
+    return {"entries": [_entry_to_json(e) for e in result.entries],
+            "refusals": [dataclasses.asdict(r) for r in result.refusals],
+            "cap_binds": dict(result.cap_binds),
+            "shortfalls": dict(result.shortfalls)}
+
+
+def _pool_from_json(payload: Mapping) -> PoolResult:
+    return PoolResult(
+        entries=tuple(_entry_from_json(d) for d in payload["entries"]),
+        refusals=tuple(PoolRefusal(**r) for r in payload["refusals"]),
+        cap_binds=dict(payload["cap_binds"]),
+        shortfalls=dict(payload["shortfalls"]))
+
+
+def write_pool(result: PoolResult, path: Path) -> Path:
+    """Persist a built pool. Atomic, like every other artefact this pipeline
+    writes: a run killed mid-write must leave the previous pool intact rather
+    than a truncated one that the resuming machine would fail to parse."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(_pool_to_json(result), sort_keys=True,
+                              separators=(",", ":")) + "\n")
+    tmp.replace(path)
+    return path
+
+
+def read_pool(path: Path) -> PoolResult:
+    return _pool_from_json(json.loads(Path(path).read_text()))
