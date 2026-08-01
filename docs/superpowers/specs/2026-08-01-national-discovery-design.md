@@ -37,22 +37,42 @@ grid is equal-area, a cell count *is* a km² count.
 
 Its classes are the degree-of-urbanisation gradient: 30 urban centre, 23 dense
 urban cluster, 22 semi-dense urban cluster, 21 suburban, 13 rural cluster, 12
-low-density rural, 11 very-low-density rural, 10 water.
+low-density rural, 11 very-low-density rural, 10 water. NoData is `-200`
+(observed directly in the raster; JRC's own PDF documents it for GHS-POP but not
+explicitly for SMOD).
 
-Downloaded once, the corpus supply census runs locally in seconds. Built-up
-ground (30+23+22+21) per block, against a 50k pilot at the frozen block shares
-and the merged 36% built quota (D1):
+**But SMOD is population-driven, not built-form-driven**, and an aerial crop
+shows form. Measured against GHS-BUILT-S (built-up surface m² per 1 km² cell,
+same grid, verified cell-aligned), globally over 184.0 M km² of valid land:
 
-| block | crops | built needed km² | built available km² | headroom |
-|---|---:|---:|---:|---:|
-| si_neighbours | 10,000 | 3,775 | 30,520 | 8.1x |
-| eu_rest | 15,000 | 5,662 | 20,746 | 3.7x |
-| naip | 17,500 | 6,606 | 190,501 | 28.8x |
-| **southern** | 7,500 | 2,831 | **2,209** | **0.8x** |
+| | km² | |
+|---|---:|---|
+| SMOD says built (21+22+23+30) | 3,149,529 | |
+| ≥10% built by surface | 1,114,763 | |
+| ≥20% built by surface | 445,485 | |
+| ≥10% built that SMOD calls non-built | 130,457 | 11.7% of ≥10%-built |
+| ≥20% built that SMOD calls non-built | 12,073 | 2.7% of ≥20%-built |
+| **SMOD-built but <5% actually built** | **1,514,673** | **48.1% of SMOD built** |
+
+SMOD *under*-counts genuinely built ground only mildly (2.7% at the ≥20%
+threshold). Its damaging error is the other direction: **48% of what SMOD calls
+built is under 5% built by surface** — peri-urban cells that are populated but
+would photograph as fields. Sampling those to fill a built quota would produce
+crops that do not look built.
+
+So the census is run on **built fraction**, not SMOD class:
+
+| block | crops | built needed km² | ≥10% built | ≥20% built | headroom @10% |
+|---|---:|---:|---:|---:|---:|
+| si_neighbours | 10,000 | 3,775 | 23,652 | 7,774 | 6.3x |
+| eu_rest | 15,000 | 5,662 | 16,542 | 7,028 | 2.9x (tight) |
+| naip | 17,500 | 6,606 | 167,471 | 61,580 | 25.4x |
+| **southern** | 7,500 | 2,831 | **2,153** | **1,271** | **0.8x** |
 
 **Recorded because it corrected a guess:** before measuring, this design assumed
-`si_neighbours` would be the short block. It has 8x headroom. The block that
-cannot be filled is `southern`, and the census took ten seconds to say so.
+`si_neighbours` would be the short block. It has 6x headroom. The block that
+cannot be filled is `southern`, on *both* measures — the finding is robust to
+which layer you trust — and the census took seconds to say so.
 
 ## 3. Decisions
 
@@ -74,26 +94,55 @@ keeps its value and any drift stays visible rather than silent.
 *This amends a frozen spec.* It is recorded as a V1.4 amendment with reasoning,
 in the same manner as V1.3's removal of the 0.25 m floor — not a quiet edit.
 
-*Rejected:* targeting industrial/quarry/construction via OSM `landuse` tags.
-Precise where mapped, but it adds an Overpass or planet-extract dependency and
-its completeness outside Western Europe is unverified. Revisit for 250k if the
-realised sub-shares prove unusable.
+*Rejected, on measured evidence:* targeting industrial/quarry/construction via
+OSM `landuse` tags. Schultz et al., *Scientific Data* 2025 (OSMlanduse) find only
+**61.8% of total EU area** is directly labelable from OSM tags, with per-country
+direct coverage spanning 16.3%–99.1%: Slovenia and the Netherlands above 90%,
+but **Italy and Spain below 40%** — two of the eight release-ready sources. New
+Zealand is complete only for the classes LINZ bulk-imported (forest, airports,
+quarries); `landuse=residential` was never imported and there is no farmland
+layer. The US TIGER import was roads-only, so there is no landuse baseline at
+all. Overture's `base/land_use` is this same OSM data repackaged as GeoParquet —
+convenient access, not an independent source. Revisit for 250k only if the
+realised built sub-shares prove unusable.
 
-### D2 — GHS-SMOD is the stratification layer; WorldCover refines only what is drawn
+*Rejected:* CORINE Land Cover, whose Level-3 nomenclature maps onto 7 of the 10
+families almost perfectly (dedicated codes for industrial units, construction
+sites, mineral extraction, road/rail, airports). The official 44-class 100 m
+product requires **EU Login registration to download**, including through the
+CLMS API, which fails this project's standing no-credential-gated-sources rule.
+The unauthenticated alternatives are CLC+ Backbone (different, coarser
+nomenclature) and a third-party CC-BY-SA reproduction — neither a drop-in.
 
-Two stages, in this order, because the order is what makes it fast:
+*Noted, not adopted:* NLCD is US public domain and open, but its 16-class legend
+has no industrial, rail, airport, or quarry class (quarries and construction both
+fall into class 31 Barren Land, undifferentiated from natural bare ground), and
+its S3 route is requester-pays. It would buy nothing the merged built quota needs.
 
-1. **SMOD classifies every enumerated cell** by local array lookup — built,
-   rural_cluster, water, or rural. The *scarce* class is targeted directly, so
-   we never scan millions of cells hoping to encounter cities.
-2. **WorldCover splits the rural cells only**, and only for cells actually
-   drawn (~85,000), not for the millions enumerated: cropland/grassland →
-   agriculture, tree/shrub → forest, bare/snow → mountain.
+### D2 — Built fraction is the primary discriminator; SMOD supplies the gradient
 
-*Rationale.* A WorldCover-only census would need a windowed S3 read per
-candidate cell — network-bound, hours. SMOD moves the expensive discrimination
-into a 36 MB local raster and leaves WorldCover a bounded job on a set two
-orders of magnitude smaller.
+GHS-BUILT-S (built-up surface m² per cell, 1 km, 146 MB, same CC BY 4.0) and
+GHS-SMOD are on the **same grid, verified cell-aligned**, so both are a single
+local array lookup per cell. Order matters:
+
+1. **BUILT-S classifies built vs not**, by built fraction, because that is what
+   the crop will show. §2 measured why: 48% of SMOD-"built" ground is under 5%
+   built by surface.
+2. **SMOD supplies the density gradient** among genuinely built cells, and
+   identifies `rural_cluster` (13) for the rural_village quota — a settlement
+   pattern no land-cover product carries a class for.
+3. **WorldCover splits the rural cells only**, and only for cells actually drawn
+   (~85,000), not the millions enumerated: cropland/grassland → agriculture,
+   tree/shrub → forest, bare/snow → mountain.
+
+*Rationale.* A WorldCover-only census would need a windowed S3 read per candidate
+cell — network-bound, hours. The two GHSL rasters move the expensive
+discrimination into ~180 MB of local data and leave WorldCover a bounded job on a
+set two orders of magnitude smaller.
+
+*The built-fraction threshold is a parameter, not a constant.* §2 reports supply
+at both ≥10% and ≥20%; the pilot picks one, records it in the report, and the
+realised distribution says whether it was right.
 
 *Note:* the WorldCover read path is the one Task 10 just bounded
 (`label_cover.read_cover_window`, 120 s deadline, shed after 3 consecutive
@@ -158,7 +207,7 @@ Discovery's output is a `PoolResult`. Nothing new is invented for persistence.
 | `crop_id` identity | unchanged — (product_id, crs, lattice indices) |
 | pool caps (§7.2) | `PoolCaps` unchanged; discovery supplies candidates, the allocator still enforces |
 | fetch liveness | untouched; discovery produces a pool and stops |
-| licence hygiene | GHS-SMOD is CC BY 4.0, quoted from JRC's own `copyright.txt`; recorded in the registry with an evidence file like any other source |
+| licence hygiene | GHS-SMOD and GHS-BUILT-S are CC BY 4.0, quoted verbatim from JRC's own `copyright.txt` and corroborated in the GHSL Data Package 2023 PDF; no account required, verified by anonymous download. Recorded in the registry with an evidence file like any other source |
 | ten-family labels | still assigned and recorded per crop (D1) |
 
 ## 5. Testing
