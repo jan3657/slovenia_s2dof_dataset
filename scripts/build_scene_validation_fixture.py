@@ -36,6 +36,7 @@ if str(REPO_ROOT) not in sys.path:
 from data.aerial.corpus.candidate import read_parquet                # noqa: E402
 from data.aerial.corpus.label_cover import (                         # noqa: E402
     WORLDCOVER_BUCKET, WORLDCOVER_CLASSES, cover_label, read_cover_window,
+    worldcover_gdal_env,
 )
 from data.aerial.corpus.label_scene import (                         # noqa: E402
     DEFAULT_ARCH, REMOTECLIP_FILES, REMOTECLIP_REPO, image_embeddings,
@@ -75,11 +76,11 @@ def main(argv=None) -> int:
 
     # --- measured cover, one window per crop ---
     names = tuple(WORLDCOVER_CLASSES[k] for k in sorted(WORLDCOVER_CLASSES))
-    env = rasterio.Env(AWS_NO_SIGN_REQUEST="YES", AWS_DEFAULT_REGION="eu-central-1",
-                       GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR")
     proportions = []
     t0 = time.monotonic()
-    with env:
+    # The stage's env, not a hand-rolled one: this is the third place that
+    # opened /vsis3 with no timeouts in it, and the second cost a run 5 h 24 m.
+    with rasterio.Env(**worldcover_gdal_env()):
         def opener(key: str):
             return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
 

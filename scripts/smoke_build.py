@@ -483,41 +483,56 @@ def smoke_driver_factory(plans: Sequence[SourcePlan], registry, meter: _Meter):
 
 
 # --- stage 3: cover labels --------------------------------------------------
-def cover_labels(candidates, report: dict) -> dict:
+def cover_labels(candidates, report: dict, *,
+                 timeout_s: float | None = None,
+                 stall_limit: int | None = None) -> dict:
     """One ESA WorldCover window per crop, read anonymously over /vsis3.
 
     Windowed, not whole-tile: a WorldCover 3-degree tile is ~36000 x 36000
     uint8 and there is no reason to hold one in memory for a 1 km crop.
+
+    Both the Env and the loop are `label_cover`'s now. This function used to
+    build its own `rasterio.Env` with no GDAL timeouts in it, and read every
+    window in a bare serial loop; measured 2026-08-01 that wedged a full-scale
+    run in this stage for 5 h 24 m after fetch had come through cleanly. See
+    `label_cover.worldcover_gdal_env` and `label_cover.label_crops` for the
+    bounds and for what a crop that loses its label costs.
+
+    `timeout_s` and `stall_limit` exist so a test can drive those bounds; a run
+    takes the module's defaults. `None` here means "the default", NOT
+    "unbounded" - there is deliberately no way to switch the bound off from
+    this stage.
     """
     import rasterio
     from data.aerial.corpus.label_cover import (
-        WORLDCOVER_BUCKET, cover_label, read_cover_window,
+        COVER_READ_TIMEOUT_S, COVER_STALL_LIMIT, WORLDCOVER_BUCKET,
+        label_crops, worldcover_gdal_env,
     )
 
-    env = rasterio.Env(AWS_NO_SIGN_REQUEST="YES", AWS_DEFAULT_REGION="eu-central-1",
-                       GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR")
-    out: dict = {}
-    failures: dict[str, str] = {}
     t0 = time.monotonic()
-    with env:
+    with rasterio.Env(**worldcover_gdal_env()):
         def opener(key: str):
             return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
 
-        for c in candidates:
-            try:
-                codes, transform, keys = read_cover_window(
-                    c.bbox, c.crs, open_dataset=opener)
-                out[c.crop_id] = cover_label(c.crop_id, codes, transform,
-                                             crop_crs=c.crs, crop_bbox=c.bbox,
-                                             keys=keys)
-            except Exception as exc:                      # noqa: BLE001
-                failures[c.crop_id] = f"{type(exc).__name__}: {exc}"
+        result = label_crops(
+            candidates, open_dataset=opener,
+            timeout_s=COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s,
+            stall_limit=COVER_STALL_LIMIT if stall_limit is None else stall_limit)
+    out = result.labels
     report["cover"] = {
-        "labelled": len(out), "failed": len(failures),
+        "labelled": len(out), "failed": len(result.failures),
         "seconds": round(time.monotonic() - t0, 1),
         "unusable": sum(1 for v in out.values() if not v.usable),
         "transition": sum(1 for v in out.values() if v.is_transition),
-        "failure_sample": dict(list(failures.items())[:5]),
+        # The liveness fields, the way the fetch stage reports its own: how
+        # many reads stalled, and how many crops were shed once the endpoint
+        # had clearly stopped answering. `failed` alone cannot tell a dead
+        # bucket from a few crops on a tile boundary.
+        "read_timeouts": result.timeouts,
+        "abandoned": result.abandoned,
+        "failure_reasons": _counter(v.split(":")[0]
+                                    for v in result.failures.values()),
+        "failure_sample": dict(list(result.failures.items())[:5]),
     }
     return out
 

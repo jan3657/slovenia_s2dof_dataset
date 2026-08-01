@@ -16,6 +16,8 @@ import certifi
 import requests
 from requests.adapters import HTTPAdapter
 
+from data.aerial.drivers.transport.gdal_net import gdal_network_env
+
 # Sized for the measured 8-worker knee with headroom, so a worker never waits
 # on the pool. Connection reuse is not an optimisation here, it is the fix:
 # module-level requests.get() built a new connection, DNS lookup and TLS
@@ -48,26 +50,17 @@ class HttpsTransport:
     def gdal_env(self) -> dict[str, str]:
         """Environment for GDAL's own HTTP layer, used by /vsicurl reads.
 
-        The CA bundle is design §5.8. The timeouts are here because GDAL
-        defaults to NONE: a /vsicurl read that stalls blocks its worker
-        forever. Measured 2026-07-31, that wedged a live corpus run after 83
-        crops - 0% CPU, zero disk I/O, 83 sleeping threads, last activity on
-        nz_linz, whose reads already averaged 43 s. `get()` below has always
-        carried a requests timeout, so only the GDAL path could hang, and the
-        COG driver reaches the network exclusively through that path.
-
-        300 s is deliberately generous: swisstopo reads at native 0.1 m
-        (its overview fidelity measured below the floor) and NAIP quads run to
-        hundreds of MB, so a tight timeout would reject slow-but-healthy reads.
-        Retries make the timeout a guard against hangs rather than against slow
-        public endpoints.
+        Two facts, from two different places on purpose. The CA bundle is
+        design §5.8 and is specific to HTTPS, so it lives here. The timeouts
+        are not specific to anything - every GDAL network filesystem needs
+        them - so they come from `gdal_net.gdal_network_env()`, which records
+        why they exist and what a second copy of them cost. `get()` below has
+        always carried a requests timeout, so only the GDAL path could hang,
+        and the COG driver reaches the network exclusively through that path.
         """
         bundle = certifi.where()
         return {"GDAL_HTTP_CAINFO": bundle, "CURL_CA_BUNDLE": bundle,
-                "GDAL_HTTP_TIMEOUT": "300",
-                "GDAL_HTTP_CONNECTTIMEOUT": "30",
-                "GDAL_HTTP_MAX_RETRY": "3",
-                "GDAL_HTTP_RETRY_DELAY": "2"}
+                **gdal_network_env()}
 
     def get(self, href: str, *, byte_range: tuple[int, int] | None = None,
             timeout: float = 60.0) -> bytes:

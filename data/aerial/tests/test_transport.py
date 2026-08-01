@@ -171,6 +171,31 @@ def test_gdal_env_retries_a_stalled_read_rather_than_failing_the_crop():
     assert int(env["GDAL_HTTP_RETRY_DELAY"]) >= 1
 
 
+def test_the_gdal_network_timeouts_have_exactly_one_home():
+    """Measured 2026-07-31/08-01: the timeouts were added to HttpsTransport and
+    the cover-label stage, which builds its own `rasterio.Env` for /vsis3, never
+    received them - it wedged for 5 h 24 m. A copied constant is a constant that
+    one call site will be missing, so every GDAL network env composes the same
+    `gdal_net.gdal_network_env()`."""
+    from data.aerial.drivers.transport.gdal_net import gdal_network_env
+
+    shared = gdal_network_env()
+    assert set(shared) == {"GDAL_HTTP_TIMEOUT", "GDAL_HTTP_CONNECTTIMEOUT",
+                           "GDAL_HTTP_MAX_RETRY", "GDAL_HTTP_RETRY_DELAY"}
+    for env in (HttpsTransport().gdal_env(), S3Transport(auth="none").gdal_env()):
+        for key, value in shared.items():
+            assert env[key] == value
+
+
+def test_s3_reads_are_bounded_too():
+    """/vsis3 is a GDAL network path exactly like /vsicurl, and GDAL's default
+    timeout is NONE on both."""
+    env = S3Transport(auth="requester_pays").gdal_env()
+    assert int(env["GDAL_HTTP_TIMEOUT"]) > 0
+    assert int(env["GDAL_HTTP_CONNECTTIMEOUT"]) > 0
+    assert env["AWS_REQUEST_PAYER"] == "requester"
+
+
 def test_gdal_env_still_pins_the_ca_bundle():
     """The timeouts must not displace the certifi pinning design §5.8
     requires."""

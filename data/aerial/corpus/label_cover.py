@@ -27,19 +27,24 @@ outside the crop wherever the grid is rotated against the meridian.
 
 No unit test in this package touches the network: the live read is behind an
 injected `open_dataset` callable, and the S3 transport lives only in
-`python -m data.aerial.corpus.label_cover`.
+`python -m data.aerial.corpus.label_cover`. `worldcover_gdal_env` is the one
+exception only in appearance - it is configuration for the caller's transport,
+opens nothing itself, and is here so that no caller has to reinvent it. See
+the liveness note by `COVER_READ_TIMEOUT_S` for what happened when one did.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-from typing import Callable, Mapping, Sequence
+import threading
+from dataclasses import dataclass, field
+from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 from affine import Affine
 from rasterio.warp import transform as warp_transform
 
 from data.aerial.corpus.proximity import EARTH_RADIUS_M
+from data.aerial.drivers.transport.gdal_net import gdal_network_env
 
 WORLDCOVER_CLASSES: dict[int, str] = {
     10: "tree_cover",
@@ -77,9 +82,65 @@ TRANSITION_ENTROPY_BITS = 1.0
 # be labelled from the fragment that happens to exist.
 MIN_COVERED_FRACTION = 0.95
 
+# --- liveness (measured 2026-08-01) -----------------------------------------
+# The full-scale rehearsal got through fetch at 88% yield and then sat in THIS
+# stage for 5 h 24 m on 21 min of CPU, with 63 threads and 10 sockets in
+# CLOSE-WAIT. One WorldCover window per crop over /vsis3, read in a serial
+# loop: one stalled read is the whole stage, because there is no other worker
+# to make progress.
+#
+# `worldcover_gdal_env` closes the immediate hole - that Env was built without
+# any of the timeouts the transport layer already establishes. It is not the
+# guarantee, though: the 2026-07-31 fetch wedge happened with those same
+# options verified bound and still not firing, because the threads were parked
+# below libcurl. The guarantee is the wall-clock deadline below, on the result
+# side, which is the only side that can hold one.
+#
+# 120 s is sized from the READ, not picked. A WorldCover window for a 1 km crop
+# is ~250 x 250 uint8 - about 60 kB, plus the COG's header and directory - and
+# the 2026-07-31 run labelled 235 crops in 9.7 s, a mean of 0.041 s each. 120 s
+# is ~3000x that mean; it still leaves room for a full 30 s connect and a retry
+# on a cold, slow endpoint, and it sits below GDAL's own 300 s per-request
+# ceiling so that this deadline is what actually fires on a stall.
+COVER_READ_TIMEOUT_S = 120.0
+
+# Consecutive stalls after which the stage stops attempting reads at all.
+# Every abandoned read leaves a parked thread behind - it cannot be cancelled,
+# only left - so without this a dead bucket would cost 250 000 threads and
+# 250 000 budgets, which is the same wedge in slow motion. Small for the same
+# reason `fetch.DEFAULT_HOST_FAILURE_LIMIT` is: there is exactly one endpoint
+# here, so a run of stalls is evidence about the endpoint, not about the crops.
+COVER_STALL_LIMIT = 3
+
 _LONLAT_CRS = ("EPSG:4326", "OGC:CRS84", "CRS84")
 _M_PER_DEG = math.pi * EARTH_RADIUS_M / 180.0
 _CELL_NS_M = _M_PER_DEG * WORLDCOVER_DEG_PER_PIXEL
+
+
+class CoverReadTimeout(TimeoutError):
+    """A WorldCover window read that outlived its wall-clock budget.
+
+    The read is NOT cancelled - nothing below libcurl can be - so the thread it
+    is parked on is abandoned. The exception says the stage gave up waiting.
+    """
+
+
+def worldcover_gdal_env() -> dict[str, str]:
+    """GDAL config for the anonymous /vsis3 reads this module's live path does.
+
+    The bucket facts are here because this module owns them (bucket, region,
+    key layout). The timeouts are NOT here - they come from
+    `transport.gdal_net`, the one home, because a fourth copy of them is how
+    this stage came to be missing the fix in the first place.
+
+    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is not a timeout but belongs to
+    the same liveness argument: without it GDAL lists the prefix on every open,
+    which on a bucket this size is a network round trip per crop for nothing.
+    """
+    return {"AWS_NO_SIGN_REQUEST": "YES",
+            "AWS_DEFAULT_REGION": WORLDCOVER_REGION,
+            "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+            **gdal_network_env()}
 
 
 def worldcover_tile_name(lon: float, lat: float) -> str:
@@ -232,12 +293,60 @@ def _crop_area_m2(bbox: tuple[float, float, float, float], crs: str) -> float:
 def read_cover_window(crop_bbox: tuple[float, float, float, float], crop_crs: str,
                       *, version: str = DEFAULT_WORLDCOVER_VERSION,
                       open_dataset: Callable[[str], object],
+                      timeout_s: float | None = COVER_READ_TIMEOUT_S,
                       ) -> tuple[np.ndarray, Affine, tuple[str, ...]]:
-    """Live path. `open_dataset(key)` must return an open rasterio dataset for
-    the WorldCover object; the caller owns the transport (see
+    """Live path, bounded. `open_dataset(key)` must return an open rasterio
+    dataset for the WorldCover object; the caller owns the transport (see
     `python -m data.aerial.corpus.label_cover`). Kept behind an injected
     callable so that no unit test can reach the network.
+
+    The read runs on its own DAEMON thread and this call waits on that thread
+    rather than doing the work inline; when `timeout_s` expires it raises
+    `CoverReadTimeout` and leaves the thread where it is. Be exact about what
+    that is: the read is not cancelled and nothing here pretends otherwise -
+    an open, a window read, or a name lookup wedged inside libcurl cannot be
+    interrupted from Python. What the deadline buys is that the CALLER comes
+    back, which is the whole difference between losing a crop and losing a run.
+    Daemon, because a non-daemon thread stuck in libcurl would hold the
+    interpreter open at exit and turn a partial run into no run at all.
+
+    The bound is on by default and applies to every call site, including
+    `_main`: a guard that has to be asked for is the bug this exists for.
+    `timeout_s=None` runs the read inline, unbounded, and is for tests that
+    need to demonstrate that.
     """
+    if timeout_s is None:
+        return _read_cover_window(crop_bbox, crop_crs, version=version,
+                                  open_dataset=open_dataset)
+
+    box: dict = {}
+    done = threading.Event()
+
+    def body() -> None:
+        try:
+            box["window"] = _read_cover_window(crop_bbox, crop_crs, version=version,
+                                               open_dataset=open_dataset)
+        except BaseException as exc:              # noqa: BLE001 - re-raised below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=body, name="cover-window", daemon=True).start()
+    if not done.wait(timeout_s):
+        raise CoverReadTimeout(
+            f"WorldCover window for a crop in {crop_crs} exceeded its "
+            f"{timeout_s}s budget; the read cannot be cancelled, so its thread "
+            f"is abandoned")
+    if "error" in box:
+        raise box["error"]
+    return box["window"]
+
+
+def _read_cover_window(crop_bbox: tuple[float, float, float, float], crop_crs: str,
+                       *, version: str = DEFAULT_WORLDCOVER_VERSION,
+                       open_dataset: Callable[[str], object],
+                       ) -> tuple[np.ndarray, Affine, tuple[str, ...]]:
+    """The read itself. Every network wait in this stage is below this call."""
     import rasterio.windows
 
     west, south, east, north = crop_bbox
@@ -260,6 +369,78 @@ def read_cover_window(crop_bbox: tuple[float, float, float, float], crop_crs: st
         codes = ds.read(1, window=win)
         transform = ds.window_transform(win)
     return codes, transform, keys
+
+
+@dataclass(frozen=True)
+class CoverLabelReport:
+    """What the stage labelled and what it lost.
+
+    `failures` is keyed by crop_id and is deliberately the ONLY record of a
+    crop that has no label: there is no entry in `labels` for it, empty or
+    otherwise. `timeouts` and `abandoned` separate "this endpoint stalled" from
+    "we had already stopped asking", the way `fetch`'s `host_timeouts` and
+    `host_circuit_open` do - a report that merged them could not tell a dead
+    bucket from a handful of awkward crops.
+    """
+    labels: dict[str, CoverLabel] = field(default_factory=dict)
+    failures: dict[str, str] = field(default_factory=dict)
+    timeouts: int = 0
+    abandoned: int = 0
+
+
+def label_crops(crops: Iterable, *, open_dataset: Callable[[str], object],
+                version: str = DEFAULT_WORLDCOVER_VERSION,
+                timeout_s: float | None = COVER_READ_TIMEOUT_S,
+                stall_limit: int = COVER_STALL_LIMIT) -> CoverLabelReport:
+    """One cover label per crop, and the stage finishes whatever the endpoint
+    does. Each item needs `crop_id`, `bbox` and `crs`.
+
+    A crop whose window cannot be read within `timeout_s` is recorded in
+    `failures` and the loop moves on. Losing one crop's cover label is vastly
+    better than losing the run - and it costs that crop nothing it was not
+    already going to lose: a crop with no label is absent from `labels`, so
+    `scene_labels` never sees it, the allocator never sees it and nothing
+    ships it. That is the same treatment `MIN_COVERED_FRACTION` gives a crop
+    whose window is only partly there. A crop with no measured cover must not
+    do BETTER than one with a partial measurement.
+
+    After `stall_limit` consecutive stalls the remaining crops are shed untried
+    (`abandoned`), because each abandoned read costs a parked thread that will
+    never come back. A read that fails FAST does not count towards it: a bucket
+    answering with an error is a bucket that is answering, and only silence is
+    evidence that it has gone. `stall_limit=0` disables the shedding.
+    """
+    labels: dict[str, CoverLabel] = {}
+    failures: dict[str, str] = {}
+    timeouts = 0
+    abandoned = 0
+    consecutive_stalls = 0
+    for crop in crops:
+        if stall_limit and consecutive_stalls >= stall_limit:
+            failures[crop.crop_id] = (
+                f"CoverReadAbandoned: shed untried after {stall_limit} "
+                f"consecutive reads exceeded their {timeout_s}s budget")
+            abandoned += 1
+            continue
+        try:
+            codes, transform, keys = read_cover_window(
+                crop.bbox, crop.crs, version=version, open_dataset=open_dataset,
+                timeout_s=timeout_s)
+        except CoverReadTimeout as exc:
+            timeouts += 1
+            consecutive_stalls += 1
+            failures[crop.crop_id] = f"{type(exc).__name__}: {exc}"
+            continue
+        except Exception as exc:                          # noqa: BLE001
+            consecutive_stalls = 0
+            failures[crop.crop_id] = f"{type(exc).__name__}: {exc}"
+            continue
+        consecutive_stalls = 0
+        labels[crop.crop_id] = cover_label(
+            crop.crop_id, codes, transform, crop_crs=crop.crs,
+            crop_bbox=crop.bbox, version=version, keys=keys)
+    return CoverLabelReport(labels=labels, failures=failures,
+                            timeouts=timeouts, abandoned=abandoned)
 
 
 def _main(argv: Sequence[str] | None = None) -> int:

@@ -7,6 +7,9 @@ No test here touches the network: every raster is synthesised in memory.
 """
 from __future__ import annotations
 
+import threading
+import time
+
 import numpy as np
 import pytest
 import rasterio.windows
@@ -14,9 +17,11 @@ from affine import Affine
 from rasterio.transform import from_origin
 
 from data.aerial.corpus.label_cover import (
-    MIN_COVERED_FRACTION, TRANSITION_ENTROPY_BITS, WORLDCOVER_CLASSES,
-    CoverLabel, cover_label, read_cover_window, shannon_entropy_bits,
-    worldcover_key, worldcover_keys_for_bbox, worldcover_tile_name,
+    COVER_READ_TIMEOUT_S, COVER_STALL_LIMIT, MIN_COVERED_FRACTION,
+    TRANSITION_ENTROPY_BITS, WORLDCOVER_CLASSES, WORLDCOVER_REGION,
+    CoverLabel, CoverReadTimeout, cover_label, label_crops, read_cover_window,
+    shannon_entropy_bits, worldcover_gdal_env, worldcover_key,
+    worldcover_keys_for_bbox, worldcover_tile_name,
 )
 
 DEG = 1.0 / 12000.0
@@ -266,3 +271,171 @@ def test_a_crop_spanning_two_worldcover_tiles_is_refused_not_guessed():
     with pytest.raises(NotImplementedError, match="WorldCover tiles"):
         read_cover_window((14.999, 46.0, 15.001, 46.002), "EPSG:4326",
                           version="v200-2021", open_dataset=opener)
+
+
+# ── a stalled window read must not stall the stage ───────────────────────────
+#
+# Measured 2026-08-01: the full-scale rehearsal got through fetch and then sat
+# in LABELLING for 5 h 24 m on 21 min of CPU, 63 threads, 10 sockets in
+# CLOSE-WAIT. The stage reads one WorldCover window per crop over /vsis3 - a
+# GDAL network path with no default timeout - in a SERIAL loop, so one wedged
+# read is the whole stage. The same fixtures as above; still no network.
+
+class _Crop:
+    """The three fields `label_crops` needs off a CropCandidate."""
+
+    def __init__(self, crop_id: str, bbox=CROP, crs: str = "EPSG:4326"):
+        self.crop_id = crop_id
+        self.bbox = bbox
+        self.crs = crs
+
+
+class _Opener:
+    """An injected transport whose chosen calls block the way libcurl does.
+
+    `stall_on` is a set of 0-based call indices. A stalled call parks until the
+    test releases it, which is exactly what the deadline has to survive: the
+    read cannot be cancelled, only abandoned.
+    """
+
+    def __init__(self, codes: np.ndarray, transform: Affine, *, stall_on=(),
+                 raise_on=()):
+        self.codes = codes
+        self.transform = transform
+        self.stall_on = set(stall_on)
+        self.raise_on = set(raise_on)
+        self.calls = 0
+        self.release = threading.Event()
+        self._lock = threading.Lock()
+
+    def __call__(self, key: str):
+        with self._lock:
+            index = self.calls
+            self.calls += 1
+        if index in self.stall_on:
+            self.release.wait(30)
+        elif index in self.raise_on:
+            raise OSError("bucket said no")
+        return _FakeDataset(self.codes, self.transform)
+
+
+def _opener(**kw) -> _Opener:
+    codes = np.full((3600, 3600), 10, dtype=np.uint8)
+    return _Opener(codes, from_origin(15.0, 46.3, DEG, DEG), **kw)
+
+
+def test_the_cover_read_budget_is_finite_by_default():
+    """The default has to be the bound. A guard that only fires when a caller
+    remembers to ask for it is the bug this exists for."""
+    assert 0 < COVER_READ_TIMEOUT_S < 3600
+    assert COVER_STALL_LIMIT >= 1
+
+
+def test_the_worldcover_env_carries_the_shared_gdal_network_timeouts():
+    """The stage built its own `rasterio.Env` and never received the timeouts
+    the transport layer already established, so /vsis3 reads were unbounded.
+    The values must come from the one shared home, not a fourth copy."""
+    from data.aerial.drivers.transport.gdal_net import gdal_network_env
+
+    env = worldcover_gdal_env()
+    assert env["AWS_NO_SIGN_REQUEST"] == "YES"
+    assert env["AWS_DEFAULT_REGION"] == WORLDCOVER_REGION
+    assert env["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
+    for key, value in gdal_network_env().items():
+        assert env[key] == value
+    assert int(env["GDAL_HTTP_TIMEOUT"]) > 0
+    assert int(env["GDAL_HTTP_CONNECTTIMEOUT"]) > 0
+
+
+def test_a_stalled_window_read_gives_up_within_its_budget():
+    opener = _opener(stall_on=(0,))
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(CoverReadTimeout):
+            read_cover_window(CROP, "EPSG:4326", version="v200-2021",
+                              open_dataset=opener, timeout_s=0.2)
+        assert time.monotonic() - t0 < 10.0
+    finally:
+        opener.release.set()
+
+
+def test_a_healthy_read_is_unaffected_by_the_deadline():
+    opener = _opener()
+    codes, transform, keys = read_cover_window(
+        CROP, "EPSG:4326", version="v200-2021", open_dataset=opener,
+        timeout_s=COVER_READ_TIMEOUT_S)
+    label = cover_label("crop_ok", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=CROP, version="v200-2021", keys=keys)
+    assert label.usable is True
+    assert opener.calls == 1
+
+
+def test_a_stalled_crop_is_a_failure_and_the_stage_keeps_going():
+    opener = _opener(stall_on=(1,))
+    crops = [_Crop("crop_1"), _Crop("crop_2"), _Crop("crop_3")]
+    try:
+        t0 = time.monotonic()
+        report = label_crops(crops, open_dataset=opener, version="v200-2021",
+                             timeout_s=0.2)
+        assert time.monotonic() - t0 < 10.0
+    finally:
+        opener.release.set()
+
+    assert sorted(report.labels) == ["crop_1", "crop_3"]
+    assert list(report.failures) == ["crop_2"]
+    assert report.timeouts == 1
+    assert report.abandoned == 0
+    assert "CoverReadTimeout" in report.failures["crop_2"]
+
+
+def test_a_crop_whose_read_timed_out_is_absent_not_defaulted():
+    """`label_cover.MIN_COVERED_FRACTION` already refuses to label a crop from
+    the fragment of a window that happens to exist. A crop with NO window must
+    not do better than one with a partial window: it gets no entry at all, so
+    every downstream stage drops it instead of shipping a default label."""
+    opener = _opener(stall_on=(0,))
+    try:
+        report = label_crops([_Crop("crop_1")], open_dataset=opener,
+                             version="v200-2021", timeout_s=0.2)
+    finally:
+        opener.release.set()
+
+    assert report.labels == {}
+    assert "crop_1" not in report.labels
+    assert "crop_1" in report.failures
+
+
+def test_the_stage_stops_attempting_once_the_endpoint_is_clearly_gone():
+    """Every abandoned read leaves a parked thread behind - it cannot be
+    cancelled. At 250 000 crops a dead bucket would cost one thread and one
+    full budget EACH, which is the 5-hour wedge again in slow motion. After
+    `stall_limit` consecutive stalls the rest are shed untried."""
+    opener = _opener(stall_on=range(50))
+    crops = [_Crop(f"crop_{i}") for i in range(12)]
+    try:
+        report = label_crops(crops, open_dataset=opener, version="v200-2021",
+                             timeout_s=0.2, stall_limit=2)
+    finally:
+        opener.release.set()
+
+    assert report.labels == {}
+    assert len(report.failures) == 12
+    assert report.timeouts == 2
+    assert report.abandoned == 10
+    # Two reads attempted, ten never opened - so two parked threads, not twelve.
+    assert opener.calls == 2
+
+
+def test_a_read_that_fails_fast_does_not_count_towards_the_stall_budget():
+    """A bucket that answers with an error is answering. Only a stall - a read
+    that never comes back - is evidence that the endpoint is gone."""
+    opener = _opener(raise_on=(0, 1, 2))
+    crops = [_Crop(f"crop_{i}") for i in range(4)]
+    report = label_crops(crops, open_dataset=opener, version="v200-2021",
+                         timeout_s=0.2, stall_limit=2)
+
+    assert len(report.failures) == 3
+    assert report.timeouts == 0
+    assert report.abandoned == 0
+    assert list(report.labels) == ["crop_3"]
+    assert "OSError" in report.failures["crop_0"]

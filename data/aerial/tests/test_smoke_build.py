@@ -326,3 +326,78 @@ def test_resume_fetched_without_a_persisted_pool_refuses(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit, match="pool"):
         smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched"])
+
+
+# ── the cover stage must report what it lost ─────────────────────────────────
+
+def test_cover_labels_survives_a_wedged_bucket_and_says_what_it_lost(monkeypatch):
+    """The 2026-08-01 rehearsal sat in this stage for 5 h 24 m, so no `cover`
+    entry ever reached `smoke_report.json` at all. A stage that loses cover
+    labels must finish and name the loss - `failed` alone cannot tell a dead
+    endpoint from a handful of crops on a tile boundary."""
+    import threading
+
+    import rasterio
+    import scripts.smoke_build as smoke
+
+    release = threading.Event()
+
+    def wedged_open(path, *a, **kw):
+        release.wait(30)
+        raise AssertionError("a wedged /vsis3 read must have been abandoned")
+
+    monkeypatch.setattr(rasterio, "open", wedged_open)
+    rows = [_row(crop_id=f"dof050__epsg3794__{450 + i}_98",
+                 bbox=((450 + i) * 1024.0, 98 * 1024.0,
+                       (451 + i) * 1024.0, 99 * 1024.0))
+            for i in range(5)]
+    report: dict = {}
+    try:
+        out = smoke.cover_labels(rows, report, timeout_s=0.2, stall_limit=2)
+    finally:
+        release.set()
+
+    assert out == {}
+    entry = report["cover"]
+    assert entry["labelled"] == 0
+    assert entry["failed"] == 5
+    assert entry["read_timeouts"] == 2
+    assert entry["abandoned"] == 3
+    assert entry["failure_reasons"]["CoverReadTimeout"] == 2
+    assert entry["failure_sample"]
+
+
+def test_the_bounded_read_still_sees_the_stages_gdal_configuration(monkeypatch):
+    """The deadline runs the read on its own thread, and rasterio's env
+    bookkeeping (`rasterio.env.local`) is THREAD-LOCAL. A guard built this way
+    could easily leave the stage's AWS and timeout options behind on the main
+    thread - which would be this bug again, a fix that never reaches its call
+    site. Assert the wiring where it lands: inside `rasterio.open`."""
+    import threading
+
+    import rasterio
+    from rasterio.env import get_gdal_config
+    import scripts.smoke_build as smoke
+
+    seen: dict = {}
+
+    def watching_open(path, *a, **kw):
+        seen["path"] = path
+        seen["thread"] = threading.current_thread().name
+        seen["no_sign"] = get_gdal_config("AWS_NO_SIGN_REQUEST")
+        seen["timeout"] = get_gdal_config("GDAL_HTTP_TIMEOUT")
+        seen["connect"] = get_gdal_config("GDAL_HTTP_CONNECTTIMEOUT")
+        raise OSError("the wiring is the assertion; no bytes wanted")
+
+    monkeypatch.setattr(rasterio, "open", watching_open)
+    row = _row(bbox=(450 * 1024.0, 98 * 1024.0, 451 * 1024.0, 99 * 1024.0),
+               crop_id="dof050__epsg3794__450_98")
+    report: dict = {}
+
+    assert smoke.cover_labels([row], report) == {}
+    assert seen["thread"] != "MainThread"
+    assert seen["path"].startswith("/vsis3/esa-worldcover/")
+    assert seen["no_sign"] == "YES"
+    assert int(seen["timeout"]) > 0
+    assert int(seen["connect"]) > 0
+    assert report["cover"]["failure_reasons"] == {"OSError": 1}

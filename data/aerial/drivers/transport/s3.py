@@ -20,6 +20,7 @@ import boto3
 from botocore import UNSIGNED
 from botocore.config import Config
 
+from data.aerial.drivers.transport.gdal_net import gdal_network_env
 from data.aerial.sources.schema import AUTH_MODES
 
 # The subset of the schema's AUTH_MODES this transport actually implements
@@ -52,7 +53,13 @@ class S3Transport:
         return boto3.client("s3", region_name=self.region)
 
     def gdal_env(self) -> dict[str, str]:
-        env = {"AWS_REGION": self.region}
+        """Auth and region for /vsis3, over the shared network timeouts.
+
+        /vsis3 is built on the same VSICurl handler as /vsicurl and defaults
+        the same way - to no timeout at all - so it takes the same bounds; see
+        `gdal_net`. No CA bundle: unlike the pinned HTTPS hosts of design §5.8,
+        AWS endpoints verify against this environment's default store."""
+        env = {"AWS_REGION": self.region, **gdal_network_env()}
         if self.auth == "none":
             env["AWS_NO_SIGN_REQUEST"] = "YES"
         elif self.auth == "requester_pays":
