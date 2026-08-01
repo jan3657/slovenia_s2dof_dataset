@@ -8,6 +8,7 @@ with a stub transport, so nothing touches the network.
 from __future__ import annotations
 
 import dataclasses
+import socket
 import threading
 import time
 from datetime import date
@@ -24,6 +25,7 @@ from data.aerial.corpus.fetch import (
 )
 from data.aerial.corpus.plan_pool import PoolEntry
 from data.aerial.drivers.raster.cog import CogRaster
+from data.aerial.drivers.transport.resolver import ResolveTimeout
 from data.aerial.sources.schema import (
     RIGHTS, AccessRoute, Licence, Product, Registry, Source,
 )
@@ -1026,7 +1028,7 @@ def test_one_hung_host_does_not_stall_the_other_hosts(tmp_path):
     assert stalled >= 1, "the hung group must be recorded as timed out"
     # requirement 4: the stall is IN THE REPORT, not only in a watchdog dump
     assert report.host_timeouts == {"dead.example": stalled}
-    assert report.breaker_trips == ("dead.example",)
+    assert report.breaker_trips == {"dead.example": "consecutive_timeouts"}
 
 
 def test_a_timed_out_group_is_not_written_to_disk_so_a_rerun_retries_it(tmp_path):
@@ -1046,11 +1048,13 @@ def test_a_timed_out_group_is_not_written_to_disk_so_a_rerun_retries_it(tmp_path
                                                      _LocalTransport()),
                                out_root=root, workers=1, group_timeout_s=0.3),
             seconds=60)
+        # Asserted INSIDE the try, before the gate is released: once the body
+        # thread is let go it finishes its group and would write its own
+        # sidecars, which is a race against the "nothing on disk" assertion.
+        assert report.rejections == {"fetch_timeout": 1}
+        assert list(root.rglob("*.reject.json")) == []
     finally:
         gate.set()
-
-    assert report.rejections == {"fetch_timeout": 1}
-    assert list(root.rglob("*.reject.json")) == []
 
 
 def test_the_breaker_stops_scheduling_a_host_that_keeps_timing_out(tmp_path):
@@ -1087,8 +1091,9 @@ def test_the_breaker_stops_scheduling_a_host_that_keeps_timing_out(tmp_path):
 
     assert len(attempts) == 2, f"the breaker let more groups through: {attempts}"
     assert report.rejections == {"fetch_timeout": 2, "host_circuit_open": 4}
-    assert report.breaker_trips == ("dead.example",)
+    assert report.breaker_trips == {"dead.example": "consecutive_timeouts"}
     assert report.host_timeouts == {"dead.example": 2}
+    assert report.host_permits_retired == {"dead.example": 2}
 
 
 def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cancel(
@@ -1098,9 +1103,12 @@ def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cance
     thread keeps the host slot it holds. The slot is retired with it, which is
     what stops the pool scheduling more work behind a wedge.
 
-    Two workers, three groups, one host, and the breaker held open
-    (`host_failure_limit` far above the group count) so that only the retired
-    slots can be doing the work: the third group must never reach the host.
+    Two workers, three groups, one host, and `host_failure_limit` set far
+    above the group count so the CONSECUTIVE-timeout rule cannot fire. What
+    sheds the third group is the other rule: once `workers` slots have been
+    retired the host has no capacity left at all, so nothing can ever run
+    there again and waiting on it would be waiting on arithmetic. It is shed
+    at once rather than queued.
     """
     from data.aerial.corpus.fetch import fetch_pool
 
@@ -1123,8 +1131,106 @@ def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cance
     assert len(attempts) == 2, (
         f"a timed-out group released its host slot, so the pool scheduled "
         f"more work behind a wedged read: {attempts}")
-    assert report.rejections == {"fetch_timeout": 3}
-    assert report.breaker_trips == ()
+    assert report.rejections == {"fetch_timeout": 2, "host_circuit_open": 1}
+    # `permits_exhausted`, NOT `consecutive_timeouts`: the failure limit was
+    # never reached. An operator has to be able to tell "this endpoint is
+    # dead" from "we abandoned enough groups here that the host has no width
+    # left", because the second can happen to a host that still works.
+    assert report.breaker_trips == {"dead.example": "permits_exhausted"}
+    assert report.host_timeouts == {"dead.example": 2}
+    assert report.host_permits_retired == {"dead.example": 2}
+
+
+def test_a_group_queueing_behind_healthy_work_is_never_charged_to_the_breaker(
+        tmp_path):
+    """A group WAITING for a busy host is not a group that timed out.
+
+    `max_in_flight` defaults to `workers x len(hosts)` while each host's
+    semaphore holds only `workers` permits, so at the skewed tail of a run
+    (see `_SKEWED_HOST_COUNTS`) every supervisor can legitimately pile onto
+    one host and the last waiter queues for several group-durations. Charging
+    that wait to the breaker would trip it on a host that is merely busy and
+    shed the whole of that source's remaining backlog untried.
+
+    Three groups, ONE permit, and a group's own work comfortably inside the
+    budget - but the third group's WAIT is not. It must still run, and the
+    host must end the run with a clean sheet.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    class _SlowButHealthy:
+        """Takes real time, then fails the read - `fetch_crop` records that as
+        an ordinary `read_failed`, which is all this test needs to see that
+        the group RAN rather than being shed."""
+        name = "slow"
+
+        def read_native(self, req, *, transport):
+            time.sleep(0.5)
+            raise RuntimeError("read reached the host and failed on its own terms")
+
+    entries = _hosted_entries(tmp_path, "busy.example", 3)
+    report = _run_bounded(
+        # one permit, three supervisors: group 3 waits ~2 x 0.5 s for a slot,
+        # which is over the 0.8 s a single group is allowed to take.
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (_SlowButHealthy(),
+                                                 _LocalTransport()),
+                           out_root=tmp_path / "corpus", workers=1,
+                           max_in_flight=3, group_timeout_s=0.8),
+        seconds=60)
+
+    assert report.rejections == {"read_failed": 3}, (
+        f"a group was shed for queueing behind healthy work: "
+        f"{report.rejections}")
+    assert report.host_timeouts == {}
+    assert report.host_permits_retired == {}
+    assert report.breaker_trips == {}
+
+
+class _ResolveTimeoutRaster:
+    """A read whose name lookup never came back. Returns promptly - which is
+    exactly the danger: it looks like an ordinary read failure."""
+    name = "unresolvable"
+
+    def __init__(self, attempts=None, lock=None):
+        self.attempts, self.lock = attempts, lock
+
+    def read_native(self, req, *, transport):
+        if self.attempts is not None:
+            with self.lock:
+                self.attempts.append(req.tile.tile_id)
+        raise ResolveTimeout(socket.EAI_AGAIN, "no answer within the deadline")
+
+
+def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(tmp_path):
+    """The bounded resolver turns a parked thread into a prompt failure, and
+    that must not become its own kind of stall: if a resolve timeout counted
+    as an ordinary `read_failed`, the breaker would see a SUCCESSFUL group,
+    never trip, and the run would grind through the host's whole backlog at
+    one deadline per crop - persisting a `.reject.json` for every one of them,
+    so no rerun could recover the crops either. It is a host fault: it counts
+    against the host and it is not written to disk."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    attempts, lock = [], threading.Lock()
+    entries = _hosted_entries(tmp_path, "unresolvable.example", 5)
+    root = tmp_path / "corpus"
+    report = _run_bounded(
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (
+                               _ResolveTimeoutRaster(attempts, lock),
+                               _LocalTransport()),
+                           out_root=root, workers=1, max_in_flight=1,
+                           group_timeout_s=30.0, host_failure_limit=2),
+        seconds=60)
+
+    assert len(attempts) == 2, f"the host was ground through, not shed: {attempts}"
+    assert report.rejections == {"resolve_timeout": 2, "host_circuit_open": 3}
+    assert report.host_timeouts == {"unresolvable.example": 2}
+    assert report.breaker_trips == {"unresolvable.example": "consecutive_timeouts"}
+    # a name that never resolved cost the host no WIDTH: the thread came back.
+    assert report.host_permits_retired == {}
+    assert list(root.rglob("*.reject.json")) == []
 
 
 def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):
@@ -1135,4 +1241,5 @@ def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):
                         out_root=tmp_path / "corpus", workers=2)
     assert report.written == 3 and report.rejected == 0
     assert report.host_timeouts == {}
-    assert report.breaker_trips == ()
+    assert report.host_permits_retired == {}
+    assert report.breaker_trips == {}

@@ -96,7 +96,8 @@ def write_ingest_report(result: IngestResult, path: Path) -> Path:
         # from one short on crops because the coverage was not there, and the
         # only other record of it is a watchdog dump nobody kept.
         "fetch_host_timeouts": dict(result.fetch.host_timeouts),
-        "fetch_breaker_trips": list(result.fetch.breaker_trips),
+        "fetch_permits_retired": dict(result.fetch.host_permits_retired),
+        "fetch_breaker_trips": dict(result.fetch.breaker_trips),
         "qc_rejections": dict(result.qc_rejections),
         "qc_gaps": list(QC_GAPS),
         "dedup": (result.dedup.as_dict() if result.dedup is not None

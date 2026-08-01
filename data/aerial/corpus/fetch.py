@@ -49,7 +49,9 @@ from data.aerial.corpus.tile_cache import (
     tile_cache_key_for, window_native_read,
 )
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
-from data.aerial.drivers.transport.resolver import install_bounded_resolver
+from data.aerial.drivers.transport.resolver import (
+    ResolveTimeout, install_bounded_resolver,
+)
 from data.aerial.grid.resample import (
     MIN_VALID_FRACTION, ResampleError, grid_for_bbox, to_target_grid,
 )
@@ -70,11 +72,12 @@ FETCH_REJECT_REASONS = (
     "missing_rgb_bands",
     "wrong_crop_size",
     "too_many_source_tiles",        # over MAX_TILES_PER_CROP; never truncated
-    # The two below are facts about an ENDPOINT, not about a crop, so unlike
+    # The three below are facts about an ENDPOINT, not about a crop, so unlike
     # every reason above they are NOT persisted as a `.reject.json`: a resumed
     # run must retry them. See `abandoned` inside `fetch_pool`.
     "fetch_timeout",                # the group blew its wall-clock budget
     "host_circuit_open",            # its host had already been taken out
+    "resolve_timeout",              # the host's name stopped resolving
 )
 
 
@@ -364,6 +367,15 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
         reads = _read_crop(entry, raster, transport, tile_cache)
     except TileWindowError as exc:
         return _reject(entry, reject_path, "tile_window_error", str(exc))
+    except ResolveTimeout as exc:
+        # A host whose name stopped resolving, NOT a crop that cannot be read.
+        # Deliberately ahead of the `read_failed` catch-all and deliberately
+        # not persisted: `read_failed` writes a sidecar, so treating this as
+        # one would permanently retire every crop behind a host that stopped
+        # answering for a while, one deadline at a time. `fetch_pool` also
+        # counts it against the host, so the run sheds the host instead of
+        # grinding its whole backlog.
+        return FetchOutcome(entry.crop_id, "rejected", "resolve_timeout", repr(exc))
     except Exception as exc:            # noqa: BLE001 - one bad tile must not
         # abort a 85,000-crop run; the reason is persisted and the crop can be
         # retried by deleting its reject sidecar.
@@ -468,6 +480,13 @@ DEFAULT_GROUP_TIMEOUT_S = 900.0
 # `host_failure_limit x group_timeout_s` of one thread before it fires.
 DEFAULT_HOST_FAILURE_LIMIT = 3
 
+# How often a group waiting for a host slot re-checks whether that host has
+# been taken out from under it. Not a deadline - see the wait loop in
+# `fetch_pool` - just the granularity at which a waiter notices the breaker.
+# A successful acquire is not delayed by it: `Semaphore.acquire` returns the
+# moment a permit is released, poll interval or no poll interval.
+_SLOT_POLL_S = 1.0
+
 
 def host_of(entry) -> str:
     """The URL authority a fetch will actually contact.
@@ -512,34 +531,69 @@ def _cache_bytes_for(max_cache_bytes: int, max_in_flight: int, workers: int) -> 
 
 
 class _HostBreaker:
-    """Consecutive-timeout counter per host, and the set it has taken out.
+    """Which hosts are still worth scheduling, and why they stopped being.
 
-    "Consecutive" is counted per host and reset by any group that completes,
-    so a merely slow host that still delivers is never tripped - only one that
-    has stopped answering. Once open a host stays open for the rest of the
-    run. Measured, the fault does not recover on its own - the dumps 200 s
-    apart show every stuck thread in the byte-identical frame, and one run
-    stayed that way for 10h31m - so re-probing would just spend another
-    `group_timeout_s` of a thread each time.
+    Two independent rules open a host, and they answer different questions.
+
+      * `limit` CONSECUTIVE timeouts - a judgement. Consecutive is counted per
+        host and reset by any group that completes, so a merely slow host that
+        still delivers is never tripped, only one that has stopped answering.
+      * ALL `permits` of its semaphore retired - arithmetic, not judgement. A
+        timed-out group never returns its permit (the thread holding it cannot
+        be cancelled), so once `permits` of them have gone the host's
+        concurrency is zero and nothing can ever run there again. Waiting on
+        it would be waiting on a number that cannot change.
+
+    The second rule is what lets a waiting group wait honestly: it never has
+    to guess whether a slot is coming back, because the breaker knows.
+
+    Once open a host stays open for the rest of the run. Measured, the fault
+    does not recover on its own - dumps 200 s apart show every stuck thread in
+    the byte-identical frame, and one run stayed that way for 10h31m - so
+    re-probing would just spend another `group_timeout_s` of a thread each
+    time.
     """
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, permits: int) -> None:
         self._limit = max(1, int(limit))
+        self._permits = max(1, int(permits))
         self._lock = threading.Lock()
         self._consecutive: Counter = Counter()
         self._timeouts: Counter = Counter()
-        self._open: list[str] = []
+        self._retired: Counter = Counter()
+        # host -> which rule dropped it, in trip order. The reason is kept, not
+        # just the name: the two rules describe different situations and an
+        # operator's response to them differs. "consecutive_timeouts" is an
+        # endpoint that stopped answering. "permits_exhausted" is a host that
+        # may still work perfectly but has no width left, because earlier
+        # groups were abandoned on it and their slots went with them.
+        self._open: dict[str, str] = {}
 
     def is_open(self, host: str) -> bool:
         with self._lock:
             return host in self._open
 
     def record_timeout(self, host: str) -> None:
+        """A work item this host swallowed whole."""
         with self._lock:
             self._timeouts[host] += 1
             self._consecutive[host] += 1
-            if self._consecutive[host] >= self._limit and host not in self._open:
-                self._open.append(host)
+            self._maybe_open(host)
+
+    def record_retired_permit(self, host: str) -> None:
+        """A slot on this host that is never coming back, because the thread
+        holding it is never coming back."""
+        with self._lock:
+            self._retired[host] += 1
+            self._maybe_open(host)
+
+    def _maybe_open(self, host: str) -> None:
+        if host in self._open:
+            return
+        if self._consecutive[host] >= self._limit:
+            self._open[host] = "consecutive_timeouts"
+        elif self._retired[host] >= self._permits:
+            self._open[host] = "permits_exhausted"
 
     def record_success(self, host: str) -> None:
         with self._lock:
@@ -551,9 +605,17 @@ class _HostBreaker:
             return dict(self._timeouts)
 
     @property
-    def tripped(self) -> tuple[str, ...]:
+    def permits_retired(self) -> dict[str, int]:
+        """Width each host has permanently lost to abandoned groups. Reported
+        even for hosts that never tripped: a host down to its last permit is
+        badly degraded, and nothing else in the run would say so."""
         with self._lock:
-            return tuple(self._open)
+            return dict(self._retired)
+
+    @property
+    def tripped(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._open)
 
 
 @dataclass(frozen=True)
@@ -568,8 +630,14 @@ class FetchReport:
     # A stall must be visible in the REPORT, not only in a watchdog dump: these
     # are what tell an operator, after the fact, that a run's shortfall was one
     # dead endpoint rather than missing coverage.
-    host_timeouts: dict = dataclasses.field(default_factory=dict)  # host -> groups
-    breaker_trips: tuple[str, ...] = ()      # hosts dropped, in trip order
+    # host -> work items it swallowed whole (budget blown, or names that
+    # stopped resolving)
+    host_timeouts: dict = dataclasses.field(default_factory=dict)
+    # host -> width it lost for good, whether or not it was dropped
+    host_permits_retired: dict = dataclasses.field(default_factory=dict)
+    # host -> which rule dropped it ("consecutive_timeouts" | "permits_exhausted"),
+    # in trip order
+    breaker_trips: dict = dataclasses.field(default_factory=dict)
 
 
 def registry_driver_factory(registry, **driver_kwargs):
@@ -715,28 +783,49 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     cost is one supervising thread per in-flight group, which is cheap next to
     a 100 MB download.
 
-    The semaphore acquire is bounded too, and that is not decoration: two of
-    the ten threads in the measured wedge were blocked on exactly that line,
-    queued behind workers that would never come back. A timed-out group never
-    returns its permit, so an unbounded acquire here would simply move the
-    wedge one level up.
+    Waiting for a host slot is where the measured wedge caught the REST of the
+    pool - two of the ten stuck threads were queued on that line behind
+    workers that were never coming back - and it is also where a naive fix
+    does real damage. There is deliberately no queueing deadline: it would
+    have to be a guess, and the arithmetic makes it a bad one, because
+    `max_in_flight` lets `workers x len(hosts)` supervisors chase `workers`
+    permits and a group at the skewed tail of a run can legitimately queue for
+    several group-durations. A waiter is released by the BREAKER instead of by
+    a timer, which is exact rather than a guess: see `_HostBreaker`, whose
+    second rule is arithmetic on retired permits.
 
-    After `host_failure_limit` CONSECUTIVE timeouts a host is dropped from the
-    schedule for the rest of the run and its remaining groups are shed as
-    `host_circuit_open` without being attempted. This is the load-bearing part
-    once several workers are stuck: without it, a host whose permits have all
-    been retired would cost every one of its remaining groups a full
-    `group_timeout_s` of a thread - which is how a few dozen crops became ten
-    hours.
+    A host is dropped from the schedule for the rest of the run - and its
+    remaining groups shed as `host_circuit_open` without being attempted -
+    after `host_failure_limit` consecutive timeouts, or as soon as every one
+    of its permits has been retired. This is the load-bearing part once
+    several workers are stuck: without it, a host whose permits have all gone
+    would cost every one of its remaining groups a full `group_timeout_s` of a
+    thread, which is how a few dozen crops became ten hours.
 
-    Neither reason is written to disk as a `.reject.json`. Every other
+    One more host fault is counted the same way, because otherwise the
+    bounded resolver would trade the hang for a slower version of it: a group
+    that only returned because its name lookups gave up (`resolve_timeout`)
+    is not a group that worked, and counting it as a success would leave the
+    breaker blind to a host that has stopped resolving.
+
+    The number of parked body threads is bounded for the whole run, not just
+    at any instant: a body thread starts only after a permit is acquired, and
+    only a permit-holding thread can be abandoned, so at most
+    `len(hosts) x workers` of them can ever exist - 64 at the defaults,
+    whatever the size of the run.
+
+    None of those reasons is written to disk as a `.reject.json`. Every other
     rejection is a fact about the crop and is persisted so the QC report can be
-    rebuilt without re-fetching; these two are facts about an ENDPOINT, and
+    rebuilt without re-fetching; these are facts about an ENDPOINT, and
     persisting them would permanently retire every crop behind a host that was
     briefly down - tens of thousands of them on a 250k run, unrecoverable by
     any resumed pass. They are reported instead: through `rejections`, and
-    through `host_timeouts` and `breaker_trips`, which reach
-    `ingest_report.json`.
+    through `host_timeouts`, `host_permits_retired` and `breaker_trips`, all
+    of which reach `ingest_report.json`. `breaker_trips` names the RULE that
+    dropped each host, because "this endpoint stopped answering" and "this
+    host has no width left, because we abandoned groups on it" are different
+    findings; `host_permits_retired` reports the width lost even by hosts that
+    were never dropped, which nothing else in the run would show.
 
     A run in which nothing times out is unaffected: every group completes
     inside its budget, releases its permit, and produces exactly the outcomes
@@ -786,7 +875,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 sem = sems[host] = threading.Semaphore(max(1, workers))
             return sem
 
-    breaker = _HostBreaker(host_failure_limit)
+    breaker = _HostBreaker(host_failure_limit, max(1, workers))
 
     def release_tiles(group: list[PoolEntry]) -> None:
         """Drop this group's claim on its tiles. Run by the SUPERVISOR, not by
@@ -803,8 +892,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     def abandoned(group: list[PoolEntry], reason: str,
                   detail: str) -> list[FetchOutcome]:
         """Outcomes for a group the pool gave up on. NO reject sidecar - see
-        the docstring: this is a fact about the host, and a resumed run must be
-        free to retry the crops."""
+        the docstring: this is a fact about the host, not about the crops, and
+        a resumed run must be free to retry them."""
         return [FetchOutcome(entry.crop_id, "rejected", reason, detail)
                 for entry in group]
 
@@ -829,15 +918,31 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                              f"{host_failure_limit} consecutive timeouts")
 
         sem = semaphore_for(host)
-        # Bounded, because a timed-out group never gives its permit back: an
-        # unbounded acquire here would re-create the wedge one level up.
-        if not sem.acquire(timeout=group_timeout_s):
-            breaker.record_timeout(host)
-            release_tiles(group)
-            return abandoned(group, "fetch_timeout",
-                             f"no slot free on host {host!r} within "
-                             f"{group_timeout_s}s; its workers are wedged")
-        if breaker.is_open(host):        # tripped while this group queued
+        # Wait for a slot for as long as the host still HAS slots, and not one
+        # second longer. There is deliberately no queueing deadline here.
+        #
+        # A deadline would have to be a guess, and the arithmetic makes it a
+        # bad one: `max_in_flight` defaults to `workers x len(hosts)` while
+        # each host's semaphore holds only `workers` permits, so at the skewed
+        # tail of a run every supervisor can pile onto one host and the last
+        # waiter legitimately queues for several group-durations. Charging
+        # that to the breaker would trip it on a host that was merely busy and
+        # shed that whole source's remaining backlog untried - the opposite of
+        # the rule this guard is built on, that a hang detector must never
+        # reject slow-but-healthy work.
+        #
+        # It stays bounded without a deadline because every permit holder
+        # resolves within `group_timeout_s`: it either completes and releases,
+        # or is abandoned and RETIRES its permit - and `workers` retirements
+        # open the breaker. So a waiter is guaranteed to be either served or
+        # released, and the poll is only there to notice the second case.
+        while not sem.acquire(timeout=_SLOT_POLL_S):
+            if breaker.is_open(host):
+                release_tiles(group)
+                return abandoned(group, "host_circuit_open",
+                                 f"host {host!r} was dropped while this group "
+                                 f"waited for a slot")
+        if breaker.is_open(host):        # tripped between the wait and the take
             sem.release()
             release_tiles(group)
             return abandoned(group, "host_circuit_open",
@@ -863,6 +968,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         try:
             if not finished:
                 breaker.record_timeout(host)
+                breaker.record_retired_permit(host)
                 return abandoned(group, "fetch_timeout",
                                  f"group exceeded its {group_timeout_s}s budget on "
                                  f"host {host!r}; the read cannot be cancelled, so "
@@ -871,8 +977,18 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 # `driver_for` raising is a configuration fault, not a host
                 # fault: it has always aborted the run and still does.
                 raise box["error"]
-            breaker.record_success(host)
-            return box["outcomes"]
+            outcomes = box["outcomes"]
+            # A group that came back only because its name lookups gave up is
+            # not a group that worked. Counting it as a success would leave the
+            # breaker blind to a host that has stopped resolving, and the run
+            # would grind through that host's entire backlog one deadline at a
+            # time - the failure mode the bounded resolver would otherwise
+            # trade the original hang for.
+            if any(o.reason == "resolve_timeout" for o in outcomes):
+                breaker.record_timeout(host)
+            else:
+                breaker.record_success(host)
+            return outcomes
         finally:
             if finished:
                 sem.release()
@@ -902,4 +1018,5 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         rejections=dict(rejections),
         cache_stats=tile_cache.stats,
         host_timeouts=breaker.timeouts,
+        host_permits_retired=breaker.permits_retired,
         breaker_trips=breaker.tripped)

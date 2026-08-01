@@ -49,13 +49,28 @@ DEFAULT_RESOLVE_TIMEOUT_S = 15.0
 DEFAULT_RESOLVE_TTL_S = 300.0
 
 
-class _Lookup:
-    __slots__ = ("done", "value", "error")
+class ResolveTimeout(socket.gaierror):
+    """A name lookup that did not come back inside its deadline.
 
-    def __init__(self) -> None:
+    A subclass rather than a bare ``gaierror`` because the two mean opposite
+    things to the fetch pool: "this name does not exist" is a fact about the
+    crop's URL, while "this host stopped resolving" is a fact about the host
+    and has to count against its circuit breaker. Still a ``gaierror``, so
+    every existing caller and ``except`` clause is unaffected.
+    """
+
+
+class _Lookup:
+    __slots__ = ("done", "value", "error", "started")
+
+    def __init__(self, started: float) -> None:
         self.done = threading.Event()
         self.value: list | None = None
         self.error: BaseException | None = None
+        # When the real lookup was handed to its thread. A lookup past its own
+        # deadline is not trusted to ever finish, so a later caller takes over
+        # rather than inheriting it - see `getaddrinfo`.
+        self.started = started
 
 
 class BoundedResolver:
@@ -76,13 +91,22 @@ class BoundedResolver:
     def getaddrinfo(self, host, port, family=0, type=0, proto=0, flags=0):
         key = (host, port, family, type, proto, flags)
         with self._lock:
+            now = self._clock()
             cached = self._cache.get(key)
-            if cached is not None and cached[0] > self._clock():
+            if cached is not None and cached[0] > now:
                 return list(cached[1])
             lookup = self._pending.get(key)
+            # A pending lookup past its OWN deadline is not coming back - that
+            # is the whole fault this module guards. Inheriting it would make
+            # the single-flight table a permanent tombstone: every later
+            # caller for this host would wait a full deadline and fail, for
+            # the life of the process. Take over instead. The abandoned lookup
+            # keeps its thread (it cannot be cancelled) but loses the slot.
+            if lookup is not None and now - lookup.started >= self.timeout:
+                lookup = None
             leader = lookup is None
             if leader:
-                lookup = self._pending[key] = _Lookup()
+                lookup = self._pending[key] = _Lookup(now)
 
         if leader:
             # Daemon: if the libc call never returns, this thread never
@@ -91,7 +115,7 @@ class BoundedResolver:
                              name=f"resolve-{host}", daemon=True).start()
 
         if not lookup.done.wait(self.timeout):
-            raise socket.gaierror(
+            raise ResolveTimeout(
                 socket.EAI_AGAIN,
                 f"name resolution for {host!r}:{port} exceeded {self.timeout}s; "
                 f"the lookup is not cancellable and has been abandoned")

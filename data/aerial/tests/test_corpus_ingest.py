@@ -176,9 +176,15 @@ def test_the_report_names_every_refusal_and_rejection_reason(tmp_path):
                 # watchdog dump: a shortfall caused by one dead endpoint and a
                 # shortfall caused by missing coverage look identical without
                 # these two.
-                "fetch_host_timeouts", "fetch_breaker_trips"):
+                "fetch_host_timeouts", "fetch_permits_retired",
+                "fetch_breaker_trips"):
         assert key in payload
-    assert payload["fetch_host_timeouts"] == {} and payload["fetch_breaker_trips"] == []
+    assert payload["fetch_host_timeouts"] == {}
+    assert payload["fetch_permits_retired"] == {}
+    # host -> WHY it was dropped, not a bare list of names: "this endpoint
+    # stopped answering" and "we abandoned enough groups here that it has no
+    # width left" call for different responses from an operator.
+    assert payload["fetch_breaker_trips"] == {}
     assert payload["counts"]["candidates"] == 2
     assert any("watermark" in g.lower() for g in payload["qc_gaps"])
 

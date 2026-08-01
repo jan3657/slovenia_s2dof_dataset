@@ -16,7 +16,7 @@ import threading
 import pytest
 
 from data.aerial.drivers.transport.resolver import (
-    BoundedResolver, install_bounded_resolver,
+    BoundedResolver, ResolveTimeout, install_bounded_resolver,
 )
 
 _ANSWER = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 8080))]
@@ -117,6 +117,83 @@ def test_a_resolved_host_is_not_resolved_again_until_its_entry_expires():
     now[0] += 2.0                                   # past the ttl
     resolver.getaddrinfo("proxy.example", 8080)
     assert fake.calls == 2
+
+
+def test_a_lookup_that_never_returns_is_retried_by_the_next_caller():
+    """The pending entry has to expire, or the single-flight table becomes a
+    permanent tombstone.
+
+    `_resolve_into` clears the pending slot only when the real lookup
+    RETURNS - and the whole reason this module exists is that it sometimes
+    never does. Left as it was, one hung lookup would make every later caller
+    for that host wait its own full deadline and fail, for the life of the
+    process. Those failures land as `read_failed`, which IS persisted, so the
+    run would reject that host's entire backlog one deadline at a time and no
+    rerun could recover it. A caller arriving after the leader's own deadline
+    has passed takes over instead.
+    """
+    gate = threading.Event()
+    fake = _FakeResolver(gate=gate)
+    resolver = BoundedResolver(fake, timeout=0.2)
+    try:
+        for _ in range(2):
+            with pytest.raises(socket.gaierror):
+                _run_bounded(lambda: resolver.getaddrinfo("proxy.example", 8080),
+                             seconds=30)
+        assert fake.calls == 2, (
+            f"the second caller inherited the hung lookup instead of starting "
+            f"its own: {fake.calls} lookup(s)")
+    finally:
+        gate.set()
+
+
+def test_a_lookup_still_inside_its_deadline_is_shared_not_restarted():
+    """The other side of the rule above: takeover must not defeat single
+    flight for lookups that are merely in progress."""
+    gate = threading.Event()
+    fake = _FakeResolver(gate=gate)
+    resolver = BoundedResolver(fake, timeout=30.0)
+    started = threading.Event()
+
+    def first():
+        started.set()
+        return resolver.getaddrinfo("proxy.example", 8080)
+
+    t = threading.Thread(target=first, daemon=True)
+    t.start()
+    assert started.wait(10)
+    second = threading.Thread(
+        target=lambda: resolver.getaddrinfo("proxy.example", 8080), daemon=True)
+    second.start()
+    gate.set()
+    for th in (t, second):
+        th.join(30)
+        assert not th.is_alive()
+    assert fake.calls == 1
+
+
+def test_a_timed_out_lookup_is_distinguishable_from_an_ordinary_failure():
+    """`fetch_crop` has to tell "this host stopped resolving" from "this name
+    does not exist": the first is a host fault that must count against the
+    breaker and must NOT be written to disk. A bare `gaierror` cannot carry
+    that, so the deadline raises its own subclass - still a `gaierror`, so
+    every existing caller and `except` clause is unaffected."""
+    gate = threading.Event()
+    resolver = BoundedResolver(_FakeResolver(gate=gate), timeout=0.2)
+    try:
+        with pytest.raises(ResolveTimeout):
+            _run_bounded(lambda: resolver.getaddrinfo("proxy.example", 8080),
+                         seconds=30)
+        assert issubclass(ResolveTimeout, socket.gaierror)
+        # an ordinary resolution failure is NOT one of these
+        plain = BoundedResolver(
+            _FakeResolver(error=socket.gaierror(socket.EAI_NONAME, "no such host")),
+            timeout=5.0)
+        with pytest.raises(socket.gaierror) as exc:
+            plain.getaddrinfo("nowhere.example", 8080)
+        assert not isinstance(exc.value, ResolveTimeout)
+    finally:
+        gate.set()
 
 
 def test_a_failed_lookup_is_not_cached():
