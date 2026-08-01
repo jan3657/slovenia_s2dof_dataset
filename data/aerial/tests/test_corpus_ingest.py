@@ -24,7 +24,8 @@ from data.aerial.corpus.fetch import (
     CROP_PX, IngestRecord, valid_mask_path, write_ingest_record,
 )
 from data.aerial.corpus.ingest import (
-    CANDIDATES_FILENAME, POOL_FILENAME, REPORT_FILENAME, run_ingest,
+    CANDIDATES_FILENAME, FETCH_REPORT_FILENAME, POOL_FILENAME, REPORT_FILENAME,
+    run_ingest,
 )
 from data.aerial.corpus.plan_pool import read_pool, write_pool
 from data.aerial.corpus.qc import run_qc
@@ -277,6 +278,32 @@ def test_the_fetch_only_report_records_the_fetch_and_its_liveness_fields(tmp_pat
     for key in ("fetch_host_timeouts", "fetch_permits_retired",
                 "fetch_breaker_trips"):
         assert key in payload, key
+
+
+def test_the_fetch_only_report_survives_the_run_that_resumes_it(tmp_path):
+    """Both runs write `ingest_report.json` into the SAME out_root - on this
+    cluster the login and compute nodes share /ceph, so it is literally the
+    same file - and the resuming run's fetch skipped everything, so its report
+    carries `fetch_written: 0` and empty liveness fields. Overwriting is how a
+    250k run that lost two hosts to the breaker ends with nothing anywhere
+    recording that a host died: `fetch.py` says those fields are the only
+    record. The fetch-only run therefore writes its report TWICE, and the
+    second copy is one no later stage writes."""
+    root = tmp_path / "corpus"
+    fetched = _run(tmp_path, out_root=root, stop_after_fetch=True)
+    assert fetched.fetch_report_path == root / FETCH_REPORT_FILENAME
+
+    _run(tmp_path, out_root=root, pool=read_pool(root / POOL_FILENAME))
+
+    resumed_payload = json.loads((root / REPORT_FILENAME).read_text())
+    assert resumed_payload["counts"]["fetch_written"] == 0
+
+    kept = json.loads((root / FETCH_REPORT_FILENAME).read_text())
+    assert kept["stopped_after"] == "fetch"
+    assert kept["counts"]["fetch_written"] == 2
+    for key in ("fetch_host_timeouts", "fetch_permits_retired",
+                "fetch_breaker_trips"):
+        assert key in kept, key
 
 
 def test_a_resumed_run_over_a_fetched_pool_refetches_nothing(tmp_path):

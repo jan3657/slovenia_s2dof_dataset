@@ -38,6 +38,16 @@ from data.aerial.sources.schema import Registry
 CANDIDATES_FILENAME = "candidates.parquet"
 REPORT_FILENAME = "ingest_report.json"
 POOL_FILENAME = "pool.json"
+# The fetch-only run's report, kept under a name NO later stage writes.
+# `REPORT_FILENAME` is written by every run, and the two halves of a split run
+# share an out_root by design - on this cluster the login and compute nodes
+# share /ceph, so it is the same file. The resuming half skipped every crop, so
+# its report carries `fetch_written: 0` and empty `fetch_host_timeouts`,
+# `fetch_permits_retired` and `fetch_breaker_trips`. Without this second copy, a
+# 250k fetch that lost two hosts to the breaker and shed their backlog would end
+# with nothing anywhere recording that a host died - and `fetch.fetch_pool`'s
+# docstring is explicit that those fields are the only record there is.
+FETCH_REPORT_FILENAME = "ingest_report.fetch.json"
 
 
 @dataclass(frozen=True)
@@ -55,6 +65,9 @@ class IngestResult:
     # network boundary. Read the report, not just the counts: a fetch-only run
     # and a run whose QC rejected every crop both report zero candidates.
     stopped_after: str = ""
+    # Where the fetch-only run's own copy of the report went; None for a run
+    # that did not stop after fetch. See FETCH_REPORT_FILENAME.
+    fetch_report_path: Path | None = None
 
 
 def _qc_one(args: tuple[Path, IngestRecord]) -> CropCandidate:
@@ -209,8 +222,14 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
         result = IngestResult(pool=pool, fetch=report, candidates=(),
                               qc_rejections={}, dedup=None, parquet_path=None,
                               report_path=out_root / REPORT_FILENAME,
-                              stopped_after="fetch")
+                              stopped_after="fetch",
+                              fetch_report_path=out_root / FETCH_REPORT_FILENAME)
+        # TWICE, deliberately: once where an operator looks for a run's report,
+        # and once under a name the resuming run does not write. See
+        # FETCH_REPORT_FILENAME - the second copy is the fetch's only surviving
+        # record of which hosts died under it.
         write_ingest_report(result, result.report_path)
+        write_ingest_report(result, result.fetch_report_path)
         return result
 
     candidates = qc_candidates(report.records, out_root=out_root,

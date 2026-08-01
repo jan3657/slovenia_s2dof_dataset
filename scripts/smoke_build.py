@@ -17,6 +17,25 @@ three things the pipeline deliberately does NOT own - which ground to ask for
 raster driver - plus the measurement harness that answers the questions the
 run exists to answer.
 
+SPLITTING THE RUN ACROSS TWO MACHINES
+-------------------------------------
+The pipeline above is one process by default, but it does not have to be. This
+cluster's compute nodes reach IPv4-only hosts only through an institutional
+proxy and its login nodes have direct egress but no GPU, and half the sources
+are IPv4-only, NAIP among them. So the network stage and the CPU/GPU stages can
+be run separately, at one barrier - after the fetch:
+
+    login node    python scripts/smoke_build.py --out X --stop-after fetch
+    compute node  python scripts/smoke_build.py --out X --resume-fetched
+
+The first writes the crops, `pool.json`, and its reports; the second skips
+discovery entirely and works the PERSISTED pool. It must: discovery is itself a
+network call, and the two machines' discovery can legitimately disagree, so a
+rebuilt pool could ask for crops the fetch never fetched. The resume also
+refuses to start over an incomplete fetch, because a crop the resuming machine
+cannot reach fails as `read_failed` and is persisted as a `.reject.json`, which
+retires it for good - see `--allow-incomplete`.
+
 WHY THE RASTER DRIVERS ARE BUILT HERE (finding, not a shortcut)
 --------------------------------------------------------------
 `corpus.fetch.registry_driver_factory` is `run_ingest`'s default, and it
@@ -819,6 +838,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                              "sidecar; any crop it did not fetch is attempted "
                              "here, so run this only against a completed fetch "
                              "unless this machine can reach the endpoints too")
+    parser.add_argument("--allow-incomplete", action="store_true",
+                        help="resume even though some pool entries were never "
+                             "fetched. Every one of them is retried here, and a "
+                             "retry this machine cannot route is persisted as a "
+                             "read_failed rejection that retires the crop for "
+                             "good; without this flag such a resume is refused")
     parser.add_argument("--device", default=None,
                         help="cuda or cpu; default picks cuda when available")
     args = parser.parse_args(argv)
@@ -880,10 +905,39 @@ def main(argv: Sequence[str] | None = None) -> int:
                              f"resumes a `--stop-after fetch` run over the same "
                              f"--out, which is what writes that file")
         pool = read_pool(pool_path)
+        # Refuse an incomplete fetch, rather than warning about one. Measured on
+        # this cluster with every proxy variable cleared, against a real NAIP
+        # blob URL and classified by `fetch.is_resolve_timeout` itself, a crop
+        # this machine cannot route to comes back as
+        #     ConnectTimeout -> MaxRetryError -> ConnectTimeoutError -> TimeoutError
+        # which is NOT a resolve timeout (the name resolves; the route is what is
+        # missing), so `fetch_crop` classifies it `read_failed` and PERSISTS a
+        # `.reject.json`. That retires the crop until someone deletes the sidecar
+        # by hand, and on any later resume it returns as `skipped`, which the
+        # rejection counts do not count at all. NAIP is the largest block in the
+        # corpus. So an unattended 250k resume must stop here, not proceed.
+        missing = unfetched_by_host(out_root, pool.entries)
+        unfetched = sum(missing.values())
         report["resumed_pool"] = {"path": str(pool_path),
-                                  "entries": len(pool.entries)}
+                                  "entries": len(pool.entries),
+                                  "unfetched": unfetched,
+                                  "unfetched_by_host": missing,
+                                  "allow_incomplete": args.allow_incomplete}
+        if unfetched and not args.allow_incomplete:
+            raise SystemExit(
+                f"--resume-fetched: {unfetched} of {len(pool.entries)} pool "
+                f"entries have no crop on disk, so the fetch under {out_root} is "
+                f"incomplete. Resuming retries every one of them HERE, and a "
+                f"retry this machine cannot route fails as a TCP connect timeout, "
+                f"which fetch classifies as read_failed and persists as a "
+                f"`.reject.json` - retiring the crop for good until someone "
+                f"deletes the sidecar by hand. Finish the fetch on a machine with "
+                f"egress, or pass --allow-incomplete to accept that loss. "
+                f"Unfetched by host: {missing}")
         print(f"resuming the persisted pool: {len(pool.entries)} entries from "
-              f"{pool_path}", flush=True)
+              f"{pool_path}"
+              + (f" ({unfetched} unfetched, allowed)" if unfetched else ""),
+              flush=True)
     else:
         print("stage: discovery", flush=True)
         t_disc = time.monotonic()
@@ -925,6 +979,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The bytes are down and `ingest_report.json` records how that went.
         # Everything from here is CPU and GPU work over crops now on disk;
         # resume it, on this machine or another, with --resume-fetched.
+        #
+        # A second copy under a name the resuming run does not write, for the
+        # same reason `run_ingest` keeps `ingest_report.fetch.json`: the resume
+        # rewrites `smoke_report.json` from an empty dict, with no `discovery`
+        # key and near-empty `per_source_reads`, and this run's measurements are
+        # the only ones that describe the network at all.
+        report["stopped_after"] = "fetch"
+        flush()
+        (out_root / "smoke_report.fetch.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
         print(f"  stopped after fetch; resume with --resume-fetched --out "
               f"{args.out}", flush=True)
         return 0
@@ -1058,6 +1122,32 @@ def _sum_rejections(cells) -> dict:
         for name, n in c.rejections:
             out[name] = out.get(name, 0) + n
     return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+def unfetched_by_host(out_root: Path, entries) -> dict:
+    """Host -> how many of its pool entries have no crop on disk.
+
+    A crop is DONE when it has either sidecar: `<crop_id>.json`, the record of a
+    successful fetch, or `<crop_id>.reject.json`, the record of a rejection the
+    fetch persisted. That is the same "this crop is done" test `fetch.fetch_crop`
+    itself applies, and anything else was never fetched - including the crops a
+    fetch shed as `fetch_timeout` or `host_circuit_open`, which are deliberately
+    not persisted precisely so that they CAN be retried.
+
+    Grouped by host rather than totalled because the two situations an operator
+    faces are different: one dead endpoint's backlog, or a broad shortfall.
+    """
+    from data.aerial.corpus.fetch import crop_png_path, host_of
+
+    missing: dict[str, int] = {}
+    for entry in entries:
+        png = Path(out_root) / crop_png_path(entry)
+        if (png.with_suffix(".json").exists()
+                or png.with_name(f"{entry.crop_id}.reject.json").exists()):
+            continue
+        host = host_of(entry)
+        missing[host] = missing.get(host, 0) + 1
+    return dict(sorted(missing.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def _reject_breakdown(out_root: Path) -> dict:

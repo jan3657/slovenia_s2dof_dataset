@@ -160,6 +160,11 @@ def test_stop_after_fetch_returns_before_any_candidate_table_is_read(tmp_path,
     assert payload["stopped_after"] == "fetch"
     # the pool it fetched, written down for whichever machine resumes
     assert (tmp_path / "pool.json").exists()
+    # and both reports in a second copy the resume does not write, so the
+    # fetch's own record survives a resume into the same directory
+    assert json.loads((tmp_path / "ingest_report.fetch.json").read_text()) == payload
+    assert json.loads(
+        (tmp_path / "smoke_report.fetch.json").read_text())["stopped_after"] == "fetch"
 
 
 def test_resume_fetched_skips_discovery_and_works_the_persisted_pool(tmp_path,
@@ -200,6 +205,115 @@ def test_resume_fetched_skips_discovery_and_works_the_persisted_pool(tmp_path,
                                          "reason": "no_tiles_discovered"}]
     assert payload["cap_binds"] == {"provider": 3}
     assert payload["shortfalls"] == {"naip": 5}
+
+
+# ── refusing to resume an incomplete fetch ───────────────────────────────────
+#
+# Crops shed as `fetch_timeout` or `host_circuit_open` are deliberately NOT
+# persisted, so a resumed run retries them. On a machine that cannot reach the
+# endpoint that retry does not fail harmlessly. Measured on this cluster with
+# every proxy variable cleared, against a real NAIP blob URL, classified by
+# `fetch.is_resolve_timeout` itself:
+#
+#     ConnectTimeout -> MaxRetryError -> ConnectTimeoutError -> TimeoutError
+#     is_resolve_timeout: False   =>   read_failed, .reject.json WRITTEN
+#
+# The name resolves - NAIP has an A record - it is the ROUTE that is missing,
+# so this is a TCP connect timeout and not a resolve timeout, and `_reject`
+# persists it. The crop is then retired until someone deletes the sidecar by
+# hand, and on the next resume it comes back as `skipped`, which `rejections`
+# does not count at all. NAIP is the largest block in the corpus. So the guard
+# refuses by default and `--allow-incomplete` is the escape hatch.
+
+
+def _pool_entry(crop_id="dof050__epsg3794__450_98", href="https://ipi.example/x"):
+    from data.aerial.corpus.plan_pool import PoolEntry
+    from data.aerial.types import SourceTile
+
+    tile = SourceTile(source_id="si_dof", product_id="dof050", tile_id="t000",
+                      bbox=(460_800.0, 100_352.0, 462_848.0, 101_376.0),
+                      tile_crs="EPSG:3794", native_gsd_m=1.0,
+                      acquired_start=date(2023, 5, 4), acquired_end=date(2023, 5, 4),
+                      acquired_precision="day", href=href)
+    return PoolEntry(
+        crop_id=crop_id, source_id="si_dof", product_id="dof050", route_id="cog",
+        tile_id="t000", block="si_neighbours", provider="GURS", survey_id="s",
+        admin_region="SI-osrednjeslovenska", crs="EPSG:3794",
+        bbox=(460_800.0, 100_352.0, 461_824.0, 101_376.0),
+        centroid_lonlat=(14.5, 46.05), spatial_cell_id="sc", split_block_id="sb",
+        native_gsd_m=1.0, delivered_gsd_m=1.0, acquired_start=date(2023, 5, 4),
+        acquired_end=date(2023, 5, 4), acquired_precision="day",
+        licence_ref="lic@2026-07-29", route_rendered=False, geometry="ortho",
+        declared_bands=("R", "G", "B"), href=href, tile=tile)
+
+
+class _ReachedIngest(Exception):
+    """Raised by a stubbed `run_ingest` so a test can prove the guard let the
+    run THROUGH without the run then touching a driver."""
+
+
+def _stub_ingest(monkeypatch):
+    from data.aerial.corpus import ingest as ingest_module
+
+    def stop_here(**kwargs):
+        raise _ReachedIngest
+
+    monkeypatch.setattr(ingest_module, "run_ingest", stop_here)
+
+
+def test_unfetched_entries_are_counted_by_host(tmp_path):
+    """A crop is done when it has EITHER sidecar: the record of a successful
+    fetch, or the record of a rejection the fetch persisted. Anything else was
+    never fetched."""
+    from data.aerial.corpus.fetch import crop_png_path
+    import scripts.smoke_build as smoke
+
+    done, rejected, missing = (
+        _pool_entry("dof050__epsg3794__450_98", "https://a.example/x"),
+        _pool_entry("dof050__epsg3794__451_98", "https://a.example/x"),
+        _pool_entry("dof050__epsg3794__452_98", "https://b.example/x"))
+    for entry, suffix in ((done, ".json"), (rejected, ".reject.json")):
+        png = tmp_path / crop_png_path(entry)
+        png.parent.mkdir(parents=True, exist_ok=True)
+        png.with_name(f"{entry.crop_id}{suffix}").write_text("{}")
+
+    assert smoke.unfetched_by_host(tmp_path, [done, rejected, missing]) == {
+        "b.example": 1}
+
+
+def test_resume_fetched_refuses_an_incomplete_fetch(tmp_path, monkeypatch):
+    import pytest
+    import scripts.smoke_build as smoke
+
+    monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
+    _stub_ingest(monkeypatch)
+    write_pool(PoolResult(entries=(_pool_entry(),), refusals=(), cap_binds={},
+                          shortfalls={}), tmp_path / "pool.json")
+
+    with pytest.raises(SystemExit) as caught:
+        smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched"])
+
+    message = str(caught.value)
+    assert "1 of 1" in message
+    # what it costs, not just that it stopped
+    assert "read_failed" in message and "--allow-incomplete" in message
+    # which hosts are short, so one dead endpoint is distinguishable from a
+    # broad shortfall without opening anything
+    assert "ipi.example" in message
+
+
+def test_allow_incomplete_lets_an_incomplete_resume_through(tmp_path, monkeypatch):
+    import pytest
+    import scripts.smoke_build as smoke
+
+    monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
+    _stub_ingest(monkeypatch)
+    write_pool(PoolResult(entries=(_pool_entry(),), refusals=(), cap_binds={},
+                          shortfalls={}), tmp_path / "pool.json")
+
+    with pytest.raises(_ReachedIngest):
+        smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched",
+                    "--allow-incomplete"])
 
 
 def test_resume_fetched_without_a_persisted_pool_refuses(tmp_path, monkeypatch):
