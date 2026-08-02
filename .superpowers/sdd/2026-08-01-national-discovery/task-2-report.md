@@ -177,6 +177,10 @@ vs. one read).
 
 ## Concerns
 
+> **Concerns 1 and 2 are RESOLVED by fix round 1 — see the section at the end of this report.
+> Concern 2 was right and the rule it describes was wrong; the text below is left as written
+> so the trail is readable, not because it still describes the code.**
+
 1. **`census` omits undecided area by design.** The returned dict has exactly the six family
    keys, zeros included. Undecided cells are not a family and are not a key — their area is
    "geometry area minus this sum", a subtraction a caller makes on purpose. If the controller
@@ -211,3 +215,118 @@ vs. one read).
 - `data/aerial/corpus/strata.py` (new, ~390 lines)
 - `data/aerial/tests/test_corpus_strata.py` (new, 20 tests)
 - `.superpowers/sdd/2026-08-01-national-discovery/task-2-report.md` (this file)
+
+---
+
+# Fix round 1 — the NoData rule was wrong in the common case
+
+Base: `156576a` (my merged work plus Tasks 4, 6 and 9), fast-forwarded into this worktree.
+
+## What was wrong
+
+Concern 2 above was right, and I could not check it from the worktree because the rasters are
+gitignored. The controller measured it on the real pair:
+
+```
+SMOD water cells (class 10):        365,190,496
+  ...where BUILT-S is NoData:       327,178,842
+  ...where BUILT-S is valid:         38,011,654
+=> 89.6% of SMOD-water cells would DEFER instead of classifying as water
+```
+
+My `family_codes` required BOTH rasters to be valid before any rule could fire. That deferred
+nine water cells in ten. Most of the 327 M is open ocean no source footprint covers, so the
+corpus-level damage is smaller than the raw number — but the rule was still wrong, coastal and
+inland-water cells inside real footprints were affected, and every deferred cell becomes a
+WorldCover network read this module exists to avoid. Water is 5% of the corpus.
+
+The symmetry was my own reasoning, not the brief's: I argued that no fallback family may be
+awarded without knowing the rule that outranks it did not fire. That argument is wrong, and it
+is worth stating why, because it is the kind of tidiness that comes back. **A cell whose
+built-up surface cannot be measured is a cell that cannot be SHOWN to be built** — which is
+exactly what rules 2 and 3 need to know before they fire. Deferring rule 1 does not weaken the
+D2 ordering; it satisfies it.
+
+## The rule now
+
+1. SMOD valid **and** BUILT-S valid **and** built fraction ≥ threshold → `built`
+2. SMOD == 13 → `rural_village` (independent of BUILT-S validity)
+3. SMOD == 10 → `water` (independent of BUILT-S validity)
+4. otherwise → `None`
+
+SMOD NoData (`-200`) still defers everything: without a class, not one of the three rules can
+be evaluated. The order is unchanged and built still leads.
+
+The measurement and the instruction "do not reintroduce the symmetry; it looks tidier and is
+wrong in the common case" are now in the `family_codes` docstring, where the next person to
+tidy it will read them.
+
+## TDD evidence
+
+RED — `python -m pytest data/aerial/tests/test_corpus_strata.py -q`:
+
+```
+E       assert None == 'water'
+E        +  where None = classify_cell(0, 0)
+...
+4 failed, 17 passed in 5.80s
+```
+
+Committed as `cfd3448 strata: failing tests — water must survive a NoData BUILT-S (RED)`.
+
+GREEN — same command after the fix:
+
+```
+.....................                                                    [100%]
+21 passed in 1.51s
+```
+
+Full suite — `python -m pytest data/aerial -q`, on base `156576a` + this fix:
+
+```
+1441 passed, 3 skipped, 17 warnings in 365.95s (0:06:05)
+```
+
+No regression: 1443 collected on this base, of which the 3 skips are the same pre-existing
+boundary tests. The suite gained one test (21 in this file, was 20) and lost none — the test
+asserting the wrong NoData behaviour was rewritten rather than deleted.
+
+## Covering tests
+
+- `test_water_and_villages_survive_a_nodata_built_raster` — BUILT-S NoData with SMOD 10 is
+  `"water"`, and with SMOD 13 is `"rural_village"`. This is the regression the controller
+  measured; the docstring carries the 365 M / 327 M / 89.6% numbers so the test explains
+  itself.
+- `test_a_nodata_built_cell_still_defers_where_smod_cannot_decide` — the deferral survives
+  where it is correct: BUILT-S NoData with SMOD 11, 12, 23 and 30 is still `None` (those
+  classes say how densely people live, not what the ground looks like), and SMOD NoData is
+  `None` whatever BUILT-S says.
+- `test_nodata_is_not_classified` (unchanged) — both rasters NoData is still `None`.
+- `test_built_fraction_leads_over_the_smod_class` (unchanged) — D2's order is intact: SMOD 21
+  at 2% built is not `built`, SMOD 11 at 30% built is.
+
+The test this replaces, `test_one_nodata_raster_is_enough_to_defer_the_cell`, asserted the
+wrong behaviour and is gone.
+
+## `census` gains its seventh key
+
+Also in this round, per the controller: `census` now reports `UNDECIDED_KEY == "undecided"`
+alongside the six families. It is not a member of `QUOTA_FAMILIES`, so nothing can allocate to
+it by iterating the families — it is the area the refinement pass still owes an answer for.
+Task 3 computes shortfalls from this, and six keys that silently omitted it would report a
+16 km² region as "6 km² of supply" with no way to tell area that was refused from area that has
+not been looked at yet.
+
+The seven values now sum to the area of every cell whose centre is inside the geometry:
+`test_census_counts_square_kilometres_per_family` asserts 3 + 2 + 1 built/village/water **and**
+10 undecided summing to the full 16 km², and the Ljubljana-window test asserts 1 + 1 + 398 =
+400. Nothing measured goes missing.
+
+There are no Python consumers of `census` yet (checked: only `footprint_index.py` mentions
+`classify_cell`, in a comment), so the seventh key breaks nothing.
+
+## Files changed in this round
+
+- `data/aerial/corpus/strata.py` — `family_codes` NoData handling, `UNDECIDED_KEY`, `census`
+- `data/aerial/tests/test_corpus_strata.py` — 21 tests (was 20)
+- this report

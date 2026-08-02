@@ -69,20 +69,41 @@ def test_nodata_is_not_classified(tmp_path):
     assert Strata.load(b, s).classify_cell(0, 0) is None
 
 
-def test_one_nodata_raster_is_enough_to_defer_the_cell(tmp_path):
-    """Half a cell is not a decision.
+def test_water_and_villages_survive_a_nodata_built_raster(tmp_path):
+    """Only rule 1 needs BUILT-S; rules 2 and 3 are SMOD alone.
 
-    NoData in BUILT-S means the leading rule cannot be evaluated, so a cell
-    SMOD calls water or a rural cluster cannot be given that family without
-    reordering the rule. NoData in SMOD means the fallbacks cannot be
-    evaluated. Either way the cell is deferred to the refinement pass.
+    MEASURED on the real pair by the controller: of 365,190,496 SMOD water
+    cells, 327,178,842 - 89.6% - have BUILT-S NoData. Deferring on any NoData
+    would have thrown away nine water cells in ten, and turned each one into a
+    WorldCover network read this module exists to avoid. Water is 5% of the
+    corpus.
+
+    A cell BUILT-S cannot measure is a cell that cannot be shown to be built,
+    and that is exactly what rules 2 and 3 need to know before they fire, so
+    the order of D2 is preserved rather than bent.
     """
     from data.aerial.corpus.strata import Strata
 
-    b, s = _pair(tmp_path, [[4294967295, 0]], [[10, -200]])
+    b, s = _pair(tmp_path, [[4294967295, 4294967295]], [[10, 13]])
     st = Strata.load(b, s)
-    assert st.classify_cell(0, 0) is None       # built unknown, SMOD water
-    assert st.classify_cell(1, 0) is None       # built known, SMOD unknown
+    assert st.classify_cell(0, 0) == "water"
+    assert st.classify_cell(1, 0) == "rural_village"
+
+
+def test_a_nodata_built_cell_still_defers_where_smod_cannot_decide(tmp_path):
+    """The deferral has to survive where it is the right answer.
+
+    SMOD's other classes say how densely people live, not what the ground
+    looks like, so with BUILT-S missing there is nothing left to decide with.
+    And SMOD NoData defers everything: without it, not one of the three rules
+    can be evaluated.
+    """
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[4294967295] * 4 + [0]],
+                 [[11, 12, 23, 30, -200]])
+    st = Strata.load(b, s)
+    assert [st.classify_cell(col, 0) for col in range(5)] == [None] * 5
 
 
 def test_water_and_the_threshold_boundary(tmp_path):
@@ -272,13 +293,28 @@ def test_a_window_of_the_real_grid_puts_ljubljana_in_the_right_cell(tmp_path):
                for col in (0, 20) for row in (0, 20)]
     lons = [lon for lon, _ in corners]
     lats = [lat for _, lat in corners]
-    assert census(st, box(min(lons), min(lats), max(lons), max(lats))) == {
-        "built": 1, "agriculture": 0, "forest": 0, "rural_village": 1,
-        "water": 0, "mountain": 0}
+    counted = census(st, box(min(lons), min(lats), max(lons), max(lats)))
+    assert counted["built"] == 1
+    assert counted["rural_village"] == 1
+    assert counted["water"] == counted["agriculture"] == 0
+    assert counted["forest"] == counted["mountain"] == 0
+    # the rest of the window is SMOD 11 with no built surface: undecidable,
+    # and counted as such rather than dropped. All 400 km2 are accounted for.
+    assert counted["undecided"] == 398
+    assert sum(counted.values()) == 400
 
 
 def test_census_counts_square_kilometres_per_family(tmp_path):
-    from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata, census
+    """The seventh key is the honest one.
+
+    Task 3 computes shortfalls from this. A census that reported only the six
+    families would say "6 km2 of supply here" about a 16 km2 region and leave
+    the caller to guess whether the other 10 were ocean, refusable, or simply
+    not looked at yet. Undecided area is what the refinement pass still has to
+    resolve, so it is reported, not dropped.
+    """
+    from data.aerial.corpus.strata import (QUOTA_FAMILIES, UNDECIDED_KEY,
+                                           Strata, census)
 
     # 4x4 km of grid: 3 built cells, 2 rural clusters, 1 water, rest undecided.
     built = np.zeros((4, 4), dtype="uint32")
@@ -294,13 +330,16 @@ def test_census_counts_square_kilometres_per_family(tmp_path):
     lon1, lat1 = to_wgs84.transform(4000.0, -4000.0)
     whole = census(st, box(lon0, lat1, lon1, lat0))
 
-    assert set(whole) == set(QUOTA_FAMILIES)
+    assert UNDECIDED_KEY == "undecided"
+    assert set(whole) == set(QUOTA_FAMILIES) | {UNDECIDED_KEY}
     assert whole["built"] == 3
     assert whole["rural_village"] == 2
     assert whole["water"] == 1
     assert whole["agriculture"] == whole["forest"] == whole["mountain"] == 0
-    # the 10 undecided km2 are absent by design, not counted as anything
-    assert sum(whole.values()) == 6
+    # and the 10 km2 the two rasters could not decide are reported, not
+    # dropped: the whole 4x4 km window is accounted for.
+    assert whole[UNDECIDED_KEY] == 10
+    assert sum(whole.values()) == 16
 
 
 def test_census_refuses_a_footprint_written_past_the_antimeridian(tmp_path):
@@ -331,9 +370,10 @@ def test_census_only_counts_cells_inside_the_geometry(tmp_path):
     lon1, lat1 = to_wgs84.transform(2000.0, -2000.0)
     assert census(st, box(lon0, lat1, lon1, lat0))["built"] == 4
 
-    # a geometry entirely off the grid counts nothing rather than raising
+    # a geometry entirely off the grid counts nothing rather than raising -
+    # including nothing undecided, which is not the same as "all undecided"
     nothing = {"built": 0, "agriculture": 0, "forest": 0, "rural_village": 0,
-               "water": 0, "mountain": 0}
+               "water": 0, "mountain": 0, "undecided": 0}
     assert census(st, box(30.0, 40.0, 30.1, 40.1)) == nothing
     # and so does an intersection that came back empty - .bounds is () there
     assert census(st, box(0, 0, 1, 1).intersection(box(5, 5, 6, 6))) == nothing
