@@ -737,40 +737,114 @@ def _all_built_strata(footprint_wgs84, cell_m: float = 500.0):
         crs=CRS.from_string(moll))
 
 
+#: Kansas either side of the 14/15 boundary meridian, and a strata that calls
+#: all of it built - so the only thing under test is what the split does.
+KS_ZONE_14 = box(-96.10, 38.40, -96.02, 38.48)
+KS_ZONE_15 = box(-95.98, 38.40, -95.90, 38.48)
+KS_STRATA_GROUND = box(-96.2, 38.3, -95.8, 38.6)
+
+
+def _ks_resolver(plan, refs):
+    """Every drawn cell answered by one NAIP item in the plan's own zone."""
+    from data.aerial.corpus.discover_pool import CellResolution
+
+    zone = int(plan.crs.split(":")[1]) - sb.NAD83_UTM_EPSG_BASE
+    return [CellResolution(tiles=(item,))
+            for item in _naip_items(plan, refs, state="ks", zone=zone)]
+
+
 def test_the_survey_cap_key_is_unchanged_by_the_utm_zone_split():
     """Requirement 3, proven on a state that straddles a zone boundary.
 
     The §7.2 survey cap is (product x region x year) and for NAIP the region
     decodes from the ITEM id, not from the plan. Kansas is flown in zones 14
     and 15, so it is now drawn by two plans - and both halves must still count
-    as ONE survey. A split that reached the cap key would double this state's
-    ceiling silently, which is the anti-dominance guarantee gone.
+    as ONE survey.
+
+    Asserted on what the CAP DID, not only on the string. Under the default
+    caps a block of 24 allows one survey `floor(0.15 * 24) == 3` crops, and
+    that is what the two zone plans get BETWEEN them. Had the split reached the
+    cap key - a per-zone product id, a per-zone region, a survey id carrying
+    the CRS - the same run would hold 6, the ceiling would have doubled
+    silently, and the anti-dominance guarantee §7.2 exists for would be gone.
     """
     from collections import Counter
 
-    from data.aerial.corpus.discover_pool import CellResolution, discover_pool
+    from data.aerial.corpus.discover_pool import discover_pool
 
-    west = box(-96.10, 38.40, -96.02, 38.48)       # zone 14, Kansas
-    east = box(-95.98, 38.40, -95.90, 38.48)       # zone 15, Kansas
-    plans = [_naip_plan(14, west), _naip_plan(15, east)]
-    strata = _all_built_strata(box(-96.2, 38.3, -95.8, 38.6))
+    plans = [_naip_plan(14, KS_ZONE_14), _naip_plan(15, KS_ZONE_15)]
+    result = discover_pool(plans, _all_built_strata(KS_STRATA_GROUND),
+                           targets={"built": 24}, seed=12,
+                           tile_resolver=_ks_resolver)
 
-    def resolver(plan, refs):
-        zone = int(plan.crs.split(":")[1]) - sb.NAD83_UTM_EPSG_BASE
-        return [CellResolution(tiles=(item,))
-                for item in _naip_items(plan, refs, state="ks", zone=zone)]
-
-    result = discover_pool(plans, strata, targets={"built": 24}, seed=12,
-                           tile_resolver=resolver)
-
-    assert result.entries, "the fixture must draw something to say anything"
-    assert {e.crs for e in result.entries} == {"EPSG:26914", "EPSG:26915"}, (
-        "both zone plans must contribute, or the cap key is untested")
-    assert {e.survey_id for e in result.entries} == {"naip_pc:US-ks:2023"}, (
+    assert {e.survey_id for e in result.entries} == {"naip_pc:US-KS:2023"}, (
         f"one state in two zones is still one survey: "
         f"{Counter(e.survey_id for e in result.entries)}")
-    assert {e.admin_region for e in result.entries} == {"US-ks"}
+    assert {e.admin_region for e in result.entries} == {"US-KS"}
     assert {e.product_id for e in result.entries} == {"naip_pc"}, (
         "the split must not reach the product id: it keys the survey cap, the "
         "crop id, the registry lookup and every downstream join")
+    assert len(result.entries) == 3, (
+        f"two zone plans of one state must share ONE survey's ceiling of "
+        f"floor(0.15 * 24) == 3, not hold one each: {len(result.entries)}")
+    assert result.cap_binds["survey"] > 0, (
+        f"the cap has to be the thing that bound, or the count above is "
+        f"arithmetic about supply: {dict(result.cap_binds)}")
     assert result.fetchable == len(result.entries)
+
+
+def test_the_zones_of_one_product_share_that_products_quota():
+    """A block visits its plans in order and the first is offered everything
+    the caps allow - deliberate, and what the §7.2 caps redirect. But that is a
+    rule about PRODUCTS: applying it between the ten plans of one product would
+    hand NAIP's whole 35% to whichever UTM zone sorts first, i.e. three states
+    on one coast.
+
+    Measured with the caps out of the way, so the only thing deciding the mix
+    is the quota machinery. Without `plan_share` this run is 24/0.
+    """
+    from collections import Counter
+
+    from data.aerial.corpus.discover_pool import discover_pool
+    from data.aerial.corpus.plan_pool import PoolCaps
+
+    loose = PoolCaps(provider_fraction=10.0, survey_fraction=10.0,
+                     admin_region_fraction=10.0, source_tile_max=999,
+                     spatial_cell_max=999)
+    plans = [_naip_plan(14, KS_ZONE_14), _naip_plan(15, KS_ZONE_15)]
+    result = discover_pool(plans, _all_built_strata(KS_STRATA_GROUND),
+                           targets={"built": 24}, seed=12, caps=loose,
+                           tile_resolver=_ks_resolver)
+
+    by_zone = Counter(e.crs for e in result.entries)
+    assert len(result.entries) == 24, (
+        f"sharing must not shrink a product whose ground is there: {by_zone}")
+    assert by_zone == {"EPSG:26914": 12, "EPSG:26915": 12}, (
+        f"one product's quota split evenly across its zones: {by_zone}")
+
+
+def test_a_product_split_into_zones_still_takes_one_products_share():
+    """The invariant that makes the split invisible to everything else: the
+    block cannot tell a product drawn from two plans from the same product
+    drawn from one. A second product in the same block must be offered exactly
+    what it was offered before NAIP was split, or the split has quietly moved
+    quota between products.
+    """
+    from collections import Counter
+
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    other = _naip_plan(14, box(-96.10, 38.50, -96.02, 38.58),
+                       product_id="other_pc")
+
+    def run(naip_plans):
+        return Counter(e.product_id for e in discover_pool(
+            naip_plans + [other], _all_built_strata(KS_STRATA_GROUND),
+            targets={"built": 100}, seed=12, tile_resolver=_ks_resolver).entries)
+
+    one_plan = run([_naip_plan(14, KS_ZONE_14.union(KS_ZONE_15).envelope)])
+    two_plans = run([_naip_plan(14, KS_ZONE_14), _naip_plan(15, KS_ZONE_15)])
+    assert one_plan["other_pc"] > 0, "the control must draw the other product"
+    assert two_plans["other_pc"] == one_plan["other_pc"], (
+        f"splitting NAIP into zones moved quota between products: "
+        f"{dict(one_plan)} -> {dict(two_plans)}")
