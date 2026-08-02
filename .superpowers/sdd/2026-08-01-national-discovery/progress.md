@@ -163,3 +163,108 @@ need a gitignored derived layer that exists here).
 Merged so far: T1 (8a35a6f), T6 (421580f), T4 (25c8818), T9 (16b0068),
 T2 + its fix (156576a, ee6ea68).
 Remaining: T3 (running), T5, T7, T8.
+Task 3: complete (commits 00a3e09..a00c5db, merged at 1119edd). THE TWO CENSUSES
+  AGREE: built km^2 at >=10% differs by 11 / 5 / 15 / 0 across the four blocks,
+  worst 15 in 167,471. All 19 disputed US cells lie within 405 m of an admin
+  boundary and NO interior cell differs - polygon membership under two
+  reprojection methods, not the D2 rule. The census can be trusted.
+Task 3: FINDING - admin_ne10m.geojson has ZERO German features (controller
+  verified: SI 193, AT 9, CH 26, IT 110, DE 0, NL 15, ES 52, US 51, NZ 23).
+  Germany is in admin_de_kreise.geojson, 434 Kreise, whose only property is
+  `unit`. So eu_rest's 16,542 was NL+ES only; Germany adds 28,135 km^2 and real
+  headroom is 7.9x, not the spec's "2.9x (tight)". Spec corrected at 8a92544.
+  NOT COSMETIC: a footprint from admin_ne10m alone hands de_niedersachsen/dop20 -
+  one of the eight release-ready products - ZERO candidate cells with no error.
+  Same silent-starvation shape Task 9 just closed. Baked into Task 5's dispatch.
+Task 3: note - the COMMITTED scripts/smod_census.py counts SMOD classes and never
+  reads BUILT-S; the spec's built-fraction table came from an uncommitted
+  adaptation. Task 3 reconstructed the reference and reproduced all eight
+  published figures exactly.
+Task 5: complete (commits 4a93194..27308f4, merged at fb6833f), 1462 passed.
+  STEP 5 PROOF INDICTED THE BRIEF, which is the best possible outcome: with the
+  guard removed, the brief's OWN two assertions still passed - ten cells of
+  ground yields ten crops either way - so that test alone proved nothing. The
+  implementer added an assertion on how much ground the sampler ASKS for, which
+  does fail: 19x the ask for identical output (31,768 draws vs 1,672 on a
+  realistic footprint). It does not hang; Task 4's draw budget bounds it.
+  Two defects found by probing OUTSIDE the tests, both fixed test-first:
+    - a fixed 4x oversample filled 2 of 10 on a realistic mix. Built is ~2% of
+      NAIP, so the 36% built quota would have come back near-empty AND SILENT.
+    - transform_bounds cost 202 microseconds per DRAWN cell.
+Task 5: CONCERN 1 -> TASK 10 (new). discover_pool never applies PoolCaps and its
+  cap_binds is empty; build_pool exists to "enumerate candidate crops
+  deterministically UNDER THE POOL CAPS". Uncapped, NAIP's 25.4x headroom lets
+  the most abundant source dominate exactly as spec 7.2 forbids. Dispatched with
+  the crux named: three of five caps need SourceTile identity that does not exist
+  at discovery time, and a cap that cannot be evaluated must be DECLARED.
+Task 5: minor (deferred): census refuses antimeridian footprints - the real
+  southern footprint must split off the Chathams.
+Task 5: minor (deferred): MAX_CELLS_PER_PASS=200_000 and CANDIDATES_PER_CROP=4
+  are extrapolated from Task 4, not measured. Task 8 should measure them.
+Task 5: note - the brief's _fake_strata sketch could not work; census() reads the
+  arrays directly. A real Strata over a synthetic 256 m array was used. My error.
+Task 10: complete (commits 1e2028b..cdcf4a9, merged at 27e8d74), 1466 passed.
+  ENFORCED: provider, spatial_cell, admin_region, survey. DEFERRED: source_tile
+  ONLY. Task 5's header claimed three caps need tile identity; measured, only one
+  does. admin_region is centroid-resolved; survey is real but coarser (plan-level
+  year, so it binds EARLIER than truth, never later - flagged in the reason).
+  source_tile genuinely cannot bind: discovery mints one unique tile per crop.
+  THE DESIGN DECISION WORTH KEEPING: source_tile is ABSENT from cap_binds rather
+  than present as 0, because a 0 would read as "enforced, never bound". A test
+  asserts set(cap_binds) | set(deferred_caps) == set(POOL_CAP_NAMES), so no cap
+  can silently vanish, and it MEASURES the uniqueness the deferral rests on.
+  Machinery SHARED, not duplicated: build_pool's inline caps extracted to
+  plan_pool.PoolCapLedger, behaviour-preserving, its 34 tests untouched. Chose
+  this over allocate.CapLedger deliberately - wrong tile key, and it carries the
+  2 km separation the pool stage must not apply.
+Task 10: minor (deferred): census tests now declare caps=_LOOSE (their fixture is
+  one product/region/year where the survey cap binds at 3); assertions unchanged
+  and the default path has its own test.
+Task 10: minor (deferred): cap-blocked cells are minted before rejection
+  (~200 us each) - bounded, not optimised, to avoid forking the cap logic.
+Task 10: CONCERN 3 -> folded into Task 7: deferred_caps does not reach
+  write_ingest_report because discover_pool is not wired to ingest at all.
+Task 7 dispatched with FOUR accumulated requirements beyond its brief: both
+  boundary layers (Germany!), deferred_caps into the report, the GHSL registry
+  entry Task 1 left, and the V1.4 amendment with its measured reasons.
+Task 7: complete (commits e0b3a90..dbefaa3, merged at 440090a), 1480 passed.
+  *** THE CEILING IS GONE ***: --national --stop-after discovery --limit 50000
+  produced a 39,209-ENTRY POOL against the AOI harness's 252. ~155x.
+  Germany confirmed yielding cells: 3,184 entries, each resolved to a REAL Kreis
+  (DE-03241-Region Hannover x230, DE-03454-Emsland x178, ...). Niedersachsen is
+  cut out of Germany by the AGS key its Kreis names carry, not by a bounding box.
+  That is what querying BOTH boundary layers bought; without it this product
+  would have contributed zero, silently.
+  V1.4 amendment written; GHSL registry entry + evidence file added.
+
+Task 7: TWO FINDINGS THAT CHANGE THE PICTURE, both recorded not smoothed over.
+
+  (A) FETCHABILITY. A national pool is fetchable only on RENDERED routes.
+      Item-index routes (STAC/WFS) carry no plan-level href, so a drawn cell has
+      no asset to fetch. Reported per product as `fetchable_from_plan_href`.
+      Task 8 Step 2 would fail most crops on 5 of the 8 products.
+      This is a REAL GAP BETWEEN SPEC D3 AND THE IMPLEMENTATION: D3 said
+      footprints come from each route's own index (STAC bbox query, WFS sheet
+      index, WMS GetCapabilities extent), but the implementation used declared
+      coverage boxes for all of them. Pooling 39k cells is not the same as being
+      able to fetch 39k crops.
+
+  (B) SUPPLY IS SMALLER THAN THE COUNTRY-LEVEL CENSUS. Measured over the
+      release-ready FOOTPRINTS rather than whole countries, si_neighbours is now
+      SHORT TOO: 3,179 km^2 built against 3,773 needed = 0.84x, alongside
+      southern at 0.76x. southern and naip reproduce the design's figures.
+      My census counted whole countries; the sources do not cover whole
+      countries. The spec's headroom table is therefore optimistic for any block
+      whose sources are regional (si_neighbours is AT+CH+IT+SI regional products).
+
+Task 7: minor (deferred): the coverage table is hand-declared - typos raise but
+  completeness is not checkable; route-index discovery (D3) is the real fix.
+Task 7: minor (deferred): one CRS per product, where NAIP and PNOA span several.
+Task 7: minor (deferred): the WorldCover refinement pass is bounded and
+  stub-tested but never measured live.
+Task 7: minor (deferred): 146 s per run, dominated by one 3.9 GB decode.
+Suite verified by controller at 440090a: 1483 passed.
+All eight plan tasks plus the two the plan grew (T9 ten-to-six mapping, T10 caps)
+are merged. Task 8 (measurement only, no code) dispatched against the main
+checkout, told to quantify the fetchability gap in crop terms and to state
+plainly if any target was missed.
