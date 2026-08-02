@@ -66,8 +66,10 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable, Mapping, Sequence
 
+from pyproj import Transformer
 from rasterio.warp import transform_bounds
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
@@ -101,12 +103,28 @@ DECIDABLE_UNITS: tuple[str, ...] = ("built", "rural_village", "water")
 REFINABLE_UNITS: tuple[str, ...] = tuple(u for u in QUOTA_FAMILIES
                                          if u not in DECIDABLE_UNITS)
 
-#: Candidate cells drawn per crop still wanted. A drawn cell is only useful if
-#: it happens to be of a family still short, so the draw has to over-ask; 4 is
-#: enough that a block whose target roughly matches its family mix fills in one
-#: pass, and it is multiplied by a target the census has ALREADY capped, which
-#: is the property that keeps the ask bounded by the ground.
+#: Safety factor on the census-derived ask (see `pass_limit`). Draws are
+#: random, so hitting the expected number of a unit's cells exactly would need
+#: luck; 4x the expectation is enough that one pass fills, and `MAX_DRAW_ROUNDS`
+#: catches the rest.
+#:
+#: It is a factor on an ask the census DERIVES, never the ask itself. A fixed
+#: 4 x target was the first implementation and it was wrong in the way that
+#: matters: measured on a 400-cell footprint holding 10 built cells it filled 2
+#: of 10 and reported the other 8 as an ordinary shortfall. built is ~2% of
+#: NAIP's ground, so at national scale that under-fill is most of the corpus's
+#: largest quota, silently.
 CANDIDATES_PER_CROP = 4
+
+#: Cells asked for in one pass, whatever the arithmetic says. A unit that is
+#: one part in ten thousand of its footprint would otherwise ask for ten
+#: thousand draws per crop, and `candidate_cells` materialises every cell it
+#: accepts: Task 4 measured 85,000 cells from a CONUS-sized box at 2.5 s and
+#: 39 MB, so this bound is about 6 s and ~90 MB per pass, and the total is
+#: bounded by `MAX_DRAW_ROUNDS` times that. A unit that stays short under it is
+#: REPORTED short - which is the whole posture of this module, and better than
+#: an unbounded draw that dies of memory halfway through a national run.
+MAX_CELLS_PER_PASS = 200_000
 
 #: Passes allowed over a block before it is reported short. A second pass only
 #: ever helps when the first drew an unlucky family mix; a pass that accepts
@@ -203,16 +221,71 @@ class Redistribution:
 class DiscoveryResult(PoolResult):
     """A `PoolResult`, plus the measurements the decision rested on.
 
-    A subclass rather than four more fields on `PoolResult`: `write_pool` and
-    `read_pool` are a transport format between two machines and reading the
-    four base fields is exactly what they do, so this round-trips through them
-    unchanged while `smoke_build`'s report can still read the census and the
-    redistribution it is required to record.
+    A subclass rather than four more fields on `PoolResult`: `write_pool`
+    reads exactly the four base fields, so a discovered pool persists through
+    the existing codec untouched (design D6) while `smoke_build`'s report can
+    still read the census and the redistribution it is required to record.
+
+    Be exact about the cost of that: `read_pool` returns a plain `PoolResult`,
+    so THESE FOUR FIELDS DO NOT SURVIVE A ROUND TRIP. They are measurements
+    about how the pool was built, and the machine that built it is the machine
+    that reports them - the same argument `plan_pool` makes for writing the
+    refusals down at all. A resuming machine that needs them must read them
+    from the ingest report, not from the pool.
     """
     blocks: tuple[BlockCensus, ...] = ()
     redistribution: tuple[Redistribution, ...] = ()
     reasons: Mapping[str, str] = field(default_factory=dict)
     built_threshold: float = BUILT_FRACTION_THRESHOLD
+
+
+def unit_ground_km2(counts: Mapping[str, int], unit: str) -> float:
+    """The censused ground a unit's crops can come from.
+
+    Its own area for the three the rasters decide; its own area PLUS the
+    undecided area for the three they cannot - see the module header.
+    """
+    km2 = float(counts.get(unit, 0))
+    if unit in REFINABLE_UNITS:
+        km2 += float(counts.get(UNDECIDED_KEY, 0))
+    return km2
+
+
+def pass_limit(remaining: Mapping[str, int], counts: Mapping[str, int],
+               factor: int = CANDIDATES_PER_CROP,
+               ceiling: int = MAX_CELLS_PER_PASS) -> int:
+    """How many candidate cells one pass over a footprint should ask for.
+
+    A cell is drawn uniformly from the footprint, so the share of draws that
+    land on a unit's ground is that unit's share of the census. Wanting `n`
+    crops of a unit that is a fraction `f` of the footprint therefore needs
+    about `n / f` draws - and `f` is measured, not assumed, which is the only
+    reason this number can be computed at all instead of retried into.
+
+    The MAXIMUM over the units still wanted, not the sum: one draw is
+    classified once and can fill whichever unit it turns out to be, so the
+    units share their draws rather than each paying for their own.
+
+    Returns 0 when nothing is wanted or nothing is on the ground; a unit whose
+    supply the census put at zero contributes nothing to the ask, because no
+    number of draws over ground that does not exist will find it.
+
+    `counts` is the census of the whole BLOCK, while the draw it sizes is over
+    one product's footprint. Where a block holds several products with
+    different mixes that is an approximation, and a deliberate one: censusing
+    every product separately would cost a second pass over the strata array per
+    product, and a mis-sized ask costs a bounded number of extra draws, which
+    the pass loop then corrects. It is the ask that is estimated, never the
+    supply - the cap above is measured per block and is what bounds all of it.
+    """
+    total_km2 = float(sum(counts.get(k, 0)
+                          for k in QUOTA_FAMILIES + (UNDECIDED_KEY,)))
+    needs = [n * total_km2 / unit_ground_km2(counts, unit)
+             for unit, n in remaining.items()
+             if n > 0 and unit_ground_km2(counts, unit) > 0]
+    if not needs or total_km2 <= 0:
+        return 0
+    return max(1, min(int(ceiling), int(math.ceil(factor * max(needs)))))
 
 
 def supply_crops(counts: Mapping[str, int]) -> dict[str, int]:
@@ -225,13 +298,9 @@ def supply_crops(counts: Mapping[str, int]) -> dict[str, int]:
     means the residue is discovered while drawing and REPORTED, whereas
     under-stating it would refuse ground that exists.
     """
-    out: dict[str, int] = {}
-    for unit in QUOTA_FAMILIES:
-        km2 = float(counts.get(unit, 0))
-        if unit in REFINABLE_UNITS:
-            km2 += float(counts.get(UNDECIDED_KEY, 0))
-        out[unit] = int(math.floor(km2 / CROP_AREA_KM2 + 0.5))
-    return out
+    return {unit: int(math.floor(unit_ground_km2(counts, unit) / CROP_AREA_KM2
+                                 + 0.5))
+            for unit in QUOTA_FAMILIES}
 
 
 def block_targets(targets: Mapping[str, int], blocks: Sequence[str],
@@ -393,12 +462,12 @@ def _synthetic_tile(plan: DiscoveryPlan, ref: CellRef) -> SourceTile:
         acquired_precision=plan.acquired_precision, href=plan.href)
 
 
-def _entry(plan: DiscoveryPlan, ref: CellRef, provider: str,
-           centroid: tuple[float, float]) -> PoolEntry:
+def _entry(plan: DiscoveryPlan, ref: CellRef, provider: str) -> PoolEntry:
     """One `PoolEntry` for one drawn cell. Raises `AdminRegionUnresolvedError`
     exactly where `plan_pool._candidates_for_product` does, and for the same
     reason: a country-level region would cap the whole block at 20%."""
     cell = ref.cell()
+    centroid = _centroid_lonlat(plan.crs, ref.bbox)
     tile = _synthetic_tile(plan, ref)
     admin_region = admin_region_for(plan.source_id, tile, centroid,
                                     country=plan.country,
@@ -425,8 +494,33 @@ def _entry(plan: DiscoveryPlan, ref: CellRef, provider: str,
 def _centroid_lonlat(crs: str,
                      bbox: tuple[float, float, float, float]
                      ) -> tuple[float, float]:
+    """The lon/lat a crop RECORDS. Midpoint of the reprojected bbox, which is
+    what `plan_pool.build_pool` records, so the two discovery paths cannot
+    disagree about where the same crop is."""
     lon_min, lat_min, lon_max, lat_max = transform_bounds(crs, "EPSG:4326", *bbox)
     return ((lon_min + lon_max) / 2.0, (lat_min + lat_max) / 2.0)
+
+
+@lru_cache(maxsize=32)
+def _to_wgs84(crs: str) -> Transformer:
+    """One transformer per product CRS; `Transformer.from_crs` costs
+    milliseconds and a national pass would rebuild it per cell."""
+    return Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+
+
+def _draw_point(crs: str, ref: CellRef) -> tuple[float, float]:
+    """The lon/lat a candidate cell is CLASSIFIED at.
+
+    Measured on this host: `transform_bounds` costs 202 us and a cached point
+    transform 1.2 us, i.e. 17.2 s against 0.1 s per 85,000. Every drawn cell
+    is classified and most are then discarded, so the draw takes the cheap one
+    and only an ACCEPTED cell pays for the exact centroid above. The two agree
+    to well under a metre over a 1024 m cell -
+    `test_the_point_a_cell_is_classified_at_is_the_centroid_it_records` pins
+    that - which is four orders of magnitude inside the 1 km strata cell the
+    answer is looked up in.
+    """
+    return _to_wgs84(crs).transform(*cell_centre(ref.cell()))
 
 
 def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, int],
@@ -435,6 +529,7 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                                           Sequence[str | None]] | None = None,
                   *, block_shares: Mapping[str, float] | None = None,
                   candidates_per_crop: int = CANDIDATES_PER_CROP,
+                  max_cells_per_pass: int = MAX_CELLS_PER_PASS,
                   max_rounds: int = MAX_DRAW_ROUNDS) -> DiscoveryResult:
     """Draw a candidate pool from real footprints, against a censused quota.
 
@@ -467,10 +562,11 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
     assert_quota_units(targets)
     if any(int(n) < 0 for n in targets.values()):
         raise DiscoveryError(f"targets must not be negative: {dict(targets)}")
-    if candidates_per_crop < 1 or max_rounds < 1:
+    if candidates_per_crop < 1 or max_rounds < 1 or max_cells_per_pass < 1:
         raise DiscoveryError(
-            f"candidates_per_crop ({candidates_per_crop}) and max_rounds "
-            f"({max_rounds}) must both be at least 1")
+            f"candidates_per_crop ({candidates_per_crop}), max_rounds "
+            f"({max_rounds}) and max_cells_per_pass ({max_cells_per_pass}) "
+            f"must all be at least 1")
 
     by_block: dict[str, list[DiscoveryPlan]] = {}
     for plan in plans:
@@ -504,27 +600,28 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                 break
             before = len(entries)
             for plan in group:
-                want = sum(n for n in remaining.values() if n > 0)
-                if want <= 0:
+                limit = pass_limit(remaining, counts[block],
+                                   factor=candidates_per_crop,
+                                   ceiling=max_cells_per_pass)
+                if limit <= 0:
                     break
                 provider = provider_for(plan.source_id)
                 drawn = candidate_cells(
                     plan.footprint, plan.crs,
                     seed=_draw_seed(seed, block, plan.key, str(rnd)),
-                    limit=want * candidates_per_crop)
+                    limit=limit)
 
-                undecided: list[tuple[CellRef, tuple[float, float]]] = []
+                undecided: list[CellRef] = []
                 for ref in drawn:
                     if crop_id(plan.product_id, ref.cell()) in seen:
                         continue
-                    centroid = _centroid_lonlat(plan.crs, ref.bbox)
-                    unit = strata.classify(*centroid)
+                    unit = strata.classify(*_draw_point(plan.crs, ref))
                     if unit is None:
-                        undecided.append((ref, centroid))
+                        undecided.append(ref)
                         continue
                     if remaining.get(unit, 0) <= 0:
                         continue
-                    _accept(plan, ref, provider, centroid, unit, entries, seen,
+                    _accept(plan, ref, provider, unit, entries, seen,
                             remaining, filled, unresolved)
 
                 if cover_refiner is None or not undecided:
@@ -539,7 +636,7 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     if need <= 0:
                         break
                     batch, undecided = undecided[:need], undecided[need:]
-                    labels = list(cover_refiner([ref for ref, _ in batch]))
+                    labels = list(cover_refiner(tuple(batch)))
                     if len(labels) != len(batch):
                         raise DiscoveryError(
                             f"cover_refiner was handed {len(batch)} cells and "
@@ -547,11 +644,11 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                             f"matched to the cells by position, so a short or "
                             f"long list would label the wrong ground")
                     progressed = False
-                    for (ref, centroid), label in zip(batch, labels):
+                    for ref, label in zip(batch, labels):
                         unit = _unit_of(label)
                         if unit is None or remaining.get(unit, 0) <= 0:
                             continue
-                        if _accept(plan, ref, provider, centroid, unit, entries,
+                        if _accept(plan, ref, provider, unit, entries,
                                    seen, remaining, filled, unresolved):
                             progressed = True
                     if not progressed:
@@ -600,12 +697,12 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
         built_threshold=BUILT_FRACTION_THRESHOLD)
 
 
-def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str,
-            centroid: tuple[float, float], unit: str, entries: list,
-            seen: set, remaining: dict, filled: dict, unresolved: dict) -> bool:
+def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
+            entries: list, seen: set, remaining: dict, filled: dict,
+            unresolved: dict) -> bool:
     """Mint the entry, or count why it could not be minted. True if accepted."""
     try:
-        entry = _entry(plan, ref, provider, centroid)
+        entry = _entry(plan, ref, provider)
     except AdminRegionUnresolvedError:
         unresolved[plan.key] = unresolved.get(plan.key, 0) + 1
         # Marked seen so the next pass does not re-resolve the same cell and

@@ -27,7 +27,6 @@ from datetime import date
 
 import numpy as np
 import pytest
-import shapely
 from pyproj import Transformer
 from rasterio.crs import CRS
 from shapely.geometry import box
