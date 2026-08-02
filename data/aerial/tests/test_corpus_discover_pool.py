@@ -340,6 +340,29 @@ def test_the_ask_is_bounded_however_rare_the_wanted_unit_is():
     assert asked and max(asked) <= MAX_CELLS_PER_PASS
 
 
+def test_the_point_a_cell_is_classified_at_is_the_centroid_it_records():
+    """Two ways to put a cell on the globe, measured on this host:
+
+        rasterio.warp.transform_bounds   202.2 us  ->  17.2 s per 85,000
+        a cached pyproj point transform    1.2 us  ->   0.1 s per 85,000
+
+    Every DRAWN cell has to be classified and most are discarded, so the draw
+    cannot afford the first one; every ACCEPTED cell records a centroid, and
+    that value has to mean the same thing it means in `plan_pool.build_pool`,
+    which uses the bbox midpoint. So both live here - and they have to name the
+    same ground, or the crop would be classified as one place and shipped as
+    another.
+    """
+    from data.aerial.corpus.discover_pool import _centroid_lonlat, _draw_point
+    from data.aerial.corpus.footprint_index import candidate_cells
+
+    (ref,) = candidate_cells(_footprint(1), NZ_CRS, seed=1, limit=1)
+    fast = _draw_point(NZ_CRS, ref)
+    exact = _centroid_lonlat(NZ_CRS, ref.bbox)
+    assert max(abs(a - b) for a, b in zip(fast, exact)) < 1e-5, (
+        f"{fast} and {exact} are more than about a metre apart")
+
+
 def test_a_target_naming_something_that_is_not_a_quota_unit_is_refused():
     from data.aerial.corpus.discover_pool import discover_pool
     from data.aerial.corpus.plan_pool import NotAQuotaUnitError
