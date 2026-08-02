@@ -386,6 +386,55 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     return {name: int(round(area)) for name, area in counts.items()}
 
 
+def shortfalls(census: dict[str, float],
+               targets: dict[str, float]) -> dict[str, int]:
+    """km2 by which each family's supply falls short of its target.
+
+    Families that can be filled are ABSENT, not zero, so an empty result means
+    "every quota is reachable" and the caller can test it for truth.
+
+    THIS IS DECIDED BEFORE ANY DRAWING (design D5)
+    ----------------------------------------------
+    The sampler draws candidate cells until each quota unit is filled or its
+    supply is exhausted. "Exhausted" is knowable up front - it is arithmetic on
+    the census - and knowing it up front is the whole point: a loop that
+    discovers it by failing to fill spins for as long as its retry budget
+    allows and then reports the same number. That failure mode cost this
+    project a day in the fetch work; it is not being reintroduced here.
+
+    UNDECIDED AREA IS NOT SUPPLY
+    ----------------------------
+    `census`'s seventh key is area the two rasters could not classify - what
+    the refinement pass still owes an answer for. It cannot fill a quota now,
+    so it never offsets a deficit; a block of unlooked-at ground must not read
+    as a block of built ground. A deficit reported here may therefore shrink
+    once refinement runs, which is the right direction to be wrong in: it
+    over-reports the problem rather than hiding it.
+
+    A family missing from `census` supplies nothing, so its whole target is the
+    deficit. That is the case that matters most - a quota with no supply at all
+    is exactly the one that must not be skipped for want of a key.
+
+    Deficits are rounded to whole km2, and one that rounds to zero is not
+    reported: the census counts 1 km cells, so a sub-cell gap is below the
+    resolution of the thing being measured.
+    """
+    unknown = sorted(set(targets) - set(QUOTA_FAMILIES))
+    if unknown:
+        raise ValueError(
+            f"targets name {unknown}, which are not quota families. The six "
+            f"units the pool is allocated against are {list(QUOTA_FAMILIES)}; "
+            f"{UNDECIDED_KEY!r} in particular is a census key and never an "
+            f"allocation, so a target on it would report a deficit against a "
+            f"quota that does not exist.")
+    deficits = {}
+    for family, target in targets.items():
+        deficit = int(round(target - census.get(family, 0)))
+        if deficit > 0:
+            deficits[family] = deficit
+    return deficits
+
+
 def _window_of(strata: Strata, geom: BaseGeometry
                ) -> tuple[int, int, int, int] | None:
     """(col0, col1, row0, row1) of the grid `geom` touches, clipped, or None.
