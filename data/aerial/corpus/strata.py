@@ -75,6 +75,12 @@ SMOD_WATER = 10
 
 WGS84 = "EPSG:4326"
 
+# `census`'s seventh key. NOT a member of QUOTA_FAMILIES - nothing is ever
+# allocated to it. It is the area the refinement pass still owes an answer
+# for, and it is reported because a shortfall computed against six families
+# that silently omit it would overstate supply.
+UNDECIDED_KEY = "undecided"
+
 # Family index -> name, and the code for "these two rasters cannot decide".
 # The codes exist so the point lookup and the census share one implementation
 # of the rule; two implementations of D2 would eventually disagree.
@@ -123,23 +129,35 @@ def family_codes(built: np.ndarray, smod: np.ndarray,
     Returns an int8 array of indices into `QUOTA_FAMILIES`, or `_UNDECIDED`
     where the pair cannot decide.
 
-    NoData in EITHER raster defers the cell. In BUILT-S it means the leading
-    rule cannot be evaluated, and no fallback family may be awarded without
-    knowing that the rule which outranks it did not fire; in SMOD it means the
-    fallbacks cannot be evaluated at all.
+    EACH RULE NEEDS ONLY THE RASTER IT READS
+    ----------------------------------------
+    SMOD NoData defers everything: without a class, not one of the three rules
+    can be evaluated. BUILT-S NoData defers only rule 1 - and a cell whose
+    built-up surface cannot be measured is a cell that cannot be SHOWN to be
+    built, which is exactly what rules 2 and 3 need to know before they fire.
+    So the order of D2 is preserved rather than bent, and water still gets
+    classified.
+
+    An earlier version deferred on NoData in either raster. Measured on the
+    real pair: of 365,190,496 SMOD water cells, 327,178,842 - 89.6% - have
+    BUILT-S NoData, so that rule threw away nine water cells in ten and turned
+    each into a WorldCover network read this module exists to avoid. Water is
+    5% of the corpus. Do not reintroduce the symmetry; it looks tidier and is
+    wrong in the common case.
     """
     built = np.asarray(built)
     smod = np.asarray(smod)
     codes = np.full(built.shape, _UNDECIDED, dtype=np.int8)
 
-    known = (built != NODATA_BUILT) & (smod != NODATA_SMOD)
+    classified = smod != NODATA_SMOD
     # float64, because uint32 m2 divided as an integer floors every fraction
     # to zero and nothing would ever be built.
     fraction = built.astype(np.float64) / cell_area_m2
-    is_built = known & (fraction >= BUILT_FRACTION_THRESHOLD)
+    is_built = (classified & (built != NODATA_BUILT)
+                & (fraction >= BUILT_FRACTION_THRESHOLD))
     codes[is_built] = _FAMILY_CODE["built"]
 
-    rest = known & ~is_built
+    rest = classified & ~is_built
     codes[rest & (smod == SMOD_RURAL_CLUSTER)] = _FAMILY_CODE["rural_village"]
     codes[rest & (smod == SMOD_WATER)] = _FAMILY_CODE["water"]
     return codes
@@ -313,10 +331,16 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     """km2 of each quota family whose cell centre falls inside `geom_wgs84`.
 
     Every one of `QUOTA_FAMILIES` is a key, zero included, so two regions can
-    be compared without checking for absent buckets. Undecided cells are
-    deliberately NOT a key: they are not a family, and the refinement pass is
-    what turns them into one. Their area is the geometry's area minus this
-    sum - a subtraction a caller makes on purpose.
+    be compared without checking for absent buckets, plus `UNDECIDED_KEY` for
+    the cells these two rasters could not decide. The seventh key is not a
+    family and nothing is ever allocated to it - it is what the refinement
+    pass still owes an answer for. It is reported because Task 3 computes
+    shortfalls from this: a census that dropped it would call a 16 km2 region
+    "6 km2 of supply" and leave the caller unable to tell area that was
+    refused from area that has not been looked at yet.
+
+    So the seven values sum to the area of every cell whose centre is inside
+    the geometry, and nothing measured goes missing.
 
     Membership is by cell centre, not by overlap: a partial cell cannot be
     sampled as a fraction of a crop, and the centre is what the enumerator
@@ -328,7 +352,7 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     count would be quietly wrong for the one source this happens to (NZ).
     Split such a footprint into its two halves and add the censuses.
     """
-    counts = dict.fromkeys(QUOTA_FAMILIES, 0.0)
+    counts = dict.fromkeys(QUOTA_FAMILIES + (UNDECIDED_KEY,), 0.0)
     if geom_wgs84.is_empty:
         # An intersection that came back empty is "none of it", not a crash:
         # `.bounds` is () on an empty geometry and would fail to unpack below.
@@ -356,9 +380,9 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
                 continue
             codes = strata.codes[row, col0:col1][inside]
             for code, hits in zip(*np.unique(codes, return_counts=True)):
-                if int(code) != _UNDECIDED:
-                    counts[QUOTA_FAMILIES[int(code)]] += (int(hits)
-                                                          * strata.cell_area_km2)
+                key = (UNDECIDED_KEY if int(code) == _UNDECIDED
+                       else QUOTA_FAMILIES[int(code)])
+                counts[key] += int(hits) * strata.cell_area_km2
     return {name: int(round(area)) for name, area in counts.items()}
 
 

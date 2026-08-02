@@ -299,9 +299,9 @@ def test_a_window_of_the_real_grid_puts_ljubljana_in_the_right_cell(tmp_path):
     assert counted["water"] == counted["agriculture"] == 0
     assert counted["forest"] == counted["mountain"] == 0
     # the rest of the window is SMOD 11 with no built surface: undecidable,
-    # and counted as such rather than dropped. The exact total depends on how
-    # many cell centres the lon/lat hull of the four corners covers.
-    assert counted["undecided"] >= 380
+    # and counted as such rather than dropped. All 400 km2 are accounted for.
+    assert counted["undecided"] == 398
+    assert sum(counted.values()) == 400
 
 
 def test_census_counts_square_kilometres_per_family(tmp_path):
