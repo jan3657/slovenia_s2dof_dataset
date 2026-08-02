@@ -871,7 +871,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     from data.aerial.corpus.ccr import build_ccr
     from data.aerial.corpus.ingest import POOL_FILENAME, run_ingest
     from data.aerial.corpus.package import package
-    from data.aerial.corpus.plan_pool import pool_targets, read_pool
+    from data.aerial.corpus.plan_pool import (
+        QUOTA_FAMILY_SHARES, pool_targets, read_pool,
+    )
     from data.aerial.corpus.season import season_shortfalls, season_table
     from data.aerial.corpus.splits import make_splits
     from data.aerial.gate import DEFAULT_USES, usable_products
@@ -1053,9 +1055,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # --- allocation ---
     print("stage: allocation", flush=True)
     t_alloc = time.monotonic()
-    quotas = quota_table(args.limit, table.shares)
+    # Spec D1: the quota is six units, while `table.shares` is the ten scene
+    # families. Feeding the ten-family table here would key five cells on
+    # labels the pool is no longer grouped under - `allocate` refuses that
+    # outright now, rather than reporting five 100% deficits as scarcity.
+    quotas = quota_table(args.limit, QUOTA_FAMILY_SHARES)
     alloc = allocate(labelled, cover=cover, scene=scene, quotas=quotas,
-                     family_shares=table.shares, seed=str(args.seed))
+                     family_shares=QUOTA_FAMILY_SHARES, seed=str(args.seed))
     report["timings"]["allocate_s"] = round(time.monotonic() - t_alloc, 1)
     report["allocation"] = {
         "selected": len(alloc.selected),

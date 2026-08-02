@@ -32,7 +32,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from data.aerial.corpus.plan_pool import quota_unit_of
+from data.aerial.corpus.plan_pool import assert_quota_units, quota_unit_of
 from data.aerial.corpus.proximity import SpatialIndex
 
 BLOCKS = ("si_neighbours", "eu_rest", "naip", "southern")
@@ -277,6 +277,7 @@ class _Allocation:
     """Mutable fill state. Private: the public surface is `allocate`."""
 
     def __init__(self, candidates, cover, scene, quotas, family_shares, caps, seed):
+        assert_quota_units(q.family for q in quotas)
         self.cover, self.scene, self.quotas = cover, scene, quotas
         self.family_shares, self.caps, self.seed = family_shares, caps, seed
         self.eligible, self.excluded = eligibility(candidates, cover, scene)

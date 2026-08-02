@@ -130,6 +130,28 @@ def quota_unit_of(family: str) -> str:
             f"families: {', '.join(sorted(QUOTA_UNIT_OF))})") from None
 
 
+class NotAQuotaUnitError(ValueError):
+    """A quota cell keyed on something the pool is never grouped under. It can
+    only ever report a 100% deficit, which reads exactly like scarcity - the
+    mirror of the bug `QUOTA_UNIT_OF` exists to close."""
+
+
+def assert_quota_units(families) -> None:
+    """Every quota cell must name a quota UNIT. `quota_table(n, table.shares)`
+    still happily builds a ten-family table, and a `suburban` cell allocated
+    against a unit-grouped pool matches nothing at all."""
+    stray = sorted(set(families) - set(QUOTA_UNIT_OF.values()))
+    if stray:
+        detail = ", ".join(
+            f"{f!r} (a scene family; its quota unit is {QUOTA_UNIT_OF[f]!r})"
+            if f in QUOTA_UNIT_OF else repr(f) for f in stray)
+        raise NotAQuotaUnitError(
+            f"quota cells name {detail}, which is not a quota unit; the pool "
+            f"is grouped by unit, so such a cell can never be filled. Build "
+            f"the table from QUOTA_FAMILY_SHARES "
+            f"({', '.join(sorted(QUOTA_FAMILY_SHARES))}).")
+
+
 def assert_quota_units_agree() -> None:
     """The two tables are one design decision written twice; a unit in one and
     not the other is a starved quota cell or an unreachable share."""

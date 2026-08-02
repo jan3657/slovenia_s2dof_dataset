@@ -554,6 +554,10 @@ def test_the_built_quota_is_filled_by_the_five_built_families():
     picked = res.by_cell[("naip", "built")]
     assert any("suburban" in cid for cid in picked)
     assert any("industrial" in cid for cid in picked)
+    # ...and the ten-family label is untouched by the grouping: the crops are
+    # COUNTED as built, they are still LABELLED suburban and industrial.
+    assert {scene[cid].primary_family for cid in picked} == {
+        "suburban", "industrial"}
 
 
 def test_every_scene_family_maps_to_a_quota_unit():
@@ -584,6 +588,20 @@ def test_an_unmapped_scene_family_raises_and_names_itself():
                  family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE)
     with pytest.raises(UnknownSceneFamilyError, match="orbital_habitat"):
         quota_unit_of("orbital_habitat")
+
+
+def test_a_quota_cell_naming_a_scene_family_rather_than_a_unit_raises():
+    """The mirror of the same bug. Now that the pool is grouped by unit, a
+    quota cell keyed on a ten-family label - which is what
+    `quota_table(n, FamilyTable.shares)` still produces - can never be filled,
+    and would report its own 100% deficit as ordinary scarcity."""
+    from data.aerial.corpus.plan_pool import NotAQuotaUnitError
+
+    cands, cover, scene = pool(4, block="naip", family="suburban")
+    with pytest.raises(NotAQuotaUnitError, match="suburban"):
+        allocate(cands, cover=cover, scene=scene,
+                 quotas=quotas({("naip", "suburban"): 2}),
+                 family_shares=FAMILY_SHARES, caps=LOOSE)
 
 
 def test_a_disputed_crop_is_still_excluded_before_grouping():

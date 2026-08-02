@@ -144,9 +144,10 @@ def corpus(tmp_path):
              for i, c in enumerate(cands)}
     scene = {c.crop_id: _scene(c.crop_id) for c in cands}
     seasons = season_table(cands)
-    quotas = tuple(q for q in quota_table(24, TABLE.shares) if q.block == "naip")
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+    quotas = tuple(q for q in quota_table(24, QUOTA_FAMILY_SHARES) if q.block == "naip")
     alloc = allocate(cands, cover=cover, scene=scene, quotas=quotas,
-                     family_shares=TABLE.shares)
+                     family_shares=QUOTA_FAMILY_SHARES)
     selected = [c for c in cands if c.crop_id in set(alloc.selected)]
     families = {c.crop_id: scene[c.crop_id].primary_family for c in selected}
     split_result = make_splits(selected, families=families,
