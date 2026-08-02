@@ -1,0 +1,227 @@
+"""Cell classification from the two local rasters.
+
+Built fraction leads because an aerial crop shows FORM: measured globally,
+48% of what SMOD calls built is under 5% built by surface - populated
+peri-urban cells that would photograph as fields.
+
+Every raster here is synthetic and tiny. The real pair is 118 MB, gitignored,
+and rebuilt by `python scripts/fetch_strata_layers.py`; no test may load it,
+and no test may reach the network.
+"""
+import numpy as np
+import pytest
+import rasterio
+from pyproj import Transformer
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
+MOLLWEIDE = "ESRI:54009"
+
+
+def _pair(tmp_path, built_vals, smod_vals, *, transform=None, crs=MOLLWEIDE,
+          smod_transform=None, smod_crs=None):
+    """Two 1 km rasters on one aligned grid, as the real pair is."""
+    h, w = np.asarray(built_vals).shape
+    tr = from_origin(0, 0, 1000, 1000) if transform is None else transform
+    b = tmp_path / "built.tif"
+    s = tmp_path / "smod.tif"
+    grids = ((b, built_vals, "uint32", tr, crs),
+             (s, smod_vals, "int16", smod_transform or tr, smod_crs or crs))
+    for path, vals, dtype, tform, this_crs in grids:
+        vals = np.asarray(vals, dtype=dtype)
+        with rasterio.open(path, "w", driver="GTiff", width=vals.shape[1],
+                           height=vals.shape[0], count=1, dtype=dtype,
+                           crs=this_crs, transform=tform) as dst:
+            dst.write(vals, 1)
+    return b, s
+
+
+def test_built_fraction_leads_over_the_smod_class(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    # cell 0: SMOD says suburban (21) but only 2% built -> NOT built
+    # cell 1: SMOD says very-low-density rural (11) but 30% built -> built
+    b, s = _pair(tmp_path, [[20_000, 300_000]], [[21, 11]])
+    st = Strata.load(b, s)
+    assert st.classify_cell(0, 0) != "built"
+    assert st.classify_cell(1, 0) == "built"
+
+
+def test_rural_cluster_becomes_rural_village(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[0]], [[13]])
+    assert Strata.load(b, s).classify_cell(0, 0) == "rural_village"
+
+
+def test_undecidable_cells_return_none_rather_than_a_default(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[0]], [[11]])          # rural, natural split unknown
+    assert Strata.load(b, s).classify_cell(0, 0) is None
+
+
+def test_nodata_is_not_classified(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[4294967295]], [[-200]])
+    assert Strata.load(b, s).classify_cell(0, 0) is None
+
+
+def test_one_nodata_raster_is_enough_to_defer_the_cell(tmp_path):
+    """Half a cell is not a decision.
+
+    NoData in BUILT-S means the leading rule cannot be evaluated, so a cell
+    SMOD calls water or a rural cluster cannot be given that family without
+    reordering the rule. NoData in SMOD means the fallbacks cannot be
+    evaluated. Either way the cell is deferred to the refinement pass.
+    """
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[4294967295, 0]], [[10, -200]])
+    st = Strata.load(b, s)
+    assert st.classify_cell(0, 0) is None       # built unknown, SMOD water
+    assert st.classify_cell(1, 0) is None       # built known, SMOD unknown
+
+
+def test_water_and_the_threshold_boundary(tmp_path):
+    from data.aerial.corpus.strata import BUILT_FRACTION_THRESHOLD, Strata
+
+    # 10% exactly is built (>=); one m2 under is not.
+    b, s = _pair(tmp_path, [[100_000, 99_999, 0]], [[10, 10, 10]])
+    st = Strata.load(b, s)
+    assert BUILT_FRACTION_THRESHOLD == 0.10
+    assert st.classify_cell(0, 0) == "built"
+    assert st.classify_cell(1, 0) == "water"
+    assert st.classify_cell(2, 0) == "water"
+
+
+def test_every_family_returned_is_a_declared_quota_family(tmp_path):
+    from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata
+
+    assert QUOTA_FAMILIES == ("built", "agriculture", "forest",
+                              "rural_village", "water", "mountain")
+    b, s = _pair(tmp_path, [[500_000, 0, 0, 0]], [[30, 13, 10, 11]])
+    st = Strata.load(b, s)
+    seen = [st.classify_cell(col, 0) for col in range(4)]
+    assert all(f in QUOTA_FAMILIES for f in seen if f is not None)
+    assert seen == ["built", "rural_village", "water", None]
+
+
+def test_a_cell_outside_the_grid_is_not_classified(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[500_000]], [[30]])
+    st = Strata.load(b, s)
+    assert st.classify_cell(1, 0) is None
+    assert st.classify_cell(0, 1) is None
+    assert st.classify_cell(-1, 0) is None      # never wrap round the array
+
+
+def test_a_misaligned_pair_is_refused_not_stratified(tmp_path):
+    from data.aerial.corpus.strata import MisalignedStrataError, Strata
+
+    shifted = from_origin(500, 0, 1000, 1000)   # half a cell east
+    b, s = _pair(tmp_path, [[0, 0]], [[11, 11]], smod_transform=shifted)
+    with pytest.raises(MisalignedStrataError, match="transform"):
+        Strata.load(b, s)
+
+    b, s = _pair(tmp_path, [[0, 0]], [[11]])    # different width
+    with pytest.raises(MisalignedStrataError, match="width|height"):
+        Strata.load(b, s)
+
+    b, s = _pair(tmp_path, [[0]], [[11]], smod_crs="EPSG:3035")
+    with pytest.raises(MisalignedStrataError, match="crs"):
+        Strata.load(b, s)
+
+
+def test_a_missing_raster_names_the_script_that_builds_it(tmp_path):
+    from data.aerial.corpus.strata import MissingStrataLayerError, Strata
+
+    b, s = _pair(tmp_path, [[0]], [[11]])
+    b.unlink()
+    with pytest.raises(MissingStrataLayerError, match="fetch_strata_layers"):
+        Strata.load(b, s)
+
+
+def test_classify_takes_wgs84_lon_lat_in_that_order(tmp_path):
+    """The lon/lat -> Mollweide -> cell wiring, and its argument order.
+
+    The anchor is transform-library independent: Mollweide puts lon 0, lat 0
+    at x=0, y=0, which is the top-left corner of this grid. The second point
+    is checked against an independently built transformer, which is what
+    catches a swapped lon/lat - the bug that would quietly stratify the corpus
+    against the wrong hemisphere.
+    """
+    from data.aerial.corpus.strata import Strata
+
+    built = np.zeros((8, 8), dtype="uint32")
+    smod = np.full((8, 8), 11, dtype="int16")
+    built[2, 3] = 500_000                       # row 2, col 3 -> built
+    smod[0, 0] = 13                             # the equator anchor
+    b, s = _pair(tmp_path, built, smod)
+    st = Strata.load(b, s)
+
+    assert st.classify(0.0, 0.0) == "rural_village"
+
+    to_moll = Transformer.from_crs("EPSG:4326", MOLLWEIDE, always_xy=True)
+    lon, lat = 0.035, -0.022
+    x, y = to_moll.transform(lon, lat)
+    assert (int(x // 1000), int(-y // 1000)) == (3, 2), "fixture assumption"
+    assert st.classify(lon, lat) == "built"
+    assert st.classify(lat, lon) != "built"     # swapped args must not agree
+
+
+def test_classify_off_the_grid_is_none_not_a_wrapped_index(tmp_path):
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[500_000]], [[30]])
+    st = Strata.load(b, s)
+    assert st.classify(0.0, 0.0) == "built"
+    assert st.classify(20.0, 45.0) is None      # far outside a 1x1 km grid
+    assert st.classify(float("nan"), 0.0) is None
+
+
+def test_census_counts_square_kilometres_per_family(tmp_path):
+    from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata, census
+
+    # 4x4 km of grid: 3 built cells, 2 rural clusters, 1 water, rest undecided.
+    built = np.zeros((4, 4), dtype="uint32")
+    smod = np.full((4, 4), 11, dtype="int16")
+    built[0, 0] = built[0, 1] = built[1, 0] = 400_000
+    smod[2, 2] = smod[2, 3] = 13
+    smod[3, 3] = 10
+    b, s = _pair(tmp_path, built, smod)
+    st = Strata.load(b, s)
+
+    to_wgs84 = Transformer.from_crs(MOLLWEIDE, "EPSG:4326", always_xy=True)
+    lon0, lat0 = to_wgs84.transform(0.0, 0.0)
+    lon1, lat1 = to_wgs84.transform(4000.0, -4000.0)
+    whole = census(st, box(lon0, lat1, lon1, lat0))
+
+    assert set(whole) == set(QUOTA_FAMILIES)
+    assert whole["built"] == 3
+    assert whole["rural_village"] == 2
+    assert whole["water"] == 1
+    assert whole["agriculture"] == whole["forest"] == whole["mountain"] == 0
+    # the 10 undecided km2 are absent by design, not counted as anything
+    assert sum(whole.values()) == 6
+
+
+def test_census_only_counts_cells_inside_the_geometry(tmp_path):
+    from data.aerial.corpus.strata import Strata, census
+
+    built = np.full((4, 4), 400_000, dtype="uint32")
+    smod = np.full((4, 4), 30, dtype="int16")
+    b, s = _pair(tmp_path, built, smod)
+    st = Strata.load(b, s)
+
+    to_wgs84 = Transformer.from_crs(MOLLWEIDE, "EPSG:4326", always_xy=True)
+    lon0, lat0 = to_wgs84.transform(0.0, 0.0)
+    lon1, lat1 = to_wgs84.transform(2000.0, -2000.0)
+    assert census(st, box(lon0, lat1, lon1, lat0))["built"] == 4
+
+    # a geometry entirely off the grid counts nothing rather than raising
+    off = box(30.0, 40.0, 30.1, 40.1)
+    assert census(st, off) == {"built": 0, "agriculture": 0, "forest": 0,
+                               "rural_village": 0, "water": 0, "mountain": 0}
