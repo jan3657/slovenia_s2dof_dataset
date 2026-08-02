@@ -297,6 +297,49 @@ def test_without_a_refiner_the_refinable_units_are_reported_not_defaulted():
     assert "refin" in result.reasons["southern/agriculture"]
 
 
+def test_a_unit_that_is_rare_in_the_footprint_is_still_filled():
+    """A fixed oversample passes on a dense test footprint and fails on a real one.
+
+    Measured with the ask fixed at CANDIDATES_PER_CROP x the target: a 400-cell
+    footprint holding 10 built cells filled 2 of 10 and reported 98 short, and
+    the numbers get worse the more realistic they get - built is ~2% of NAIP's
+    ground, so four draws per crop wanted finds almost none of it and the 36%
+    built quota would come back all but empty with no error raised.
+
+    The census already knows the mix. The ask has to be derived from it.
+    """
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=400),
+                           strata=_fake_strata(built_cells=10,
+                                               undecided_cells=390),
+                           targets={"built": 10}, seed=1)
+    assert not result.shortfalls, result.reasons
+    assert len(result.entries) == 10
+
+
+def test_the_ask_is_bounded_however_rare_the_wanted_unit_is():
+    """Deriving the ask from the mix must not turn a needle-in-a-haystack unit
+    into an unbounded draw: one cell of built ground in a 400-cell footprint
+    would otherwise ask for 400x the target."""
+    from data.aerial.corpus.discover_pool import (
+        MAX_CELLS_PER_PASS, discover_pool)
+    import data.aerial.corpus.discover_pool as module
+
+    asked = []
+    real = module.candidate_cells
+    try:
+        module.candidate_cells = lambda f, c, seed, limit, **kw: (
+            asked.append(limit) or real(f, c, seed, limit, **kw))
+        discover_pool(plans=_one_block_plan(supply=400),
+                      strata=_fake_strata(built_cells=1, undecided_cells=399),
+                      targets={"built": 1}, seed=1,
+                      max_rounds=1)
+    finally:
+        module.candidate_cells = real
+    assert asked and max(asked) <= MAX_CELLS_PER_PASS
+
+
 def test_a_target_naming_something_that_is_not_a_quota_unit_is_refused():
     from data.aerial.corpus.discover_pool import discover_pool
     from data.aerial.corpus.plan_pool import NotAQuotaUnitError
