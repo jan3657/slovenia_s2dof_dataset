@@ -522,6 +522,88 @@ def test_entropy_repair_reports_not_exhausted_when_it_reaches_the_target():
     assert res.transition_fraction >= 0.30
 
 
+# ── the ten-family label vs the six quota units ─────────────────────────────
+def _shifted(p, *, dlon):
+    """One `pool` moved east, so two pools can share a block without their
+    identical grids colliding under the 2 km separation cap."""
+    cands, cover, scene = p
+    return ([replace(c, centroid_lonlat=(c.centroid_lonlat[0] + dlon,
+                                         c.centroid_lonlat[1])) for c in cands],
+            cover, scene)
+
+
+def test_the_built_quota_is_filled_by_the_five_built_families():
+    """Spec D1 collapsed the quota to six units, but no crop is ever LABELLED
+    `built` - the ten-family RemoteCLIP label says `suburban` or `industrial`.
+    Grouping the pool by the raw label leaves the `built` cell, 36% of the
+    corpus, matching zero crops and reporting a 100% deficit with no error
+    raised. That is the silent starvation this mapping exists to close."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+
+    cands, cover, scene = merge(
+        pool(6, block="naip", family="suburban"),
+        _shifted(pool(6, block="naip", family="industrial"), dlon=1.0))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "built"): 8}),
+                   family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE)
+    cell = res.cells[0]
+    assert cell.eligible == 12, "both built families belong to the built cell"
+    assert cell.filled == 8
+    assert cell.deficit == 0
+    assert len(res.by_cell[("naip", "built")]) == 8
+    picked = res.by_cell[("naip", "built")]
+    assert any("suburban" in cid for cid in picked)
+    assert any("industrial" in cid for cid in picked)
+
+
+def test_every_scene_family_maps_to_a_quota_unit():
+    """Asserted over the family table itself, so a new scene family cannot be
+    added to the YAML without this test noticing it has no quota unit."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES, QUOTA_UNIT_OF
+
+    assert set(QUOTA_UNIT_OF) == set(load_family_table().family_ids)
+    assert set(QUOTA_UNIT_OF.values()) == set(QUOTA_FAMILY_SHARES)
+    assert {f for f, u in QUOTA_UNIT_OF.items() if u == "built"} == {
+        "suburban", "dense_urban", "industrial", "transport", "construction"}
+    for same in ("agriculture", "forest", "rural_village", "water", "mountain"):
+        assert QUOTA_UNIT_OF[same] == same
+
+
+def test_an_unmapped_scene_family_raises_and_names_itself():
+    """Silently dropping the crop into a bucket, or discarding it, is how a
+    100% deficit gets reported as an ordinary shortfall."""
+    from data.aerial.corpus.plan_pool import (
+        QUOTA_FAMILY_SHARES, UnknownSceneFamilyError, quota_unit_of,
+    )
+
+    cands, cover, scene = pool(3, block="naip", family="agriculture")
+    scene[cands[0].crop_id] = Sc(primary_family="orbital_habitat")
+    with pytest.raises(UnknownSceneFamilyError, match="orbital_habitat"):
+        allocate(cands, cover=cover, scene=scene,
+                 quotas=quotas({("naip", "agriculture"): 2}),
+                 family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE)
+    with pytest.raises(UnknownSceneFamilyError, match="orbital_habitat"):
+        quota_unit_of("orbital_habitat")
+
+
+def test_a_disputed_crop_is_still_excluded_before_grouping():
+    """`family_disputed` carries `primary_family=None` and is excluded by
+    `eligibility` BEFORE grouping, so it needs no mapping entry. If that order
+    ever changed, the unmapped-family guard would raise on the None instead of
+    the crop being quietly excluded - which is what this asserts."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES, QUOTA_UNIT_OF
+
+    assert "family_disputed" not in QUOTA_UNIT_OF
+    cands, cover, scene = pool(4, block="naip", family="suburban")
+    scene[cands[0].crop_id] = Sc(primary_family=None, disputed=True)
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("naip", "built"): 3}),
+                   family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE)
+    assert res.excluded[cands[0].crop_id] == "family_disputed"
+    assert len(res.selected) == 3
+    assert cands[0].crop_id not in res.selected
+
+
 def test_entropy_repair_budget_is_deterministic():
     """Same inputs and same budget must give the same corpus - a bounded
     search that varied run to run would break reproducibility, the property
