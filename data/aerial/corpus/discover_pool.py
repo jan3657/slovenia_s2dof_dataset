@@ -70,24 +70,58 @@ Four of the five caps rest on identity this stage genuinely has:
     so in `reasons`.
 
 The fifth, `source_tile`, is NOT enforced, and is declared rather than
-silently skipped. National discovery works from footprints, not from item
-indexes; which real tile carries a given crop is a per-route question answered
-at fetch time, and several routes (WMS, WMTS) have no tile index at all. The
-tile minted here is the crop's own cell, so every entry carries a tile id no
-other entry shares and a cap of 4 crops per tile could not bind if it were
-applied - it would report a guarantee it never made. So it is left out of
-`cap_binds` entirely (an entry sitting at 0 reads as "enforced, never bound")
-and named in `DiscoveryResult.deferred_caps`, with its reason in
-`DEFERRED_CAP_REASONS`. `test_the_source_tile_cap_is_declared_deferred_...`
-proves the "could not bind" claim rather than asserting it.
+silently skipped. Where no `tile_resolver` attaches real tiles the tile minted
+here is the crop's own cell, so every entry carries a tile id no other entry
+shares and a cap of 4 crops per tile could not bind if it were applied - it
+would report a guarantee it never made. Where a resolver DID attach real tiles
+several crops can share one and the cap could bind, but it is still not applied
+here: a cap that binds for some products and cannot bind for others is not one
+guarantee. So it is left out of `cap_binds` entirely (an entry sitting at 0
+reads as "enforced, never bound") and named in `DiscoveryResult.deferred_caps`,
+with its reason in `DEFERRED_CAP_REASONS`.
+`test_the_source_tile_cap_is_declared_deferred_...` proves the "could not bind"
+claim for the unresolved path rather than asserting it.
 
 A caller that ships this pool must still pass it through `allocate`, which
 enforces the source-tile cap and the 2 km separation over crops that by then
 carry real tiles. That is a wiring requirement for the ingest path, and it is
 recorded here rather than half-done.
 
-No network, no clock. `cover_refiner` is a callable so the one part that would
-reach out - a WorldCover read - is injected, and every test passes a fake.
+FROM DRAWN GROUND TO A FETCHABLE CROP: `tile_resolver`
+------------------------------------------------------
+A cell drawn from a footprint knows where it is and nothing about who
+publishes it. On a rendered route that is enough - a WMS/WMTS request is built
+from the bbox - but on an item-index route (STAC, WFS) there is no asset to
+open, and Task 8 measured the consequence live: 2 of 2 fetched on rendered
+routes, 0 of 36 on the four STAC products. Spec D3 always said footprints come
+from each route's own index; `tile_resolver` is where that index is finally
+consulted.
+
+Three properties make it usable at national scale:
+
+  * BATCHED, NEVER PER CELL. The resolver is handed a whole pass's cells at
+    once and answers by position. 39,209 cells at one query each would be tens
+    of thousands of requests against public national catalogues, which this
+    project's politeness posture forbids; `resolution_buckets` groups cells
+    into regions so the request count scales with the ground the pool touches
+    rather than with the pool's size.
+  * A CELL IT CANNOT ANSWER FOR IS DROPPED WITH A COUNTED REASON. Never kept
+    as an entry pointing at a catalogue endpoint, which is what made 72% of
+    the pool unfetchable while looking healthy. The counts are per product in
+    `DiscoveryResult.resolution`, per quota unit in `reasons`, and per drop
+    reason in `refusals`.
+  * FETCHABILITY IS A NUMBER. `DiscoveryResult.fetchable` counts entries that
+    have something for `fetch_crop` to open, rather than predicting per route
+    that item routes do not.
+
+The draw is therefore two-phase per pass: classify and QUEUE the cells worth
+an entry, then resolve the queue in one batch and mint what came back. Nothing
+is minted inside the classification loop, because that is what would force one
+query per cell.
+
+No network, no clock. `cover_refiner` and `tile_resolver` are both callables so
+the two parts that would reach out - a WorldCover read and a catalogue query -
+are injected, and every test passes a fake.
 """
 from __future__ import annotations
 
@@ -102,13 +136,15 @@ from rasterio.warp import transform_bounds
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
+from data.aerial.acquisition import merge_acquisition
 from data.aerial.corpus.attribution import (
     AdminRegionResolver, AdminRegionUnresolvedError, admin_region_for,
     provider_for, survey_id_for,
 )
 from data.aerial.corpus.footprint_index import CellRef, candidate_cells
 from data.aerial.corpus.lattice import (
-    CROP_SIZE_M, cell_centre, crop_id, spatial_cell_id_for, split_block_id_for,
+    CROP_SIZE_M, MAX_TILES_PER_CROP, cell_centre, cell_for_point,
+    crop_cells_covered, crop_id, spatial_cell_id_for, split_block_id_for,
 )
 from data.aerial.corpus.plan_pool import (
     DEFAULT_POOL_CAPS, PILOT_BLOCK_SHARES, POOL_CAP_NAMES, PoolCapLedger,
@@ -161,13 +197,16 @@ MAX_CELLS_PER_PASS = 200_000
 #: sentence to print beside it.
 DEFERRED_CAP_REASONS: Mapping[str, str] = {
     "source_tile": (
-        "source_tile: national discovery draws from footprints, not from item "
-        "indexes - which real tile carries a crop is a per-route question "
-        "answered at fetch time, and WMS/WMTS routes have no tile index at "
-        "all. The tile recorded here is the crop's own cell, so every entry "
-        "carries a tile id no other entry shares and a cap of "
+        "source_tile: what a crop's source tile is depends on the route. "
+        "WMS/WMTS routes have no tile index at all, and an item-index route "
+        "drawn without a `tile_resolver` records the crop's own cell, so "
+        "every entry carries a tile id no other entry shares and a cap of "
         f"{DEFAULT_POOL_CAPS.source_tile_max} crops per tile could not bind. "
-        "It is enforced downstream, by `allocate`, over real tiles."),
+        "Where a resolver DID attach real tiles several crops can share one "
+        "and the cap could bind, but a cap that binds for some products and "
+        "cannot bind for others is not one guarantee, so it is deferred for "
+        "the whole stage. It is enforced downstream, by `allocate`, over the "
+        "pool's real tiles."),
 }
 
 #: What discovery enforces, and what it defers. Kept as a pair so a reader
@@ -181,6 +220,51 @@ DISCOVERY_ENFORCED_CAPS: tuple[str, ...] = tuple(
 #: nothing new ends the block immediately, so this is the outer bound, not the
 #: usual cost.
 MAX_DRAW_ROUNDS = 4
+
+#: Ground one resolution query covers, in the product's own CRS. A whole number
+#: of crop cells (20 x 1024 m), so every crop cell lies inside exactly one
+#: bucket and a bbox query for the bucket necessarily returns every item that
+#: touches any cell in it - the property `resolution_buckets` rests on.
+#:
+#: It is the request/response trade: bigger buckets mean fewer queries and more
+#: items per query. At 20 km a 1 km-item product (swisstopo) answers ~400 items
+#: per bucket, four pages of a 100-item STAC page - so a bucket holding twenty
+#: drawn cells costs four requests rather than twenty.
+RESOLUTION_BUCKET_M = 20 * CROP_SIZE_M
+
+#: Why a drawn cell left the pool at resolution. Machine-readable, because
+#: "how many cells did this product lose and to what" is the number Task 8 had
+#: to measure by fetching, and because a drop with no counted reason is the
+#: silent starvation this plan has already closed three times.
+RESOLUTION_DROP_REASONS: Mapping[str, str] = {
+    "no_covering_item": (
+        "no_covering_item: the route's own index returned no item, or no set "
+        "of adjacent items, that covers this whole crop cell. The ground is "
+        "inside the product's declared footprint but is not in its catalogue - "
+        "a survey gap, or a footprint drawn from admin boundaries that is "
+        "wider than the imagery."),
+    "tile_crs_mismatch": (
+        "tile_crs_mismatch: the index answered with item(s) whose CRS is not "
+        "the CRS the crop lattice is laid in, and `fetch` windows a crop out "
+        "of its tile by raw bbox arithmetic in one CRS (design D1, nothing "
+        "reprojects). Pairing them would ship a crop that cannot be read. A "
+        "product flown per UTM zone needs one plan per zone, not one national "
+        "plan in a CRS none of its items use."),
+    "too_many_source_tiles": (
+        f"too_many_source_tiles: the cell is covered, but by more than "
+        f"{MAX_TILES_PER_CROP} items. It is refused whole rather than "
+        f"assembled from part of its tiles, which would ship a crop with a "
+        f"hole in it."),
+    "index_truncated": (
+        "index_truncated: the query for this cell's region came back at its "
+        "own item limit, so the answer is incomplete and 'no covering item' "
+        "cannot be told from 'not looked far enough'. Counted separately "
+        "rather than folded into no_covering_item, which would read as a "
+        "survey gap that is not there."),
+    "index_error": (
+        "index_error: the route's index could not be queried for this cell's "
+        "region at all. Not a statement about the ground."),
+}
 
 
 class DiscoveryError(ValueError):
@@ -268,6 +352,58 @@ class Redistribution:
 
 
 @dataclass(frozen=True)
+class CellResolution:
+    """What one route's index had to say about one drawn cell.
+
+    `tiles` are the real source tiles covering it, LARGEST CONTRIBUTOR FIRST -
+    the order `PoolEntry.tile`/`extra_tiles` is defined in, so a crop cell
+    mosaicked from several 1 km items names the tile that supplies most of it.
+    Empty means the cell could not be resolved, and `reason` says which of
+    `RESOLUTION_DROP_REASONS` it was; a resolver that returns an empty tuple
+    with no reason is refused rather than counted as an anonymous drop.
+    """
+    tiles: tuple[SourceTile, ...] = ()
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class ProductResolution:
+    """How one product's drawn cells fared against its own index.
+
+    The number requirement 4 asks for: not a per-product prediction that item
+    routes are unfetchable, but a count of cells offered, resolved and dropped,
+    with the drops broken down by reason.
+
+    `offered`, `resolved` and `admitted` are three different numbers and
+    collapsing any two would hide a whole failure mode: a resolved cell can
+    still be turned away by the §7.2 caps or by an unresolvable admin region,
+    so `admitted` is what reached the pool and `resolved` is what the index
+    could answer for.
+
+    `fetchable` counts the ADMITTED entries that have something to open: every
+    entry on a rendered route (the request is built from the bbox), and on an
+    item route exactly the ones carrying a real asset href.
+    """
+    key: str
+    route_rendered: bool
+    offered: int
+    resolved: int
+    dropped: int
+    admitted: int
+    fetchable: int
+    dropped_by_reason: Mapping[str, int]
+    reason: str = ""
+
+    @property
+    def kept_unfetchable(self) -> int:
+        """Entries in the pool with nothing to fetch. Non-zero only when no
+        resolver was supplied at all for an item-index route: the pre-Task-11
+        behaviour, which the offline tests rely on, now counted rather than
+        predicted."""
+        return self.admitted - self.fetchable
+
+
+@dataclass(frozen=True)
 class DiscoveryResult(PoolResult):
     """A `PoolResult`, plus the measurements the decision rested on.
 
@@ -293,6 +429,94 @@ class DiscoveryResult(PoolResult):
     #: neither an absent key nor a zero has to be guessed at. Reasons are in
     #: `DEFERRED_CAP_REASONS`.
     deferred_caps: tuple[str, ...] = ()
+    #: One record per product, drawn or not. Requirement 4: fetchability as a
+    #: measured count rather than a per-route prediction.
+    resolution: tuple[ProductResolution, ...] = ()
+
+    @property
+    def fetchable(self) -> int:
+        """Pool entries that have something for `fetch_crop` to open."""
+        return sum(r.fetchable for r in self.resolution)
+
+
+def resolution_buckets(refs: Sequence[CellRef], *,
+                       bucket_m: float = RESOLUTION_BUCKET_M,
+                       ) -> tuple[tuple[tuple[float, float, float, float],
+                                        tuple[int, ...]], ...]:
+    """Group cells into query windows: `(bucket bbox, indices into refs)`.
+
+    THIS IS WHAT MAKES RESOLUTION BATCHED. 39,209 cells at one catalogue query
+    each is tens of thousands of requests against public national services,
+    which this project's politeness posture forbids. A bucket is a square of
+    `bucket_m` ground in the product's own CRS, so one query answers for every
+    drawn cell inside it and the request count scales with the ground the pool
+    touches, not with the pool's size.
+
+    Buckets are snapped by `lattice.cell_for_point` at `bucket_m`, and
+    `bucket_m` is a whole number of crop cells, so every crop cell lies inside
+    exactly ONE bucket. That is the property the matching rests on: an item
+    covering any part of a cell in this bucket necessarily intersects the
+    bucket, so a bbox query for the bucket cannot miss it.
+
+    Returned in ascending bucket order, each with its cell indices in the order
+    they were drawn, so a resolution pass is deterministic.
+    """
+    if bucket_m <= 0:
+        raise DiscoveryError(f"bucket_m must be positive, got {bucket_m!r}")
+    grouped: dict[tuple[str, int, int], list[int]] = {}
+    for i, ref in enumerate(refs):
+        x, y = cell_centre(ref.cell())
+        cell = cell_for_point(ref.crs, x, y, bucket_m)
+        grouped.setdefault((ref.crs, cell.ix, cell.iy), []).append(i)
+    out = []
+    for (_, ix, iy), indices in sorted(grouped.items()):
+        out.append(((ix * bucket_m, iy * bucket_m,
+                     (ix + 1) * bucket_m, (iy + 1) * bucket_m),
+                    tuple(indices)))
+    return tuple(out)
+
+
+def match_cells_to_tiles(crs: str, refs: Sequence[CellRef],
+                         tiles: Sequence[SourceTile],
+                         ) -> tuple[CellResolution, ...]:
+    """Which of `tiles` covers each of `refs`, one answer per cell, in order.
+
+    The LOCAL half of batched resolution: one query returns a region's items
+    and this pairs them with the cells without touching the network again.
+
+    Coverage is `lattice.crop_cells_covered`, the same function `plan_pool`
+    builds its pool with, so a cell is covered here exactly when it would be
+    covered there: FULLY covered by the union of its tiles, from at most
+    `MAX_TILES_PER_CROP` of them, largest contributor first. Two enumeration
+    paths that disagreed about what "covered" means would ship two different
+    corpora from one design.
+
+    Tiles whose `tile_crs` is not `crs` are set aside before any geometry is
+    done - see `RESOLUTION_DROP_REASONS['tile_crs_mismatch']` - because their
+    bboxes are numbers in another frame and comparing them would pair a crop
+    with ground on the other side of the world.
+    """
+    usable = [t for t in tiles if t.tile_crs == crs]
+    covers, refused = crop_cells_covered(crs, [t.bbox for t in usable])
+    by_cell = {(c.cell.ix, c.cell.iy): tuple(usable[i] for i in c.tile_indices)
+               for c in covers}
+    over_cap = {(cell.ix, cell.iy) for cell, _ in refused}
+    # Only meaningful when the index answered at all: with no items back, the
+    # cell is simply uncovered and blaming the CRS would be a guess.
+    mismatched = len(tiles) > len(usable)
+
+    out: list[CellResolution] = []
+    for ref in refs:
+        found = by_cell.get((ref.col, ref.row))
+        if found:
+            out.append(CellResolution(tiles=found))
+        elif (ref.col, ref.row) in over_cap:
+            out.append(CellResolution(reason="too_many_source_tiles"))
+        elif mismatched:
+            out.append(CellResolution(reason="tile_crs_mismatch"))
+        else:
+            out.append(CellResolution(reason="no_covering_item"))
+    return tuple(out)
 
 
 def unit_ground_km2(counts: Mapping[str, int], unit: str) -> float:
@@ -499,11 +723,11 @@ def _unit_of(label: str | None) -> str | None:
 def _synthetic_tile(plan: DiscoveryPlan, ref: CellRef) -> SourceTile:
     """The crop's own ground as a source tile.
 
-    National discovery works from footprints, not from item indexes: which
-    real tile carries a given crop is a per-route question answered at fetch
-    time, and several routes (WMS, WMTS) have no tile index at all. So the
-    tile recorded here is the cell itself, exactly as
-    `smoke_build._synth_tiles` mints one per AOI for a rendered route.
+    For a route with no item index (WMS, WMTS) this is the whole answer: the
+    tile is the cell itself and the plan's endpoint is genuinely fetchable,
+    exactly as `smoke_build._synth_tiles` mints one per AOI. An item-index
+    route falls back to it only when no `tile_resolver` was supplied, and those
+    entries are counted `kept_unfetchable` rather than passed off as fetchable.
 
     The id deliberately contains no `_dddd` and no `xx_m_`: `attribution`'s
     NAIP and LINZ decoders read regions out of real tile ids by pattern, and a
@@ -518,33 +742,57 @@ def _synthetic_tile(plan: DiscoveryPlan, ref: CellRef) -> SourceTile:
         acquired_precision=plan.acquired_precision, href=plan.href)
 
 
-def _entry(plan: DiscoveryPlan, ref: CellRef, provider: str) -> PoolEntry:
+def _entry(plan: DiscoveryPlan, ref: CellRef, provider: str,
+           tiles: tuple[SourceTile, ...] | None = None) -> PoolEntry:
     """One `PoolEntry` for one drawn cell. Raises `AdminRegionUnresolvedError`
     exactly where `plan_pool._candidates_for_product` does, and for the same
-    reason: a country-level region would cap the whole block at 20%."""
+    reason: a country-level region would cap the whole block at 20%.
+
+    `tiles` are the RESOLVED source tiles covering the cell, largest
+    contributor first; `None` falls back to `_synthetic_tile`, which is the
+    cell's own ground and carries the plan's href - correct on a rendered
+    route, and unfetchable on an item-index one, which is why the caller
+    counts the two apart.
+
+    With real tiles the entry takes its identity from them exactly as
+    `plan_pool` does: the primary tile's id and href, the COARSEST contributing
+    gsd, and `merge_acquisition` over their dates. The per-tile date is the one
+    thing an index knows that a footprint never can, so a resolved crop stops
+    carrying the plan's declared window and starts carrying the flight's own
+    date - which also partitions the §7.2 survey cap by real survey year.
+    """
     cell = ref.cell()
     centroid = _centroid_lonlat(plan.crs, ref.bbox)
-    tile = _synthetic_tile(plan, ref)
-    admin_region = admin_region_for(plan.source_id, tile, centroid,
+    if tiles:
+        primary = tiles[0]
+        start, end, precision = merge_acquisition(
+            [(t.acquired_start, t.acquired_end, t.acquired_precision)
+             for t in tiles])
+        native_gsd_m = max(t.native_gsd_m for t in tiles)
+    else:
+        primary = _synthetic_tile(plan, ref)
+        tiles = (primary,)
+        start, end, precision = (plan.acquired_start, plan.acquired_end,
+                                 plan.acquired_precision)
+        native_gsd_m = plan.native_gsd_m
+    admin_region = admin_region_for(plan.source_id, primary, centroid,
                                     country=plan.country,
                                     boundaries=plan.boundaries)
     cx, cy = cell_centre(cell)
     return PoolEntry(
         crop_id=crop_id(plan.product_id, cell), source_id=plan.source_id,
         product_id=plan.product_id, route_id=plan.route_id,
-        tile_id=tile.tile_id, block=plan.block, provider=provider,
-        survey_id=survey_id_for(plan.product_id, admin_region,
-                                plan.acquired_start),
+        tile_id=primary.tile_id, block=plan.block, provider=provider,
+        survey_id=survey_id_for(plan.product_id, admin_region, start),
         admin_region=admin_region, crs=plan.crs, bbox=ref.bbox,
         centroid_lonlat=centroid,
         spatial_cell_id=spatial_cell_id_for(plan.crs, cx, cy),
         split_block_id=split_block_id_for(plan.crs, cx, cy),
-        native_gsd_m=plan.native_gsd_m, delivered_gsd_m=plan.delivered_gsd_m,
-        acquired_start=plan.acquired_start, acquired_end=plan.acquired_end,
-        acquired_precision=plan.acquired_precision,
+        native_gsd_m=native_gsd_m, delivered_gsd_m=plan.delivered_gsd_m,
+        acquired_start=start, acquired_end=end, acquired_precision=precision,
         licence_ref=plan.licence_ref, route_rendered=plan.route_rendered,
         geometry=plan.geometry, declared_bands=tuple(plan.declared_bands),
-        href=plan.href, tile=tile)
+        href=primary.href, tile=primary, extra_tiles=tuple(tiles[1:]))
 
 
 def _centroid_lonlat(crs: str,
@@ -583,7 +831,10 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                   seed: int,
                   cover_refiner: Callable[[Sequence[CellRef]],
                                           Sequence[str | None]] | None = None,
-                  *, caps: PoolCaps = DEFAULT_POOL_CAPS,
+                  *, tile_resolver: Callable[
+                      [DiscoveryPlan, Sequence[CellRef]],
+                      Sequence[CellResolution]] | None = None,
+                  caps: PoolCaps = DEFAULT_POOL_CAPS,
                   block_shares: Mapping[str, float] | None = None,
                   candidates_per_crop: int = CANDIDATES_PER_CROP,
                   max_cells_per_pass: int = MAX_CELLS_PER_PASS,
@@ -605,6 +856,22 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
     needs the CRS, a block can hold products in several CRSs (NAIP alone spans
     UTM zones), and a bare bbox in that setting is ambiguous. `CellRef` already
     carries both, so nothing has to be paired up by position.
+
+    `tile_resolver` turns drawn ground into fetchable ground. It is handed a
+    plan and the cells drawn from it - a BATCH, never one cell - and returns
+    one `CellResolution` per cell, in order: the real source tiles covering it,
+    or empty with a reason from `RESOLUTION_DROP_REASONS`. A cell it cannot
+    resolve is DROPPED and counted, never kept as an entry with nothing to
+    fetch. In production it wraps each route's own discovery driver; it is a
+    callable so that no test here reaches a national catalogue.
+
+    Rendered routes (WMS/WMTS) are never offered to it: they have no item index
+    and need none, because the request is built from the crop's bbox.
+
+    `tile_resolver=None` keeps the pre-Task-11 behaviour - every cell gets the
+    plan's href on a synthetic tile - but no longer silently: those entries are
+    counted in `ProductResolution.kept_unfetchable` and contribute nothing to
+    `DiscoveryResult.fetchable`.
 
     `caps` are the §7.2 anti-dominance caps. Four of the five are enforced as
     the draw proceeds and counted in `cap_binds`; `source_tile` is declared in
@@ -659,6 +926,10 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
     blocks_out: list[BlockCensus] = []
     shortfall: dict[str, int] = {}
     reasons: dict[str, str] = {}
+    # One ledger per product, created for every plan up front so a product that
+    # drew nothing is still in the report as a zero rather than as an absence.
+    ledgers = {plan.key: _ResolutionLedger(plan, tile_resolver is not None)
+               for plan in plans}
 
     for block in sorted(by_block):
         group = by_block[block]
@@ -666,6 +937,10 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
         filled = {unit: 0 for unit in final[block]}
         seen: set[str] = set()
         unresolved: dict[str, int] = {}
+        # Cells this block lost at resolution, per unit and reason, so a unit
+        # short because its ground is not in the catalogue is not reported as
+        # a unit short because the draw was unlucky.
+        dropped_units: dict[str, dict[str, int]] = {}
         # cap rejections for THIS block, per unit, so a unit short because a
         # cap bound is not reported as a unit short because the draw was
         # unlucky - which is the advice `_reason` would otherwise give.
@@ -687,6 +962,20 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     seed=_draw_seed(seed, block, plan.key, str(rnd)),
                     limit=limit)
 
+                # PHASE 1 - decide which drawn cells are worth an entry, and
+                # mint none of them. Queueing first is what lets the whole pass
+                # be resolved against the route's index in one query per
+                # region: minting inside this loop would force one query per
+                # cell, which is tens of thousands of requests against a public
+                # national catalogue.
+                #
+                # `planned` stands in for `remaining` while queueing, so the
+                # pass never queues more cells of a unit than the block still
+                # wants and no resolution is bought for crops there is no room
+                # for.
+                pending: list[tuple[CellRef, str]] = []
+                planned: dict[str, int] = {}
+
                 undecided: list[CellRef] = []
                 for ref in drawn:
                     if crop_id(plan.product_id, ref.cell()) in seen:
@@ -695,41 +984,50 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     if unit is None:
                         undecided.append(ref)
                         continue
-                    if remaining.get(unit, 0) <= 0:
+                    if _wanted(remaining, planned, unit) <= 0:
                         continue
-                    _accept(plan, ref, provider, unit, entries, seen,
-                            remaining, filled, unresolved, ledger, blocked)
+                    planned[unit] = planned.get(unit, 0) + 1
+                    pending.append((ref, unit))
 
-                if cover_refiner is None or not undecided:
-                    continue
-                # Refined in chunks the size of what is still wanted, so a
-                # WorldCover read is only ever paid for a cell that could still
-                # fill something. The chunk shrinks as units fill and the list
-                # shrinks every pass, so this terminates.
-                while undecided:
-                    need = sum(remaining.get(u, 0) for u in REFINABLE_UNITS
-                               if remaining.get(u, 0) > 0)
-                    if need <= 0:
-                        break
-                    batch, undecided = undecided[:need], undecided[need:]
-                    labels = list(cover_refiner(tuple(batch)))
-                    if len(labels) != len(batch):
-                        raise DiscoveryError(
-                            f"cover_refiner was handed {len(batch)} cells and "
-                            f"returned {len(labels)} labels; the answers are "
-                            f"matched to the cells by position, so a short or "
-                            f"long list would label the wrong ground")
-                    progressed = False
-                    for ref, label in zip(batch, labels):
-                        unit = _unit_of(label)
-                        if unit is None or remaining.get(unit, 0) <= 0:
-                            continue
-                        if _accept(plan, ref, provider, unit, entries, seen,
-                                   remaining, filled, unresolved, ledger,
-                                   blocked):
+                if cover_refiner is not None and undecided:
+                    # Refined in chunks the size of what is still wanted, so a
+                    # WorldCover read is only ever paid for a cell that could
+                    # still fill something. The chunk shrinks as units fill and
+                    # the list shrinks every pass, so this terminates.
+                    while undecided:
+                        need = sum(max(0, _wanted(remaining, planned, u))
+                                   for u in REFINABLE_UNITS)
+                        if need <= 0:
+                            break
+                        batch, undecided = undecided[:need], undecided[need:]
+                        labels = list(cover_refiner(tuple(batch)))
+                        if len(labels) != len(batch):
+                            raise DiscoveryError(
+                                f"cover_refiner was handed {len(batch)} cells "
+                                f"and returned {len(labels)} labels; the "
+                                f"answers are matched to the cells by "
+                                f"position, so a short or long list would "
+                                f"label the wrong ground")
+                        progressed = False
+                        for ref, label in zip(batch, labels):
+                            unit = _unit_of(label)
+                            if unit is None or _wanted(remaining, planned,
+                                                       unit) <= 0:
+                                continue
+                            planned[unit] = planned.get(unit, 0) + 1
+                            pending.append((ref, unit))
                             progressed = True
-                    if not progressed:
-                        break
+                        if not progressed:
+                            break
+
+                # PHASE 2 - one resolution query per region, then accept.
+                _resolve_and_accept(plan, pending, provider,
+                                    tile_resolver=tile_resolver,
+                                    res=ledgers[plan.key], entries=entries,
+                                    seen=seen, remaining=remaining,
+                                    filled=filled, unresolved=unresolved,
+                                    ledger=ledger, blocked=blocked,
+                                    dropped_units=dropped_units)
             if len(entries) == before:
                 # A pass that accepted nothing new has run out of ground it can
                 # use; another pass over the same footprint with another seed
@@ -760,7 +1058,8 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                                    final[block][unit], filled[unit],
                                    moved_to.get(unit, {}),
                                    cover_refiner is not None,
-                                   blocked.get(unit, {}))
+                                   blocked.get(unit, {}),
+                                   dropped_units.get(unit, {}))
         blocks_out.append(BlockCensus(
             block=block, counts=dict(counts[block]), supply=dict(supply[block]),
             target=dict(target[block]),
@@ -768,21 +1067,174 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     for u in target[block]},
             final=dict(final[block])))
 
+    # Every drop, once per product, in the same list the admin-region refusals
+    # go in - a cell that left the pool at resolution must be as visible as one
+    # that left it for a missing region.
+    for key in sorted(ledgers):
+        refusals.extend(ledgers[key].refusals())
+
     return DiscoveryResult(
         entries=tuple(entries), refusals=tuple(refusals),
         cap_binds=dict(ledger.binds), shortfalls=shortfall,
         blocks=tuple(blocks_out), redistribution=redistributed, reasons=reasons,
         built_threshold=BUILT_FRACTION_THRESHOLD,
-        deferred_caps=tuple(ledger.deferred))
+        deferred_caps=tuple(ledger.deferred),
+        resolution=tuple(ledgers[key].record() for key in sorted(ledgers)))
+
+
+def _wanted(remaining: Mapping[str, int], planned: Mapping[str, int],
+            unit: str) -> int:
+    """How many more cells of `unit` this pass may queue.
+
+    `remaining` less what has already been queued but not yet minted. Without
+    the second term the queue would hold the whole pass's draw for one unit and
+    resolution would be bought for crops there is no room for.
+    """
+    return remaining.get(unit, 0) - planned.get(unit, 0)
+
+
+class _ResolutionLedger:
+    """One product's resolution counts, accumulated as the draw runs.
+
+    A class rather than five parallel dicts because these numbers only mean
+    anything together: `offered`, `resolved`, `dropped` and `admitted` are four
+    different things and the report has to be able to show all four.
+    """
+
+    def __init__(self, plan: DiscoveryPlan, resolver_supplied: bool) -> None:
+        self.key = plan.key
+        self.source_id = plan.source_id
+        self.product_id = plan.product_id
+        self.route_rendered = plan.route_rendered
+        self.resolver_supplied = resolver_supplied
+        self.offered = 0
+        self.resolved = 0
+        self.admitted = 0
+        self.fetchable = 0
+        self.dropped: dict[str, int] = {}
+
+    @property
+    def uses_index(self) -> bool:
+        """True when this product's cells go through a route index at all."""
+        return not self.route_rendered and self.resolver_supplied
+
+    def drop(self, reason: str) -> None:
+        self.dropped[reason] = self.dropped.get(reason, 0) + 1
+
+    def reason(self) -> str:
+        if self.route_rendered:
+            return ("rendered: this route has no item index and needs none - a "
+                    "WMS/WMTS request is built from the crop's own bbox, so "
+                    "every entry is fetchable from the plan's endpoint.")
+        if not self.resolver_supplied:
+            return ("no_tile_resolver: this is an item-index route and no "
+                    "resolver was supplied, so its entries carry the plan's "
+                    "endpoint on a synthetic tile and there is no asset for "
+                    "`fetch_crop` to open. They are counted in "
+                    "`kept_unfetchable` rather than dropped, because nothing "
+                    "was asked of the index and 'not looked' is not 'not "
+                    "there'.")
+        return ""
+
+    def refusals(self) -> list[PoolRefusal]:
+        return [PoolRefusal(
+            self.source_id, self.product_id,
+            f"{RESOLUTION_DROP_REASONS.get(reason, reason)} {count} drawn "
+            f"cell(s) of {self.offered} offered were dropped for this.")
+            for reason, count in sorted(self.dropped.items())]
+
+    def record(self) -> ProductResolution:
+        return ProductResolution(
+            key=self.key, route_rendered=self.route_rendered,
+            offered=self.offered, resolved=self.resolved,
+            dropped=sum(self.dropped.values()), admitted=self.admitted,
+            fetchable=self.fetchable, dropped_by_reason=dict(self.dropped),
+            reason=self.reason())
+
+
+def _resolve_and_accept(plan: DiscoveryPlan,
+                        pending: Sequence[tuple[CellRef, str]], provider: str,
+                        *, tile_resolver, res: _ResolutionLedger,
+                        entries: list, seen: set, remaining: dict,
+                        filled: dict, unresolved: dict, ledger: PoolCapLedger,
+                        blocked: dict, dropped_units: dict) -> None:
+    """Resolve one pass's queued cells in a batch, then mint what resolved.
+
+    The ONE place a drawn cell becomes a fetchable crop. Rendered routes skip
+    the index entirely; item-index routes with no resolver keep the old
+    synthetic tile and are counted unfetchable; everything else is offered to
+    the resolver as a batch and a cell it cannot answer for is dropped with its
+    reason recorded against both the product and the quota unit it would have
+    filled.
+    """
+    if not pending:
+        return
+    refs = tuple(ref for ref, _ in pending)
+    res.offered += len(refs)
+    answers = None
+    if res.uses_index:
+        answers = list(tile_resolver(plan, refs))
+        if len(answers) != len(refs):
+            raise DiscoveryError(
+                f"tile_resolver was handed {len(refs)} cell(s) for {plan.key} "
+                f"and returned {len(answers)} answer(s); the answers are "
+                f"matched to the cells by position, so a short or long list "
+                f"would attach one cell's asset to another cell's ground")
+
+    for i, (ref, unit) in enumerate(pending):
+        tiles: tuple[SourceTile, ...] | None = None
+        if answers is not None:
+            answer = answers[i]
+            if not answer.tiles:
+                reason = answer.reason
+                if not reason:
+                    raise DiscoveryError(
+                        f"tile_resolver returned no tiles and no reason for a "
+                        f"cell of {plan.key}; an unexplained drop is exactly "
+                        f"the silent starvation this stage exists to prevent. "
+                        f"Reasons are {sorted(RESOLUTION_DROP_REASONS)}.")
+                res.drop(reason)
+                dropped_units.setdefault(unit, {})
+                dropped_units[unit][reason] = (
+                    dropped_units[unit].get(reason, 0) + 1)
+                # Marked seen for the same reason a cap-blocked cell is: the
+                # index's answer about this ground will not change inside one
+                # run, and re-offering it next pass would spend another query
+                # to be told the same thing.
+                seen.add(crop_id(plan.product_id, ref.cell()))
+                continue
+            for tile in answer.tiles:
+                if tile.tile_crs != plan.crs:
+                    raise DiscoveryError(
+                        f"tile_resolver returned tile {tile.tile_id!r} in "
+                        f"{tile.tile_crs} for a crop cut in {plan.crs}; "
+                        f"`fetch` windows a crop out of its tile by raw bbox "
+                        f"arithmetic in one CRS, so this would pair a crop "
+                        f"with ground somewhere else entirely")
+            res.resolved += 1
+            tiles = answer.tiles
+        elif plan.route_rendered:
+            res.resolved += 1
+        if _accept(plan, ref, provider, unit, tiles, entries, seen, remaining,
+                   filled, unresolved, ledger, blocked):
+            res.admitted += 1
+            if plan.route_rendered or tiles:
+                res.fetchable += 1
 
 
 def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
+            tiles: tuple[SourceTile, ...] | None,
             entries: list, seen: set, remaining: dict, filled: dict,
             unresolved: dict, ledger: PoolCapLedger,
             blocked: dict) -> bool:
     """Mint the entry, or count why it could not be minted. True if accepted."""
+    if remaining.get(unit, 0) <= 0:
+        # Filled by an earlier cell of this same pass. `planned` normally makes
+        # this unreachable; it is here because minting a crop for a unit with
+        # no room left would silently overrun the quota.
+        return False
     try:
-        entry = _entry(plan, ref, provider)
+        entry = _entry(plan, ref, provider, tiles)
     except AdminRegionUnresolvedError:
         unresolved[plan.key] = unresolved.get(plan.key, 0) + 1
         # Marked seen so the next pass does not re-resolve the same cell and
@@ -813,7 +1265,8 @@ def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
 
 def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
             got: int, moved: Mapping[str, int], had_refiner: bool,
-            blocked: Mapping[str, int]) -> str:
+            blocked: Mapping[str, int],
+            dropped: Mapping[str, int] | None = None) -> str:
     """Why one unit came up short, in the terms the decision was made in.
 
     A cap that turned crops away is APPENDED to the ground-based reason rather
@@ -824,8 +1277,24 @@ def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
     would spend a national footprint's worth of draws on a limit that is not
     going to move.
     """
-    return _ground_reason(block, unit, asked, supply_n, attempted, got, moved,
-                          had_refiner, blocked) + _cap_note(unit, blocked)
+    return (_ground_reason(block, unit, asked, supply_n, attempted, got, moved,
+                           had_refiner, blocked)
+            + _cap_note(unit, blocked)
+            + _resolution_note(unit, dropped or {}))
+
+
+def _resolution_note(unit: str, dropped: Mapping[str, int]) -> str:
+    """Cells this unit lost at resolution, appended for the same reason
+    `_cap_note` is: without it a unit whose ground is simply not in its route's
+    catalogue reads as an unlucky draw, and the advice below is to spend more
+    draws looking for imagery that does not exist."""
+    if not dropped:
+        return ""
+    named = ", ".join(f"{reason} ({n})" for reason, n in sorted(dropped.items()))
+    return (f" A further {sum(dropped.values())} {unit!r} cell(s) were drawn "
+            f"and then dropped at resolution: {named}. Those cells are ground "
+            f"the census counted and the route's own index could not serve, "
+            f"so no draw budget will recover them.")
 
 
 def _cap_note(unit: str, blocked: Mapping[str, int]) -> str:
