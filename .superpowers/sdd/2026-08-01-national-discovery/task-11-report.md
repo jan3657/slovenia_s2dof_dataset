@@ -197,7 +197,63 @@ finding, and the drop counter surfaced it in the first live run.
 
 ## 4. The fetchable fraction, before and after
 
-FILL_BEFORE_AFTER
+A national pool over **all eight products**, real footprints, real strata, real
+catalogues, one seed (11), drawn twice: once with `tile_resolver=None` (the
+pre-Task-11 behaviour, exactly) and once resolved. Discovery only - nothing is
+fetched. Run at a 1,000-crop target so the answer is a measurement rather than
+an overnight job; the FRACTION does not depend on the pool's size.
+
+```
+=== BEFORE (no resolution, pre-Task-11 behaviour) === 19 s
+entries=952 fetchable=51 (5.4% of pool)
+  ch_swisstopo/swissimage_dop10      rendered=False offered=  190 resolved=    0 dropped=    0 admitted=  170 fetchable=    0 {}
+  de_niedersachsen/dop20             rendered=False offered=  286 resolved=    0 dropped=    0 admitted=  255 fetchable=    0 {}
+  es_pnoa/pnoa_ma                    rendered=True  offered=   31 resolved=   31 dropped=    0 admitted=   31 fetchable=   31 {}
+  it_fvg/trueorto_1720               rendered=True  offered=   20 resolved=   20 dropped=    0 admitted=   20 fetchable=   20 {}
+  nl_pdok/ortho25                    rendered=True  offered=    0 resolved=    0 dropped=    0 admitted=    0 fetchable=    0 {}
+  nz_linz/nz_imagery                 rendered=False offered=  143 resolved=    0 dropped=    0 admitted=  143 fetchable=    0 {}
+  si_dof/dof050                      rendered=False offered=    0 resolved=    0 dropped=    0 admitted=    0 fetchable=    0 {}
+  us_naip/naip_pc                    rendered=False offered=  333 resolved=    0 dropped=    0 admitted=  333 fetchable=    0 {}
+
+=== AFTER (resolved against each route's own index) === 561 s
+entries=476 fetchable=476 (100.0% of pool)
+  ch_swisstopo/swissimage_dop10      rendered=False offered=  196 resolved=  151 dropped=   45 admitted=  151 fetchable=  151 {'too_many_source_tiles': 41, 'no_covering_item': 3, 'index_truncated': 1}
+  de_niedersachsen/dop20             rendered=False offered=  286 resolved=   63 dropped=  223 admitted=   63 fetchable=   63 {'too_many_source_tiles': 219, 'index_truncated': 2, 'no_covering_item': 2}
+  es_pnoa/pnoa_ma                    rendered=True  offered=  223 resolved=  223 dropped=    0 admitted=  223 fetchable=  223 {}
+  it_fvg/trueorto_1720               rendered=True  offered=   39 resolved=   39 dropped=    0 admitted=   39 fetchable=   39 {}
+  nl_pdok/ortho25                    rendered=True  offered=    0 resolved=    0 dropped=    0 admitted=    0 fetchable=    0 {}
+  nz_linz/nz_imagery                 rendered=False offered=  143 resolved=    0 dropped=  143 admitted=    0 fetchable=    0 {'index_unavailable': 143}
+  si_dof/dof050                      rendered=False offered=    1 resolved=    0 dropped=    1 admitted=    0 fetchable=    0 {'index_error': 1}
+  us_naip/naip_pc                    rendered=False offered=  333 resolved=    0 dropped=  333 admitted=    0 fetchable=    0 {'tile_crs_mismatch': 333}
+  queries=178 over 178 bucket(s) for 959 cell(s)
+    ch_swisstopo/swissimage_dop10      queries=   73 cells=  196 resolved=  151
+    de_niedersachsen/dop20             queries=  104 cells=  286 resolved=   63
+    nz_linz/nz_imagery                 queries=    0 cells=  143 resolved=    0
+    si_dof/dof050                      queries=    1 cells=    1 resolved=    0
+    us_naip/naip_pc                    queries=    0 cells=    1 resolved=    0
+```
+
+**5.4% -> 100.0% of the pool fetchable.** The pool is half the size, and that
+is the point: every entry that left it was one that could not have been
+fetched, and each one is counted with a reason instead of discovered by a
+`RasterioIOError` in an overnight run.
+
+Two things to read carefully:
+
+* **The BEFORE fraction here is 5.4%, not Task 8's 28.1%**, and both are real.
+  Task 8 measured the full 39,209-entry pool; this is a 952-entry pool on one
+  seed, where the item-index products are drawn first in each block and soak up
+  the quota before the rendered ones are reached (`es_pnoa` gets 31 cells
+  before, 223 after). The comparison that is apples-to-apples is *this* pair -
+  same seed, same footprints, same census, resolution the only difference.
+* **`us_naip` and `nz_linz` cost 0 queries** and lose all 476 of their cells,
+  by declaration rather than by discovery - see the two findings below. That is
+  50% of the block shares. `si_dof` shows `index_error: 1` here; that was the
+  GURS `count` bug, found by this very counter and fixed in `c015285`.
+
+The whole national resolution cost **178 driver queries for 959 cells** -
+0.19 queries per cell, and bounded above by the buckets its footprints hold
+whatever the pool's size.
 
 ---
 
