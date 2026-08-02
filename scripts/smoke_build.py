@@ -853,6 +853,138 @@ def _stalled(stats: dict, state: dict, stall_limit: int) -> None:
         state["stopped"] = True
 
 
+# --- resolving a drawn cell against its route's own index -------------------
+#
+# `discover_pool` draws ground; this turns ground into something fetchable. It
+# is here rather than in `corpus.discover_pool` for the same reason
+# `worldcover_refiner` is: it is the one part that reaches the network, and the
+# sampler stays a pure function with the reaching-out injected. The pure halves
+# it leans on - `resolution_buckets` and `match_cells_to_tiles` - live in the
+# corpus module where they can be tested without a wiring layer.
+#
+# The driver is each product's OWN discovery driver, taken from the same
+# `SourcePlan` the AOI path uses, so the probe modules stay the one place a
+# route's endpoint, collection and asset key are written down. There is no
+# second STAC client here.
+
+#: Items one query may return before its answer is treated as truncated.
+#: Generous on purpose: a bucket is 20 km of ground and the densest release-
+#: ready index (swisstopo, 1 km items) puts ~400 items in one, so hitting this
+#: means the bucket is unexpectedly dense and "no covering item" cannot be told
+#: from "did not look far enough" - which is reported, not guessed at.
+RESOLUTION_QUERY_LIMIT = 1000
+
+#: Routes whose index cannot answer "which item covers this cell" at a price
+#: this pilot can pay. Keyed as `SourcePlan.key`; the value is the measurement
+#: that justifies it and is printed beside every drop it causes.
+#:
+#: A route named here loses its cells - they are dropped and counted, not
+#: pooled with nothing to fetch. That is the honest outcome of the two
+#: alternatives being worse: keeping them is the 0-of-36 Task 8 measured, and
+#: walking the catalogue is the request count in the note.
+UNRESOLVABLE_INDEX_ROUTES: dict[str, str] = {}
+
+
+def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
+                         drivers: dict | None = None,
+                         bucket_m: float | None = None,
+                         query_limit: int = RESOLUTION_QUERY_LIMIT,
+                         unresolvable: dict | None = None):
+    """A `tile_resolver` for `discover_pool`: one index query per region.
+
+    ONE QUERY PER BUCKET, NOT PER CELL. `resolution_buckets` groups a pass's
+    cells into 20 km squares of the product's own CRS and this issues one
+    `driver.search` per bucket, then matches the answer to every cell inside it
+    locally. 39,209 cells at one query each would be tens of thousands of
+    requests against public national catalogues; the count this achieves is in
+    `report['tile_resolve']`, per product, so it is measured rather than
+    claimed.
+
+    `drivers` is injectable so no test builds a live driver, matching
+    `worldcover_refiner`'s `read_window`.
+    """
+    from data.aerial.corpus.discover_pool import (
+        RESOLUTION_BUCKET_M, CellResolution, match_cells_to_tiles,
+        resolution_buckets,
+    )
+    from rasterio.warp import transform_bounds
+
+    bucket_m = RESOLUTION_BUCKET_M if bucket_m is None else bucket_m
+    unresolvable = (UNRESOLVABLE_INDEX_ROUTES if unresolvable is None
+                    else dict(unresolvable))
+    by_key = {p.key: p for p in plans}
+    built: dict[str, object] = dict(drivers or {})
+    stats: dict = {"queries": 0, "buckets": 0, "cells": 0, "resolved": 0,
+                   "bucket_m": bucket_m, "query_limit": query_limit,
+                   "unresolvable": dict(unresolvable), "per_product": {}}
+    report["tile_resolve"] = stats
+
+    def driver_for(key: str):
+        if key not in built:
+            harness = by_key.get(key)
+            if harness is None or harness.discovery is None:
+                # Silence here would be a product resolving nothing for a
+                # wiring reason and reporting it as absent imagery.
+                raise NationalPlanError(
+                    f"product {key!r} is on an item-index route but the "
+                    f"harness plan supplies no discovery driver for it, so a "
+                    f"drawn cell cannot be matched to an asset. Every "
+                    f"non-rendered route needs its `SourcePlan.discovery`.")
+            built[key] = harness.discovery()
+        return built[key]
+
+    def resolve(plan, refs):
+        per = stats["per_product"].setdefault(
+            plan.key, {"queries": 0, "cells": 0, "resolved": 0, "dropped": {}})
+        per["cells"] += len(refs)
+        stats["cells"] += len(refs)
+
+        def dropped(reason: str, n: int = 1) -> None:
+            per["dropped"][reason] = per["dropped"].get(reason, 0) + n
+
+        note = unresolvable.get(plan.key)
+        if note:
+            per["note"] = note
+            dropped("index_unavailable", len(refs))
+            return [CellResolution(reason="index_unavailable")] * len(refs)
+
+        driver = driver_for(plan.key)
+        harness = by_key.get(plan.key)
+        vintage = getattr(harness, "vintage", None)
+        out: list = [None] * len(refs)
+        for bbox, indices in resolution_buckets(refs, bucket_m=bucket_m):
+            stats["buckets"] += 1
+            aoi = tuple(transform_bounds(plan.crs, "EPSG:4326", *bbox))
+            stats["queries"] += 1
+            per["queries"] += 1
+            try:
+                tiles = driver.search(aoi, vintage=vintage, limit=query_limit)
+            except Exception as exc:                              # noqa: BLE001
+                per.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
+                for i in indices:
+                    out[i] = CellResolution(reason="index_error")
+                    dropped("index_error")
+                continue
+            # An answer at the limit is incomplete, and a cell it did not cover
+            # must not be reported as ground the survey never flew.
+            truncated = len(tiles) >= query_limit
+            answers = match_cells_to_tiles(plan.crs, [refs[i] for i in indices],
+                                           tiles)
+            for i, answer in zip(indices, answers):
+                if not answer.tiles and truncated and \
+                        answer.reason == "no_covering_item":
+                    answer = CellResolution(reason="index_truncated")
+                out[i] = answer
+                if answer.tiles:
+                    per["resolved"] += 1
+                    stats["resolved"] += 1
+                else:
+                    dropped(answer.reason)
+        return out
+
+    return resolve
+
+
 def national_discovery_report(result, plans: Sequence, *, targets,
                               seconds: float) -> dict:
     """What the discovery decided, and what it decided it from.
@@ -863,7 +995,9 @@ def national_discovery_report(result, plans: Sequence, *, targets,
     numbers tell them apart. They do not survive the pool codec - `read_pool`
     returns a plain `PoolResult` - so this report is where they live.
     """
-    from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
+    from data.aerial.corpus.discover_pool import (
+        DEFERRED_CAP_REASONS, RESOLUTION_DROP_REASONS,
+    )
 
     return {
         "mode": "national",
@@ -885,6 +1019,24 @@ def national_discovery_report(result, plans: Sequence, *, targets,
                       "fetchable_from_plan_href": bool(p.route_rendered),
                       "coverage_note": NATIONAL_COVERAGE[p.key].note}
                      for p in plans],
+        # Requirement 4 of Task 11: fetchability as a MEASURED count rather
+        # than the per-route prediction `fetchable_from_plan_href` above, which
+        # is now only half the story - an item route resolved against its own
+        # index is fetchable from the ITEM's href, not the plan's.
+        "pool_fetchable": result.fetchable,
+        "resolution": [{"key": r.key, "route_rendered": r.route_rendered,
+                        "offered": r.offered, "resolved": r.resolved,
+                        "dropped": r.dropped, "admitted": r.admitted,
+                        "fetchable": r.fetchable,
+                        "kept_unfetchable": r.kept_unfetchable,
+                        "dropped_by_reason": dict(r.dropped_by_reason),
+                        "reason": r.reason}
+                       for r in result.resolution],
+        "resolution_drop_reasons": {
+            reason: RESOLUTION_DROP_REASONS[reason]
+            for reason in sorted({k for r in result.resolution
+                                  for k in r.dropped_by_reason})
+            if reason in RESOLUTION_DROP_REASONS},
         "blocks": [{"block": b.block, "counts": dict(b.counts),
                     "supply": dict(b.supply), "target": dict(b.target),
                     "capped": dict(b.capped), "final": dict(b.final)}
@@ -935,20 +1087,33 @@ def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
     # discovered, and a reader should not have to know that to find it.
     refine_report: dict = {}
     refiner = worldcover_refiner(refine_report) if args.cover_refine else None
+    # Always on, unlike the refiner: a pool drawn without it is a pool whose
+    # item-index products cannot be fetched at all, which is the 28.1% Task 8
+    # measured. The queries it costs are counted in the report.
+    resolve_report: dict = {}
+    resolver = driver_tile_resolver(plans, resolve_report)
     result = discover_pool(dplans, strata, targets=targets, seed=args.seed,
-                           cover_refiner=refiner)
+                           cover_refiner=refiner, tile_resolver=resolver)
     report["discovery"] = national_discovery_report(
         result, dplans, targets=targets, seconds=time.monotonic() - t0)
     # Present and null when the pass was skipped, never absent: an absent key
     # cannot be told from an older report that did not have the field.
     report["discovery"]["cover_refine"] = refine_report.get("cover_refine")
+    report["discovery"]["tile_resolve"] = resolve_report.get("tile_resolve")
     write_pool(result, out_root / POOL_FILENAME)
     for block in result.blocks:
         print(f"  census {block.block:16s} " + " ".join(
             f"{unit}={block.counts.get(unit, 0)}"
             for unit in sorted(block.counts)), flush=True)
     print(f"  pool {len(result.entries)} entries, "
+          f"{result.fetchable} fetchable, "
           f"{len(result.shortfalls)} unit(s) short", flush=True)
+    for res in result.resolution:
+        if res.dropped or res.kept_unfetchable:
+            print(f"  resolve {res.key:32s} {res.resolved}/{res.offered} "
+                  f"resolved, dropped {dict(sorted(res.dropped_by_reason.items()))}"
+                  + (f", kept unfetchable {res.kept_unfetchable}"
+                     if res.kept_unfetchable else ""), flush=True)
     return result
 
 

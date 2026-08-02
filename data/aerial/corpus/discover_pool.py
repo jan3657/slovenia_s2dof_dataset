@@ -264,6 +264,13 @@ RESOLUTION_DROP_REASONS: Mapping[str, str] = {
     "index_error": (
         "index_error: the route's index could not be queried for this cell's "
         "region at all. Not a statement about the ground."),
+    "index_unavailable": (
+        "index_unavailable: this route's catalogue cannot answer 'which item "
+        "covers this cell' at a cost this pilot can pay - a static STAC "
+        "catalogue with no spatial index costs one HTTP request per item "
+        "examined. The cells are dropped rather than pooled with nothing to "
+        "fetch, and rather than walked at that cost; the per-route note in "
+        "the discovery report gives the measured number."),
 }
 
 

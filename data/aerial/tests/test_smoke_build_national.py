@@ -287,3 +287,155 @@ def test_the_cover_refiner_maps_worldcover_onto_the_three_refinable_units():
     assert sb.refine_unit({"bare_sparse_vegetation": 0.9}) == "mountain"
     assert sb.refine_unit({"built_up": 0.7, "cropland": 0.3}) is None
     assert sb.refine_unit({"permanent_water": 1.0}) is None
+
+
+# --- resolving a drawn cell against its route's own index -------------------
+#
+# The driver is faked, never built: `driver_tile_resolver` takes `drivers=` for
+# the same reason `worldcover_refiner` takes `read_window=`. What IS real here
+# is the bucketing and the matching, which is where the request count lives.
+RESOLVE_CRS = "EPSG:2193"
+
+
+def _refs(*cells):
+    from data.aerial.corpus.footprint_index import CellRef
+    from data.aerial.corpus.lattice import CROP_SIZE_M, Cell, cell_bbox
+
+    return tuple(CellRef(crs=RESOLVE_CRS, col=ix, row=iy,
+                         bbox=cell_bbox(Cell(crs=RESOLVE_CRS,
+                                             size_m=CROP_SIZE_M, ix=ix, iy=iy)))
+                 for ix, iy in cells)
+
+
+def _items(*cells, crs=RESOLVE_CRS):
+    from data.aerial.corpus.lattice import CROP_SIZE_M, Cell, cell_bbox
+    from data.aerial.types import SourceTile
+
+    return [SourceTile(
+        source_id="nz_linz", product_id="nz_imagery", tile_id=f"i_{ix}_{iy}",
+        bbox=cell_bbox(Cell(crs=RESOLVE_CRS, size_m=CROP_SIZE_M, ix=ix, iy=iy)),
+        tile_crs=crs, native_gsd_m=0.3, acquired_start=None, acquired_end=None,
+        acquired_precision="range", href=f"https://items.invalid/{ix}_{iy}.tif")
+        for ix, iy in cells]
+
+
+class _FakeDriver:
+    """A catalogue that answers a bbox query from a fixed item list."""
+
+    def __init__(self, tiles, raises: Exception | None = None) -> None:
+        self.tiles = list(tiles)
+        self.raises = raises
+        self.calls: list = []
+
+    def search(self, aoi_wgs84, *, vintage=None, limit=50):
+        self.calls.append((tuple(aoi_wgs84), limit))
+        if self.raises is not None:
+            raise self.raises
+        return self.tiles[:limit]
+
+
+def _plan(**kw):
+    from data.aerial.corpus.discover_pool import DiscoveryPlan
+
+    base = dict(source_id="nz_linz", product_id="nz_imagery", route_id="cog",
+                block="southern", country="NZ", crs=RESOLVE_CRS,
+                footprint=box(174.7, -41.3, 174.8, -41.2),
+                licence_ref="CC-BY-4.0", geometry="orthophoto",
+                declared_bands=("R", "G", "B"), native_gsd_m=0.3,
+                delivered_gsd_m=0.3, route_rendered=False,
+                href="https://catalog.invalid")
+    base.update(kw)
+    return DiscoveryPlan(**base)
+
+
+def test_one_index_query_serves_every_cell_in_its_region():
+    """The request-count guard. Twenty cells inside one 20 km bucket must cost
+    ONE query, not twenty: 39,209 cells at one query each is tens of thousands
+    of requests against public national catalogues."""
+    cells = [(1000 + i, 2000) for i in range(20)]
+    driver = _FakeDriver(_items(*cells))
+    report: dict = {}
+    resolve = sb.driver_tile_resolver([], report, drivers={"nz_linz/nz_imagery": driver})
+
+    answers = resolve(_plan(), _refs(*cells))
+    assert len(driver.calls) == 1, (
+        f"{len(driver.calls)} queries for 20 cells in one region is per-cell "
+        f"querying")
+    assert all(a.tiles for a in answers)
+    assert report["tile_resolve"]["queries"] == 1
+    assert report["tile_resolve"]["resolved"] == 20
+
+
+def test_queries_scale_with_the_ground_touched_not_with_the_pool_size():
+    """Cells 20 km apart fall in different buckets and cost a query each; cells
+    beside each other share one. The bound is regions, not cells."""
+    near = [(1000, 2000), (1001, 2000), (1002, 2000)]
+    far = [(1000 + 40, 2000), (1000, 2000 + 40)]
+    driver = _FakeDriver(_items(*(near + far)))
+    resolve = sb.driver_tile_resolver([], {}, drivers={"nz_linz/nz_imagery": driver})
+
+    resolve(_plan(), _refs(*(near + far)))
+    assert len(driver.calls) == 3, (
+        f"three regions must cost three queries, got {len(driver.calls)}")
+
+
+def test_a_truncated_index_answer_is_not_reported_as_missing_ground():
+    """An answer at the query limit is incomplete. Calling the cells it did not
+    cover 'no covering item' would blame a survey gap that is not there."""
+    driver = _FakeDriver(_items((1000, 2000), (1001, 2000)))
+    resolve = sb.driver_tile_resolver([], {}, query_limit=2,
+                                      drivers={"nz_linz/nz_imagery": driver})
+
+    answers = resolve(_plan(), _refs((1000, 2000), (1005, 2000)))
+    assert answers[0].tiles
+    assert answers[1].reason == "index_truncated", answers[1]
+
+
+def test_an_index_that_cannot_be_queried_drops_its_cells_with_that_reason():
+    driver = _FakeDriver([], raises=RuntimeError("connection reset"))
+    report: dict = {}
+    resolve = sb.driver_tile_resolver([], report,
+                                      drivers={"nz_linz/nz_imagery": driver})
+
+    answers = resolve(_plan(), _refs((1000, 2000), (1001, 2000)))
+    assert [a.reason for a in answers] == ["index_error", "index_error"]
+    per = report["tile_resolve"]["per_product"]["nz_linz/nz_imagery"]
+    assert per["dropped"] == {"index_error": 2}
+    assert "connection reset" in per["errors"][0]
+
+
+def test_a_route_declared_unresolvable_is_never_queried():
+    """A catalogue with no spatial index would cost one request per item
+    examined. Its cells are dropped with the measurement that says so, not
+    walked at that price and not pooled with nothing to fetch."""
+    driver = _FakeDriver(_items((1000, 2000)))
+    report: dict = {}
+    resolve = sb.driver_tile_resolver(
+        [], report, drivers={"nz_linz/nz_imagery": driver},
+        unresolvable={"nz_linz/nz_imagery": "measured: 500 item GETs/bucket"})
+
+    answers = resolve(_plan(), _refs((1000, 2000), (1001, 2000)))
+    assert not driver.calls, "a route declared unresolvable must not be queried"
+    assert [a.reason for a in answers] == ["index_unavailable"] * 2
+    per = report["tile_resolve"]["per_product"]["nz_linz/nz_imagery"]
+    assert per["note"] == "measured: 500 item GETs/bucket"
+
+
+def test_the_discovery_report_carries_the_resolved_and_dropped_counts():
+    """Requirement 4: fetchability as a number in the report, per product,
+    beside the reason for every cell that did not make it."""
+    from data.aerial.corpus.discover_pool import ProductResolution
+
+    result = _result(resolution=(
+        ProductResolution(key="nz_linz/nz_imagery", route_rendered=False,
+                          offered=100, resolved=60, dropped=40, admitted=60,
+                          fetchable=60,
+                          dropped_by_reason={"no_covering_item": 40}),
+        ProductResolution(key="it_fvg/trueorto_1720", route_rendered=True,
+                          offered=20, resolved=20, dropped=0, admitted=20,
+                          fetchable=20, dropped_by_reason={}),))
+    report = sb.national_discovery_report(result, [], targets={}, seconds=0.0)
+
+    assert report["pool_fetchable"] == 80
+    assert report["resolution"][0]["dropped_by_reason"] == {"no_covering_item": 40}
+    assert "no_covering_item" in report["resolution_drop_reasons"]
