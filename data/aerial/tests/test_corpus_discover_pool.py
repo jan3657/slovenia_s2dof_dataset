@@ -35,6 +35,7 @@ from shapely.ops import transform as shapely_transform
 from affine import Affine
 
 from data.aerial.corpus.lattice import CROP_SIZE_M, cell_for_point
+from data.aerial.corpus.plan_pool import PoolCaps
 from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata
 
 NZ_CRS = "EPSG:2193"
@@ -46,6 +47,22 @@ ANCHOR_LON, ANCHOR_LAT = 174.77, -41.29
 _STRATA_CELL_M = 256.0
 _BUILT_CODE = QUOTA_FAMILIES.index("built")
 _UNDECIDED_CODE = -1
+
+# Caps put deliberately out of the way, for the tests about the CENSUS and the
+# draw rather than about caps - the same device `test_corpus_allocate.LOOSE`
+# uses, and for the same reason. The §7.2 share caps are fractions of the block
+# target; these fixtures use targets of 5-40 crops drawn from ONE product in
+# ONE admin region in ONE year, so under the real caps the survey cap binds at
+# int(0.15 * 20) == 3 and there is no census behaviour left to observe. Every
+# assertion in those tests is unchanged; only the caps they run under are now
+# stated instead of absent.
+#
+# The DEFAULT is not this, and is not allowed to become this:
+# `test_a_single_region_block_is_held_to_the_survey_cap_by_default` measures
+# the default path, and the cap tests below all use it.
+_LOOSE = PoolCaps(provider_fraction=10.0, survey_fraction=10.0,
+                  admin_region_fraction=10.0, source_tile_max=999,
+                  spatial_cell_max=999)
 
 
 # ── the ground ───────────────────────────────────────────────────────────────
@@ -213,7 +230,7 @@ def test_a_block_whose_supply_is_short_is_capped_not_spun_on(monkeypatch):
     calls = _record_draws(monkeypatch)
     result = discover_pool(plans=_one_block_plan(supply=10),
                            strata=_fake_strata(built_cells=10),
-                           targets={"built": 100}, seed=1)
+                           targets={"built": 100}, seed=1, caps=_LOOSE)
     assert result.shortfalls, "a short block must report, not silently succeed"
     assert len(result.entries) == 10
 
@@ -232,14 +249,14 @@ def test_sampling_is_deterministic_under_seed():
     from data.aerial.corpus.discover_pool import discover_pool
 
     a = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
-                      targets={"built": 20}, seed=3)
+                      targets={"built": 20}, seed=3, caps=_LOOSE)
     b = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
-                      targets={"built": 20}, seed=3)
+                      targets={"built": 20}, seed=3, caps=_LOOSE)
     assert [e.crop_id for e in a.entries] == [e.crop_id for e in b.entries]
     assert len(a.entries) == 20
 
     c = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
-                      targets={"built": 20}, seed=4)
+                      targets={"built": 20}, seed=4, caps=_LOOSE)
     assert [e.crop_id for e in c.entries] != [e.crop_id for e in a.entries], (
         "a different seed must draw different ground, or the seed is decorative")
 
@@ -256,7 +273,7 @@ def test_the_refiner_is_called_only_for_undecidable_cells():
     strata = _fake_strata(built_cells=5, undecided_cells=15)
     result = discover_pool(plans=_one_block_plan(supply=20), strata=strata,
                            targets={"built": 5, "agriculture": 5}, seed=1,
-                           cover_refiner=refiner)
+                           cover_refiner=refiner, caps=_LOOSE)
     assert 0 < len(seen) <= 15, "refiner must see undecidable cells only"
     for ref in seen:
         lon, lat = _centroid_lonlat(ref)
@@ -278,7 +295,7 @@ def test_the_measured_supply_replaces_the_target_it_could_not_meet():
 
     result = discover_pool(plans=_one_block_plan(supply=10),
                            strata=_fake_strata(built_cells=10),
-                           targets={"built": 100}, seed=1)
+                           targets={"built": 100}, seed=1, caps=_LOOSE)
     (block,) = result.blocks
     assert block.block == "southern"
     assert block.target["built"] == 100
@@ -299,7 +316,7 @@ def test_a_capped_blocks_deficit_moves_to_a_block_with_headroom():
     # 0.3 / naip 0.7, so 40 built splits 12 / 28. southern's ground holds 4, so
     # 8 crops are freed and naip - which has 60 - has to absorb them.
     result = discover_pool(plans=plans, strata=_fake_strata(60),
-                           targets={"built": 40}, seed=5)
+                           targets={"built": 40}, seed=5, caps=_LOOSE)
     by_block = {b.block: b for b in result.blocks}
     assert by_block["southern"].capped["built"] == 4
     assert by_block["southern"].final["built"] == 4
@@ -317,7 +334,7 @@ def test_undecided_ground_is_supply_only_for_the_units_the_rasters_cannot_decide
     result = discover_pool(plans=_one_block_plan(supply=20),
                            strata=_fake_strata(built_cells=0,
                                                undecided_cells=20),
-                           targets={"built": 5, "forest": 5}, seed=1,
+                           targets={"built": 5, "forest": 5}, seed=1, caps=_LOOSE,
                            cover_refiner=lambda cells: ["forest"] * len(cells))
     (block,) = result.blocks
     assert block.supply["built"] == 0, (
@@ -338,7 +355,8 @@ def test_without_a_refiner_the_refinable_units_are_reported_not_defaulted():
     result = discover_pool(plans=_one_block_plan(supply=20),
                            strata=_fake_strata(built_cells=5,
                                                undecided_cells=15),
-                           targets={"built": 5, "agriculture": 5}, seed=1)
+                           targets={"built": 5, "agriculture": 5}, seed=1,
+                           caps=_LOOSE)
     assert result.entries and len(result.entries) == 5
     assert set(result.shortfalls) == {"southern/agriculture"}
     assert "refin" in result.reasons["southern/agriculture"]
@@ -360,7 +378,7 @@ def test_a_unit_that_is_rare_in_the_footprint_is_still_filled():
     result = discover_pool(plans=_one_block_plan(supply=400),
                            strata=_fake_strata(built_cells=10,
                                                undecided_cells=390),
-                           targets={"built": 10}, seed=1)
+                           targets={"built": 10}, seed=1, caps=_LOOSE)
     assert not result.shortfalls, result.reasons
     assert len(result.entries) == 10
 
@@ -424,7 +442,7 @@ def test_crops_drawn_from_one_footprint_never_overlap():
 
     result = discover_pool(plans=_one_block_plan(supply=50),
                            strata=_fake_strata(50), targets={"built": 30},
-                           seed=11)
+                           seed=11, caps=_LOOSE)
     boxes = [e.bbox for e in result.entries]
     assert len(set(boxes)) == len(boxes)
     for i, a in enumerate(boxes):
@@ -467,6 +485,126 @@ def test_a_block_dominated_by_one_provider_is_capped_and_the_cap_is_named():
         f"{dict(counts)}")
     assert result.cap_binds.get("provider", 0) > 0, (
         f"the cap that bound must be named and counted: {dict(result.cap_binds)}")
+
+
+def test_the_capped_draw_is_still_deterministic_under_seed():
+    """Same seed, same footprints, same strata, same caps -> same pool. The
+    caps move which crops are taken, so this has to be re-earned: a cap
+    evaluated against a dict iterated in insertion order would drift."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    runs = [discover_pool(plans=_two_provider_plans(block="eu_rest"),
+                          strata=_fake_strata(built_cells=120),
+                          targets={"built": 20}, seed=7) for _ in range(2)]
+    assert ([e.crop_id for e in runs[0].entries]
+            == [e.crop_id for e in runs[1].entries])
+    assert dict(runs[0].cap_binds) == dict(runs[1].cap_binds)
+    assert runs[0].deferred_caps == runs[1].deferred_caps
+
+
+def test_the_provider_cap_is_not_applied_to_the_exempt_blocks():
+    """Parent §3 DEFINES `naip` and `southern` as single programmes, so a
+    provider cap makes them infeasible by construction. Asserted on the
+    behaviour of a run, not on the value of the frozenset: a cap applied to the
+    wrong block list would leave that constant untouched.
+    """
+    from collections import Counter
+
+    from data.aerial.corpus.discover_pool import discover_pool
+    from data.aerial.corpus.plan_pool import DEFAULT_POOL_CAPS
+
+    assert DEFAULT_POOL_CAPS.provider_exempt_blocks == frozenset(
+        {"naip", "southern"})
+
+    for block in ("naip", "southern"):
+        result = discover_pool(plans=_two_provider_plans(block=block),
+                               strata=_fake_strata(built_cells=120),
+                               targets={"built": 20}, seed=7)
+        counts = Counter(e.provider for e in result.entries)
+        assert len(result.entries) == 20
+        assert counts[_PROVIDER_A] == 20, (
+            f"{block} is exempt from the provider cap, so the first product "
+            f"drawn must be allowed the whole block: {dict(counts)}")
+        assert result.cap_binds["provider"] == 0, (
+            f"{block} must record no provider rejections: {dict(result.cap_binds)}")
+
+    for block in ("eu_rest", "si_neighbours"):
+        result = discover_pool(plans=_two_provider_plans(block=block),
+                               strata=_fake_strata(built_cells=120),
+                               targets={"built": 20}, seed=7)
+        counts = Counter(e.provider for e in result.entries)
+        assert counts[_PROVIDER_A] <= 10, (
+            f"{block} is NOT exempt and must be held to half: {dict(counts)}")
+        assert result.cap_binds["provider"] > 0
+
+
+def test_the_source_tile_cap_is_declared_deferred_not_silently_skipped():
+    """The one §7.2 cap this stage cannot evaluate, and the proof of why.
+
+    Discovery draws from ground, not from a tile index, so the tile on each
+    entry is the crop's own cell. The last assertion MEASURES that - every
+    entry carries a tile id no other entry shares - because that is what makes
+    a 4-crops-per-tile cap unable to bind. If it ever stopped being true the
+    deferral would be hiding a guarantee that could have been made, and this
+    test would say so instead of the deferral quietly outliving its reason.
+    """
+    from data.aerial.corpus.discover_pool import (
+        DEFERRED_CAP_REASONS, DISCOVERY_DEFERRED_CAPS, DISCOVERY_ENFORCED_CAPS,
+        discover_pool)
+    from data.aerial.corpus.plan_pool import DEFAULT_POOL_CAPS, POOL_CAP_NAMES
+
+    result = discover_pool(plans=_two_provider_plans(block="eu_rest"),
+                           strata=_fake_strata(built_cells=120),
+                           targets={"built": 20}, seed=7)
+
+    assert result.deferred_caps == DISCOVERY_DEFERRED_CAPS == ("source_tile",)
+    assert "source_tile" not in result.cap_binds, (
+        "a deferred cap must be ABSENT from cap_binds; a 0 there reads as "
+        "'enforced, never bound', which is the silence this is meant to break")
+    assert set(result.cap_binds) == set(DISCOVERY_ENFORCED_CAPS)
+    assert set(result.cap_binds) | set(result.deferred_caps) == set(POOL_CAP_NAMES), (
+        "every pool-stage §7.2 cap must be accounted for as either enforced "
+        "or declared deferred - never merely missing")
+    assert "source_tile" in DEFERRED_CAP_REASONS, "the deferral needs a reason"
+
+    tile_ids = [e.tile_id for e in result.entries]
+    assert len(tile_ids) > DEFAULT_POOL_CAPS.source_tile_max
+    assert len(set(tile_ids)) == len(tile_ids), (
+        "the deferral rests on one synthetic tile per crop; if crops shared "
+        "tiles the cap COULD bind and deferring it would hide a real guarantee")
+
+
+def test_a_single_region_block_by_default_is_held_to_the_survey_cap():
+    """The default caps are the design caps, measured on a run rather than read
+    off the dataclass. One product, one region, one year is exactly what the
+    survey cap (product x region x year, 15%) is written for, so a block of 20
+    stops at 3 - and reports the other 17 rather than shipping them.
+    """
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=50),
+                           strata=_fake_strata(built_cells=50),
+                           targets={"built": 20}, seed=3)
+    assert len(result.entries) == 3, (
+        f"int(0.15 * 20) == 3 is the whole survey a single-region block has; "
+        f"got {len(result.entries)} - the default caps are not the design caps")
+    assert result.cap_binds["survey"] > 0
+    assert result.shortfalls == {"southern/built": 17}, (
+        "the crops the cap refused are REPORTED short, never quietly dropped")
+
+
+def test_a_unit_held_short_by_a_cap_says_which_cap_in_its_reason():
+    """A cap-held unit must not be reported as an unlucky draw: `_reason`'s
+    draw branch tells the reader to raise the pass budget, which would spend a
+    national footprint's worth of draws against a limit that will not move."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=50),
+                           strata=_fake_strata(built_cells=50),
+                           targets={"built": 20}, seed=3)
+    reason = result.reasons["southern/built"]
+    assert "survey" in reason and "§7.2" in reason, reason
+    assert "caps:" in reason, reason
 
 
 def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():
