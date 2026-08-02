@@ -133,6 +133,23 @@ def test_a_continental_footprint_is_never_materialised():
     assert all(col0 <= c.col < col1 and row0 <= c.row < row1 for c in cells)
 
 
+def test_the_covering_range_never_excludes_ground_the_reference_projection_finds():
+    """A straight lon/lat edge is a curve once projected, and a four-corner box
+    projected corner-to-corner cuts that curve off - ground silently outside
+    the range can never be drawn. `rasterio.warp.transform_bounds` is this
+    codebase's reference reprojection (`dedup.py` pins itself to it); it
+    densifies 21 points to an edge, we densify finer, so our range may be wider
+    but must never be narrower."""
+    from rasterio.warp import transform_bounds
+
+    footprint = box(13.37, 45.42, 16.61, 46.88)          # Slovenia's bbox
+    col0, row0, col1, row1 = covering_index_range(footprint, "EPSG:3794")
+    xmin, ymin, xmax, ymax = transform_bounds("EPSG:4326", "EPSG:3794",
+                                              *footprint.bounds)
+    assert col0 * CROP_SIZE_M <= xmin and xmax <= col1 * CROP_SIZE_M
+    assert row0 * CROP_SIZE_M <= ymin and ymax <= row1 * CROP_SIZE_M
+
+
 def test_cellref_is_a_frozen_record_of_the_agreed_fields():
     ref = CellRef(crs="EPSG:3794", col=450, row=98,
                   bbox=cell_bbox(Cell(crs="EPSG:3794", size_m=CROP_SIZE_M,
