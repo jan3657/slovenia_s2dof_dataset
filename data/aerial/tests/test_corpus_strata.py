@@ -303,6 +303,21 @@ def test_census_counts_square_kilometres_per_family(tmp_path):
     assert sum(whole.values()) == 6
 
 
+def test_census_refuses_a_footprint_written_past_the_antimeridian(tmp_path):
+    """New Zealand is a Wave A source and the Chathams sit past 180.
+
+    Measured: box(179, -44, 181, -43) reprojects to x = -14 848 km .. +14 850
+    km - the whole world backwards - so counting it would be quietly wrong
+    rather than loudly wrong. The caller has to split it.
+    """
+    from data.aerial.corpus.strata import Strata, census
+
+    b, s = _pair(tmp_path, [[0]], [[13]])
+    st = Strata.load(b, s)
+    with pytest.raises(ValueError, match="antimeridian"):
+        census(st, box(179.0, -44.0, 181.0, -43.0))
+
+
 def test_census_only_counts_cells_inside_the_geometry(tmp_path):
     from data.aerial.corpus.strata import Strata, census
 

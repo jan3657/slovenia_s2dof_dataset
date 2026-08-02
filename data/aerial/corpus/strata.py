@@ -321,7 +321,20 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     Membership is by cell centre, not by overlap: a partial cell cannot be
     sampled as a fraction of a crop, and the centre is what the enumerator
     will use when it picks cells.
+
+    A footprint written across the antimeridian as longitudes past 180 is
+    REFUSED rather than counted: reprojected, `box(179, -44, 181, -43)` spans
+    x = -14 848 km .. +14 850 km, i.e. the whole world backwards, and the
+    count would be quietly wrong for the one source this happens to (NZ).
+    Split such a footprint into its two halves and add the censuses.
     """
+    minx, _, maxx, _ = geom_wgs84.bounds
+    if minx < -180.0 or maxx > 180.0:
+        raise ValueError(
+            f"census needs a WGS84 geometry inside [-180, 180]; this one spans "
+            f"longitude {minx} .. {maxx}, which reprojects to a band across the "
+            f"whole world rather than to the strip it means. Split it at the "
+            f"antimeridian and add the two censuses.")
     counts = dict.fromkeys(QUOTA_FAMILIES, 0.0)
     geom = _to_grid_crs_geometry(strata, geom_wgs84)
     window = _window_of(strata, geom)
