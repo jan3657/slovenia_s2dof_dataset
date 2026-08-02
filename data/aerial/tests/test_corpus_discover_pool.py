@@ -604,7 +604,10 @@ def test_a_unit_held_short_by_a_cap_says_which_cap_in_its_reason():
                            targets={"built": 20}, seed=3)
     reason = result.reasons["southern/built"]
     assert "survey" in reason and "§7.2" in reason, reason
-    assert "caps:" in reason, reason
+    assert reason.startswith("caps:"), reason
+    assert "raise `candidates_per_crop`" not in reason, (
+        f"the draw-budget advice must not survive next to a cap that will not "
+        f"move for it: {reason}")
 
 
 def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():

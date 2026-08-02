@@ -825,23 +825,22 @@ def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
     going to move.
     """
     return _ground_reason(block, unit, asked, supply_n, attempted, got, moved,
-                          had_refiner) + _cap_note(unit, blocked)
+                          had_refiner, blocked) + _cap_note(unit, blocked)
 
 
 def _cap_note(unit: str, blocked: Mapping[str, int]) -> str:
     if not blocked:
         return ""
     named = ", ".join(f"{cap} ({n})" for cap, n in sorted(blocked.items()))
-    return (f" caps: {sum(blocked.values())} further {unit!r} cell(s) were "
-            f"rejected by the §7.2 anti-dominance cap(s) {named}, not by a "
-            f"lack of ground. Raising the pass budget will not fill these; "
-            f"only more ground under a different provider, survey, region or "
-            f"10 km cell will.")
+    return (f" The §7.2 anti-dominance cap(s) {named} turned away "
+            f"{sum(blocked.values())} further {unit!r} cell(s). Raising the "
+            f"pass budget will not fill those; only more ground under a "
+            f"different provider, survey, region or 10 km cell will.")
 
 
 def _ground_reason(block: str, unit: str, asked: int, supply_n: int,
                    attempted: int, got: int, moved: Mapping[str, int],
-                   had_refiner: bool) -> str:
+                   had_refiner: bool, blocked: Mapping[str, int]) -> str:
     if supply_n < asked:
         where = (", ".join(f"{b} +{n}" for b, n in moved.items() if n)
                  or "nowhere with headroom")
@@ -860,6 +859,13 @@ def _ground_reason(block: str, unit: str, asked: int, supply_n: int,
                 f"a per-unit supply of {supply_n} can still be jointly "
                 f"infeasible, and the refiner labelled the drawn cells "
                 f"otherwise.")
+    if blocked:
+        # Without this branch the one below would advise raising the pass
+        # budget, and the cap note would then contradict it in the same
+        # sentence. The ground was reached; a cap sent it back.
+        return (f"caps: {got} of {asked} {unit!r} crop(s) filled from "
+                f"{attempted} attempted, against a censused {supply_n}. The "
+                f"ground is there and the draw reached it.")
     return (f"draw: {got} of {asked} {unit!r} crop(s) filled from {attempted} "
             f"attempted, though the census measured {supply_n}. The ground is "
             f"there and the draw did not reach it inside its pass budget - "
