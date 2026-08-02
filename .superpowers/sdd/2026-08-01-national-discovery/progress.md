@@ -91,3 +91,75 @@ CONTROLLER SPOT-CHECK of Task 4's central claim (independent of its own tests):
   20,000 cells from CONUS                -> 0.09 s
   Wall-clock is FLAT across a ~440x difference in covering-range size, which is
   the observable property proving the range is never materialised. Verified.
+Task 9: complete (commits 086a10f..71b0ea7, merged at 16b0068). Six commits, one
+  per TDD step, exactly as asked.
+  RED captured VERBATIM, which is the point of the task:
+    CellReport(family='built', target=8, filled=0, deficit=8, eligible=0, rejections=())
+  A 100% deficit on 36% of the corpus, reported as an ordinary shortfall with no
+  error raised. That is the bug, now permanently a test.
+  Load-bearing probe: reverting the grouping line fails 3 tests, one with
+  DID NOT RAISE - the guard demonstrably reaches its call site.
+  NO design collision: the ten-family label and the quota family are genuinely
+  two fields, so mapping loses nothing downstream.
+Task 9: SCOPE EXPANSION, disclosed and correct. Closing the bug exposed its
+  MIRROR - a ten-family quota cell against a unit-grouped pool starves
+  identically. So allocate now REFUSES a quota cell naming a scene family rather
+  than a unit, and two live call sites (scripts/smoke_build.py and the
+  test_corpus_package fixture) were switched to QUOTA_FAMILY_SHARES. Beyond the
+  brief's file list, but the right call: fixing one direction and leaving the
+  mirror open would have been worse than not fixing either.
+  VISIBLE OUTPUT CHANGE: smoke-report quota cell names are now the six units.
+Task 9: minor (deferred): family_shares is still unvalidated against the quota
+  cells - a mismatch raises a loud KeyError mid-reapportion rather than failing
+  silently, so it is acceptable, but it is not checked up front.
+Suite after T9 merge: 1423 passed.
+Task 2: complete (commits fc2574f..fa4690b, merged at 156576a), 20 new tests.
+  Deviation disclosed and correct: the brief's "18 MB + 146 MB" were COMPRESSED
+  sizes; decoded the pair is 3.9 GB, so load() classifies strip by strip and
+  keeps only int8 codes (650 MB). Briefed interfaces unchanged.
+Task 2: CONCERN 1 CONFIRMED BY THE CONTROLLER, and it was right. The agent
+  flagged it as unverifiable because the rasters are gitignored and absent from
+  its worktree; the controller has them. Measured on the real pair:
+    SMOD water cells (class 10):   365,190,496
+      where BUILT-S is NoData:     327,178,842   = 89.6%
+      where BUILT-S is valid:       38,011,654
+  The NoData-in-EITHER-raster rule defers 89.6% of water cells instead of
+  classifying them. Most of that is open ocean no footprint covers, so
+  corpus-level damage is smaller than the raw figure - but the RULE is wrong,
+  coastal and inland water inside real footprints is affected, and every deferred
+  cell becomes a WorldCover network read the design exists to avoid.
+  -> fix round 1 dispatched: rules 2 and 3 (rural_village, water) need only SMOD;
+     only rule 1 (built) needs BUILT-S. SMOD NoData still defers everything.
+  -> also asked for census to surface an "undecided" key: Task 3 needs it, and a
+     census that hides what it could not classify would OVERSTATE supply.
+Task 2: minor (accepted, no action): data/aerial/corpus/strata.py and Task 1's
+  strata/ directory share a name; CPython resolves it deterministically.
+Task 2: fix round 1/5 (commits cfd3448..74a81e5, merged). RED was
+  `assert None == 'water'` (4 failed, 17 passed) -> GREEN 21 passed.
+  Rule now: SMOD NoData defers everything; BUILT-S NoData defers ONLY rule 1.
+  The implementer's own framing of why this is not a D2 violation is worth
+  keeping: "a cell whose built-up surface cannot be MEASURED is a cell that
+  cannot be SHOWN to be built". The 365M/327M/89.6% measurement is now in the
+  family_codes docstring with "do not reintroduce the symmetry; it looks tidier
+  and is wrong in the common case."
+  census gained UNDECIDED_KEY, deliberately OUTSIDE QUOTA_FAMILIES so nothing
+  allocates to it by iterating families. Seven values now sum to every cell
+  centre inside the geometry (asserted).
+  Suite with fix: 1441 passed, 3 skipped.
+Task 2: complete (review folded into the controller's own measurement, which is
+  what drove the fix).
+Task 3: SCOPE REDUCED before dispatch - Task 2 already delivered census() with
+  the undecided key, so Task 3 is now shortfalls() plus the CROSS-CHECK of
+  census() against scripts/smod_census.py, the controller's reference that
+  produced the spec's numbers. Told explicitly: if they disagree, STOP and
+  report; do not force agreement. Reference built-fraction figures to reproduce:
+  si_neighbours 23,652 / eu_rest 16,542 / naip 167,471 / southern 2,153.
+  Also told the real rasters are gitignored and must be copied from the main
+  checkout (read-only) - the same trap that cost Task 5 of the previous plan a
+  fixture rebuild.
+Suite verified by controller at merged head ee6ea68: 1444 passed (main checkout;
+the worktree figure of 1441+3 skipped is the same total - the 3 boundary tests
+need a gitignored derived layer that exists here).
+Merged so far: T1 (8a35a6f), T6 (421580f), T4 (25c8818), T9 (16b0068),
+T2 + its fix (156576a, ee6ea68).
+Remaining: T3 (running), T5, T7, T8.
