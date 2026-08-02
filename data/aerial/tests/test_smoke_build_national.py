@@ -478,3 +478,299 @@ def test_the_discovery_report_carries_the_resolved_and_dropped_counts():
     assert report["pool_fetchable"] == 80
     assert report["resolution"][0]["dropped_by_reason"] == {"no_covering_item": 40}
     assert "no_covering_item" in report["resolution_drop_reasons"]
+
+
+# --- NAIP: one discovery plan per UTM zone (Task 12) -------------------------
+#
+# NAIP is 35% of the corpus by design share and resolved ZERO cells until this
+# section existed. The cause was never the catalogue: `us_naip/naip_pc` was
+# planned as ONE national footprint in EPSG:5070, and every NAIP item is
+# indexed in the UTM zone its state was flown in (EPSG:26910-26919 across
+# CONUS). `match_cells_to_tiles` sets aside every tile whose `tile_crs` is not
+# the crop lattice's CRS - it has to, because `fetch` windows a crop out of its
+# tile by raw bbox arithmetic in one CRS - so every NAIP cell was dropped
+# `tile_crs_mismatch`. The fix is one plan per zone, each with its own lattice,
+# its own slice of the footprint and its own catalogue query.
+#
+# Nothing here reaches the network: the driver is faked exactly as it is above,
+# and the strata is a synthetic all-built grid over a few km of Kansas.
+NAIP_ZONE_14, NAIP_ZONE_15 = 14, 15
+
+
+def test_a_longitude_belongs_to_exactly_one_utm_zone():
+    """The mapping from ground to zone, and its only home.
+
+    Bands are six degrees wide and HALF-OPEN in the east, so no longitude has
+    two zones and none has none. The meridian itself belongs to the zone it
+    opens - asserted, because a closed band is exactly how a boundary cell
+    would end up in two plans.
+    """
+    assert sb.utm_zone_for_lon(-96.0) == 15
+    assert sb.utm_zone_for_lon(-96.0000001) == 14
+    assert sb.utm_zone_for_lon(-95.9999999) == 15
+    assert sb.utm_zone_for_lon(-119.7871) == 11        # Fresno
+    assert sb.utm_zone_for_lon(-93.6250) == 15         # Des Moines
+    assert sb.utm_zone_for_lon(-70.2568) == 19         # Portland, Maine
+    assert sb.utm_zone_band(15) == (-96.0, -90.0)
+    for zone in range(1, 61):
+        west, east = sb.utm_zone_band(zone)
+        assert sb.utm_zone_for_lon(west) == zone
+        assert sb.utm_zone_for_lon(east - 1e-9) == zone
+
+
+def test_a_zone_crs_is_derived_from_the_zone_number_not_listed_twice():
+    """Requirement 2: the zone number IS the CRS, by arithmetic. A hand-kept
+    table of ten EPSG codes is a table that can drift from the band table
+    beside it."""
+    assert sb.utm_zone_epsg(15, sb.NAD83_UTM_EPSG_BASE) == "EPSG:26915"
+    assert sb.utm_zone_epsg(10, sb.NAD83_UTM_EPSG_BASE) == "EPSG:26910"
+
+
+def test_a_footprint_spanning_a_zone_boundary_splits_into_disjoint_clips():
+    """No duplicates and no gaps, as areas: the clips tile the footprint and
+    overlap in nothing but the meridian itself, which has no area."""
+    footprint = box(-96.4, 38.4, -95.6, 38.6)
+    clips = sb.zone_footprints(footprint, sb.NAD83_UTM_EPSG_BASE)
+
+    assert sorted(clips) == [NAIP_ZONE_14, NAIP_ZONE_15]
+    assert clips[NAIP_ZONE_14].union(clips[NAIP_ZONE_15]).area == \
+        pytest.approx(footprint.area, rel=1e-9), "the clips must lose no ground"
+    assert clips[NAIP_ZONE_14].intersection(clips[NAIP_ZONE_15]).area == 0.0, (
+        "two zones sharing ground would discover the same crop twice")
+
+
+def test_a_zone_with_no_ground_gets_no_plan():
+    """A footprint wholly inside one band must not mint an empty plan for its
+    neighbours: `candidate_cells` refuses an empty footprint outright."""
+    clips = sb.zone_footprints(box(-95.0, 38.0, -94.0, 39.0),
+                               sb.NAD83_UTM_EPSG_BASE)
+    assert list(clips) == [NAIP_ZONE_15]
+
+
+def test_every_cell_drawn_beside_a_zone_boundary_lands_in_exactly_one_zone():
+    """The case most likely to be wrong, measured on real drawn cells.
+
+    Each zone's clip is enumerated on that zone's OWN lattice, in that zone's
+    own CRS, and every accepted cell centre is transformed back to lon/lat and
+    handed to the one zone function. A cell drawn from the zone-14 plan whose
+    centre is east of the meridian would be a crop cut in the wrong frame and
+    paired with the wrong items; a cell no zone's draw can reach would be a
+    hole in the corpus along every zone boundary in the country.
+    """
+    from pyproj import Transformer
+
+    from data.aerial.corpus.footprint_index import candidate_cells
+    from data.aerial.corpus.lattice import cell_centre
+
+    footprint = box(-96.1, 38.4, -95.9, 38.6)      # 0.1 deg either side
+    clips = sb.zone_footprints(footprint, sb.NAD83_UTM_EPSG_BASE)
+    assert sorted(clips) == [NAIP_ZONE_14, NAIP_ZONE_15]
+
+    seen_ground: set[tuple[float, float]] = set()
+    per_zone: dict[int, int] = {}
+    for zone, clip in clips.items():
+        crs = sb.utm_zone_epsg(zone, sb.NAD83_UTM_EPSG_BASE)
+        cells = candidate_cells(clip, crs, seed=12, limit=200)
+        assert cells, f"zone {zone} drew nothing from ground it owns"
+        to_wgs = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+        per_zone[zone] = len(cells)
+        for ref in cells:
+            lon, lat = to_wgs.transform(*cell_centre(ref.cell()))
+            assert sb.utm_zone_for_lon(lon) == zone, (
+                f"a cell drawn on the zone {zone} lattice sits at lon {lon}, "
+                f"which is zone {sb.utm_zone_for_lon(lon)}")
+            key = (round(lon, 6), round(lat, 6))
+            assert key not in seen_ground, f"ground drawn twice, at {key}"
+            seen_ground.add(key)
+    assert min(per_zone.values()) > 0
+
+
+# --- the coverage table declares the split ----------------------------------
+def test_naip_is_covered_by_utm_zones_and_the_others_by_one_crs():
+    """Exactly one of the two ways of saying where a product's crops are cut.
+    A coverage carrying both would hold a CRS nothing reads, and a reader with
+    no way to tell which one won."""
+    for key, coverage in sb.NATIONAL_COVERAGE.items():
+        assert bool(coverage.crs) != bool(coverage.utm_zone_epsg_base), key
+    assert sb.NATIONAL_COVERAGE["us_naip/naip_pc"].utm_zone_epsg_base == \
+        sb.NAD83_UTM_EPSG_BASE
+
+
+def test_a_coverage_declaring_both_a_crs_and_a_zone_base_is_refused():
+    with pytest.raises(sb.NationalPlanError):
+        sb.NationalCoverage(crs="EPSG:5070", utm_zone_epsg_base=26900)
+    with pytest.raises(sb.NationalPlanError):
+        sb.NationalCoverage()
+
+
+def test_the_conterminous_states_are_planned_across_ten_zones():
+    """CONUS spans EPSG:26910..26919. Measured off the real coverage entry, so
+    a coverage change that quietly dropped a coast shows up here."""
+    conus = box(-124.8, 24.5, -66.9, 49.4)
+    grounds = sb.plan_grounds(sb.NATIONAL_COVERAGE["us_naip/naip_pc"], conus)
+    assert [crs for crs, _ in grounds] == [
+        f"EPSG:269{zone}" for zone in range(10, 20)]
+
+
+def test_a_single_crs_coverage_still_yields_exactly_one_ground():
+    """--national's other seven products must be planned exactly as they are
+    today; the split is NAIP's alone."""
+    grounds = sb.plan_grounds(sb.NATIONAL_COVERAGE["nl_pdok/ortho25"],
+                              box(4.0, 52.0, 5.0, 53.0))
+    assert [crs for crs, _ in grounds] == ["EPSG:28992"]
+
+
+# --- NAIP is no longer declared unresolvable --------------------------------
+def _refs_in(crs, *cells):
+    from data.aerial.corpus.footprint_index import CellRef
+    from data.aerial.corpus.lattice import CROP_SIZE_M, Cell, cell_bbox
+
+    return tuple(CellRef(crs=crs, col=ix, row=iy,
+                         bbox=cell_bbox(Cell(crs=crs, size_m=CROP_SIZE_M,
+                                             ix=ix, iy=iy)))
+                 for ix, iy in cells)
+
+
+def _naip_plan(zone: int, footprint, **kw):
+    from data.aerial.corpus.discover_pool import DiscoveryPlan
+
+    base = dict(source_id="us_naip", product_id="naip_pc", route_id="cog",
+                block="naip", country="US",
+                crs=sb.utm_zone_epsg(zone, sb.NAD83_UTM_EPSG_BASE),
+                footprint=footprint, licence_ref="PD", geometry="orthophoto",
+                declared_bands=("R", "G", "B", "NIR"), native_gsd_m=0.6,
+                delivered_gsd_m=0.6, route_rendered=False,
+                href="https://planetarycomputer.invalid/stac")
+    base.update(kw)
+    return DiscoveryPlan(**base)
+
+
+def _naip_items(plan, refs, *, state: str = "ks", zone: int = 15):
+    """One NAIP item per cell, in the plan's own CRS, with a real NAIP item id.
+
+    The id matters twice over: `attribution.ADMIN_DECODERS['us_naip']` reads
+    the state out of `^[a-z]{2}_m_`, and the §7.2 survey cap is keyed on what
+    that decode returns.
+    """
+    from datetime import date
+
+    from data.aerial.types import SourceTile
+
+    acquired = date(2023, 7, 15)
+    return [SourceTile(
+        source_id="us_naip", product_id="naip_pc",
+        tile_id=f"{state}_m_39095{i:02d}_ne_{zone}_060_20230715",
+        bbox=ref.bbox, tile_crs=plan.crs, native_gsd_m=0.6,
+        acquired_start=acquired, acquired_end=acquired,
+        acquired_precision="day", href=f"https://blob.invalid/{state}_{i}.tif")
+        for i, ref in enumerate(refs)]
+
+
+def test_naip_is_not_declared_unresolvable_and_its_cells_carry_hrefs():
+    """Requirement 1, at the resolver: the drop counter is what proves the
+    declaration is no longer needed, so it is read here rather than asserted
+    away."""
+    assert "us_naip/naip_pc" not in sb.UNRESOLVABLE_INDEX_ROUTES, (
+        "NAIP resolves once it is planned per UTM zone; the declaration that "
+        "it cannot is what this task removes")
+
+    plan = _naip_plan(15, box(-95.6, 38.4, -95.4, 38.6))
+    refs = _refs_in(plan.crs, (10000, 4200), (10001, 4200))
+    driver = _FakeDriver(_naip_items(plan, refs))
+    report: dict = {}
+    resolve = sb.driver_tile_resolver([], report,
+                                      drivers={"us_naip/naip_pc": driver})
+
+    answers = resolve(plan, refs)
+    assert all(a.tiles for a in answers), [a.reason for a in answers]
+    assert all(a.tiles[0].href.startswith("https://blob.invalid/")
+               for a in answers)
+    per = report["tile_resolve"]["per_product"]["us_naip/naip_pc"]
+    assert per["dropped"] == {}, per
+    assert per["resolved"] == 2
+
+
+def test_a_naip_cell_resolves_only_against_items_from_its_own_zone():
+    """The load-bearing half of the split. The SAME cells, resolved against a
+    catalogue answering in the neighbouring zone's CRS, go back to being
+    dropped `tile_crs_mismatch` - which is exactly what the single national
+    EPSG:5070 plan did to every NAIP cell in the country."""
+    plan = _naip_plan(15, box(-95.6, 38.4, -95.4, 38.6))
+    refs = _refs_in(plan.crs, (10000, 4200), (10001, 4200))
+    wrong_zone = _naip_items(_naip_plan(14, plan.footprint), refs, zone=14)
+    report: dict = {}
+    resolve = sb.driver_tile_resolver(
+        [], report, drivers={"us_naip/naip_pc": _FakeDriver(wrong_zone)})
+
+    answers = resolve(plan, refs)
+    assert [a.reason for a in answers] == ["tile_crs_mismatch"] * 2
+    per = report["tile_resolve"]["per_product"]["us_naip/naip_pc"]
+    assert per["dropped"] == {"tile_crs_mismatch": 2}
+
+
+# --- the §7.2 survey cap key is unchanged by the split ----------------------
+def _all_built_strata(footprint_wgs84, cell_m: float = 500.0):
+    """A `Strata` whose every cell over `footprint_wgs84` is `built`.
+
+    Genuine rather than duck-typed: `census` reads the arrays directly, and
+    the census is what every target in `discover_pool` is capped against.
+    """
+    import numpy as np
+    from affine import Affine
+    from pyproj import Transformer
+    from rasterio.crs import CRS
+
+    from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata
+
+    moll = "ESRI:54009"
+    to_moll = Transformer.from_crs("EPSG:4326", moll, always_xy=True)
+    w, s, e, n = footprint_wgs84.bounds
+    xs, ys = to_moll.transform([w, e, w, e], [s, s, n, n])
+    pad = 8_000.0
+    x0, y1 = min(xs) - pad, max(ys) + pad
+    width = int(np.ceil((max(xs) + pad - x0) / cell_m)) + 1
+    height = int(np.ceil((y1 - (min(ys) - pad)) / cell_m)) + 1
+    return Strata(
+        codes=np.full((height, width), QUOTA_FAMILIES.index("built"),
+                      dtype=np.int8),
+        transform=Affine(cell_m, 0.0, x0, 0.0, -cell_m, y1),
+        crs=CRS.from_string(moll))
+
+
+def test_the_survey_cap_key_is_unchanged_by_the_utm_zone_split():
+    """Requirement 3, proven on a state that straddles a zone boundary.
+
+    The §7.2 survey cap is (product x region x year) and for NAIP the region
+    decodes from the ITEM id, not from the plan. Kansas is flown in zones 14
+    and 15, so it is now drawn by two plans - and both halves must still count
+    as ONE survey. A split that reached the cap key would double this state's
+    ceiling silently, which is the anti-dominance guarantee gone.
+    """
+    from collections import Counter
+
+    from data.aerial.corpus.discover_pool import CellResolution, discover_pool
+
+    west = box(-96.10, 38.40, -96.02, 38.48)       # zone 14, Kansas
+    east = box(-95.98, 38.40, -95.90, 38.48)       # zone 15, Kansas
+    plans = [_naip_plan(14, west), _naip_plan(15, east)]
+    strata = _all_built_strata(box(-96.2, 38.3, -95.8, 38.6))
+
+    def resolver(plan, refs):
+        zone = int(plan.crs.split(":")[1]) - sb.NAD83_UTM_EPSG_BASE
+        return [CellResolution(tiles=(item,))
+                for item in _naip_items(plan, refs, state="ks", zone=zone)]
+
+    result = discover_pool(plans, strata, targets={"built": 24}, seed=12,
+                           tile_resolver=resolver)
+
+    assert result.entries, "the fixture must draw something to say anything"
+    assert {e.crs for e in result.entries} == {"EPSG:26914", "EPSG:26915"}, (
+        "both zone plans must contribute, or the cap key is untested")
+    assert {e.survey_id for e in result.entries} == {"naip_pc:US-ks:2023"}, (
+        f"one state in two zones is still one survey: "
+        f"{Counter(e.survey_id for e in result.entries)}")
+    assert {e.admin_region for e in result.entries} == {"US-ks"}
+    assert {e.product_id for e in result.entries} == {"naip_pc"}, (
+        "the split must not reach the product id: it keys the survey cap, the "
+        "crop id, the registry lookup and every downstream join")
+    assert result.fetchable == len(result.entries)
