@@ -1,0 +1,8 @@
+{
+  "archived_path": "data/aerial/sources/licences/eu_jrc_ghsl_ccby40@2026-08-02.txt",
+  "evidence_id": "ev_jrc_ghsl_ccby_01",
+  "quote": "Any copyright and/or sui generis right on the dataset is licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) licence [2]. Reuse is allowed provided appropriate credit is given and any changes are indicated.",
+  "retrieved_on": "2026-08-02",
+  "sha256": "f20723519a580fb35b3499870f0b1baea54f483195105416e547f0014f1610d2",
+  "url": "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_SMOD_GLOBE_R2023A/copyright.txt"
+}

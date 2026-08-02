@@ -56,12 +56,15 @@ def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):
     The set stays pinned exactly - a new stratification layer must be a
     deliberate edit here, not a silent addition. corpus Task 14 added the two
     admin boundary layers that turn a crop centroid into a sub-national
-    administrative region; neither is imagery either.
+    administrative region; national discovery Task 1 added the two GHSL
+    rasters every quota decision now rests on. None of the five is imagery:
+    at 1 km, GHSL is three orders of magnitude coarser than the 0.25-1.0 m
+    rule, which is precisely why it stratifies rather than ships.
     """
-    assert {s.id for s in registry.stratification_sources} == {
-        "esa_worldcover", "natural_earth_admin1", "de_bkg_vg250_kreise"}
-    for not_imagery in ("esa_worldcover", "natural_earth_admin1",
-                        "de_bkg_vg250_kreise"):
+    expected = {"esa_worldcover", "natural_earth_admin1", "de_bkg_vg250_kreise",
+                "jrc_ghs_built_s", "jrc_ghs_smod"}
+    assert {s.id for s in registry.stratification_sources} == expected
+    for not_imagery in sorted(expected):
         assert not_imagery not in {s.id for s in registry.sources}
 
 
