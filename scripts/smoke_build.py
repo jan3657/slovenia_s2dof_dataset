@@ -415,6 +415,521 @@ def _es_tiles(plan: SourcePlan) -> list[SourceTile]:
     return out
 
 
+# --- national discovery (--national) ----------------------------------------
+#
+# `build_plans()` above places its AOIs by hand, which is why the harness
+# ceilings at ~672 crops. `--national` replaces the boxes - and only the boxes -
+# with each product's real footprint, drawn against a censused quota by
+# `corpus.discover_pool`. It defaults OFF, so every existing invocation and
+# every existing test keeps the AOI path unchanged; the two paths meet at
+# `run_ingest`, which already takes either `tiles_by_product=` (AOI) or
+# `pool=` (national) and consults only one of them.
+#
+# WHERE A FOOTPRINT COMES FROM, AND WHY IT IS TWO LAYERS
+# ------------------------------------------------------
+# From the admin boundary layers `scripts/fetch_admin_boundaries.py` builds -
+# the same polygons the census in the design's §2 was measured over - unioned
+# per country. BOTH layers are read, always. `admin_ne10m.geojson` carries ZERO
+# German features (measured: SI 193, IT 110, ES 52, US 51, CH 26, NZ 23, NL 15,
+# AT 9, DE 0); Germany is in `admin_de_kreise.geojson`, 434 Kreise whose only
+# property is `unit`. A footprint assembled from Natural Earth alone hands
+# `de_niedersachsen/dop20` - one of the eight release-ready products - zero
+# candidate cells and reports no error, which is the same silent starvation
+# two earlier tasks closed elsewhere. So a declared country with no polygons is
+# REFUSED here rather than yielding an empty geometry.
+#
+# WHAT THIS DOES NOT KNOW (design D3, and it is not pretended otherwise)
+# ---------------------------------------------------------------------
+# D3 says footprints come from each route's own index. These come from admin
+# boundaries, which is coarser in one direction and cheaper by orders of
+# magnitude: it is a local read, so the census-only run takes seconds. The cost
+# is that a country outline is not an imagery footprint - LINZ does not cover
+# all of New Zealand, PNOA's vintages are uneven - so a drawn cell may land on
+# ground its product does not publish. That surfaces at fetch as an ordinary
+# read failure, never as bad data, and Task 8 measures the rate. Where the
+# shipped layers CAN express the real coverage, they do: see NATIONAL_COVERAGE.
+BOUNDARIES_ROOT = REPO_ROOT / "data/aerial/corpus/boundaries"
+
+#: National discovery has no per-tile date - the sheet index it would come from
+#: is exactly what this path does not consult - so every synthetic tile carries
+#: the coarsest precision the vocabulary offers and no date at all. That makes
+#: `survey_id_for` group a product's whole region into one "undated" survey,
+#: which binds the §7.2 survey cap EARLIER than the truth would, never later.
+NATIONAL_ACQUIRED_PRECISION = "range"
+
+
+class NationalPlanError(RuntimeError):
+    """A national plan that cannot be built from what is on disk.
+
+    Raised rather than skipped: every one of these means a product would be
+    discovered over the wrong ground, or over none, and a product silently
+    absent from the pool is the failure this whole path exists to prevent.
+    """
+
+
+@dataclass(frozen=True)
+class NationalCoverage:
+    """One product's ground, named in the vocabulary the boundary layers use.
+
+    `crs` is the product's own projected CRS - the CRS its crops are cut in,
+    because nothing reprojects (design D1).
+
+    The three filters are NAMES, never boxes. That is the whole point: a name
+    can be checked against the layer and a typo raises, whereas a box is
+    unfalsifiable and is what `build_plans` already does. `include_units` and
+    `unit_prefixes` are alternative ways to say "keep these" (empty means keep
+    everything the countries have); `exclude_units` then removes.
+    """
+    crs: str
+    include_units: frozenset[str] = frozenset()
+    exclude_units: frozenset[str] = frozenset()
+    unit_prefixes: tuple[str, ...] = ()
+    note: str = ""
+
+
+#: Per product: the CRS its crops are cut in, and which admin units its imagery
+#: actually covers. Keyed exactly as `SourcePlan.key`, and
+#: `test_every_declared_coverage_names_a_release_ready_product` pins the two
+#: lists equal so a product cannot be added to one and forgotten in the other.
+NATIONAL_COVERAGE: dict[str, NationalCoverage] = {
+    "si_dof/dof050": NationalCoverage(
+        crs="EPSG:3794",
+        note="DOF050 is one nationwide survey per year; the footprint is "
+             "Slovenia, which Natural Earth gives as 12 NUTS-3 regions."),
+    "ch_swisstopo/swissimage_dop10": NationalCoverage(
+        crs="EPSG:2056",
+        note="SWISSIMAGE covers the whole confederation on a rolling cycle."),
+    "it_fvg/trueorto_1720": NationalCoverage(
+        crs="EPSG:32633",
+        include_units=frozenset({"Udine", "Gorizia", "Trieste", "Pordenone"}),
+        note="Regione Autonoma Friuli Venezia Giulia only - its four "
+             "provinces, which are exactly four Natural Earth IT units. "
+             "Without this the product would be discovered over all of Italy, "
+             "40x its own ground, and ~97% of its draws would be unfetchable."),
+    "de_niedersachsen/dop20": NationalCoverage(
+        crs="EPSG:25832", unit_prefixes=("03",),
+        note="Niedersachsen only. The Kreise layer's `unit` carries the "
+             "official AGS key, whose first two digits are the Bundesland: "
+             "'03' is Niedersachsen, 55 features / 45 distinct names, which "
+             "matches the 55 the registry recorded when the layer was built. "
+             "This is the one product whose ground NEITHER layer names "
+             "directly, and the key is what makes it exact rather than a box."),
+    "es_pnoa/pnoa_ma": NationalCoverage(
+        crs="EPSG:25830",
+        exclude_units=frozenset({"Las Palmas", "Santa Cruz de Tenerife"}),
+        note="PNOA spans EPSG:25828-25831 and one national footprint must "
+             "pick one; 25830 is the zone peninsular Spain mostly sits in and "
+             "the one the probe measured a live GetMap in. The two Canary "
+             "provinces are dropped because they are ~1,800 km outside that "
+             "zone - PNOA does publish them, and re-adding them means a "
+             "second plan in EPSG:32628, not a wider zone."),
+    "nl_pdok/ortho25": NationalCoverage(
+        crs="EPSG:28992",
+        note="Ortho25 is national; RD New is the service's own matrix set."),
+    "us_naip/naip_pc": NationalCoverage(
+        crs="EPSG:5070",
+        exclude_units=frozenset({"Alaska", "Hawaii"}),
+        note="NAIP is flown per state in that state's UTM zone, so a single "
+             "national footprint has no native CRS; EPSG:5070 (CONUS Albers) "
+             "is the CRS the lattice is laid in for the draw. Alaska and "
+             "Hawaii are dropped because 5070 is defined for the conterminous "
+             "states and would place them plausibly and wrongly."),
+    "nz_linz/nz_imagery": NationalCoverage(
+        crs="EPSG:2193",
+        exclude_units=frozenset({"Chatham Islands Territory",
+                                 "Kermadec Islands"}),
+        note="The two units east of the antimeridian are dropped: their "
+             "longitudes are negative, and a footprint holding both sides "
+             "reprojects to a band across the whole world rather than to New "
+             "Zealand - `strata.census` says so explicitly for footprints "
+             "past 180, and this is the same defect on the near side of it."),
+}
+
+
+def admin_units(root: Path | None = None) -> dict[str, dict[str, object]]:
+    """`iso_a2 -> {admin unit name: geometry}`, from BOTH boundary layers.
+
+    Natural Earth answers for its eight countries; every feature in the Kreise
+    layer is German by construction, which is what puts `DE` in the result at
+    all. Several Natural Earth features can share one `unit` (Slovenia is 193
+    features over 12 statistical regions), so the geometries per name are
+    unioned rather than the last one winning.
+    """
+    import shapely
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+
+    from data.aerial.corpus.boundaries import (
+        DE_KREISE_LAYER_FILENAME, MissingBoundaryLayerError, NE_LAYER_FILENAME,
+    )
+
+    root = BOUNDARIES_ROOT if root is None else Path(root)
+    ne_path, de_path = root / NE_LAYER_FILENAME, root / DE_KREISE_LAYER_FILENAME
+    missing = [str(p) for p in (ne_path, de_path) if not p.exists()]
+    if missing:
+        raise MissingBoundaryLayerError(
+            f"admin boundary layer(s) not built: {missing}. Run `python "
+            f"scripts/fetch_admin_boundaries.py`. --national builds every "
+            f"footprint from these two, and Germany exists in the second one "
+            f"only.")
+
+    parts: dict[str, dict[str, list]] = {}
+    for feature in json.loads(ne_path.read_text(encoding="utf-8"))["features"]:
+        props = feature.get("properties") or {}
+        iso, unit = props.get("iso_a2"), props.get("unit")
+        if iso and unit:
+            parts.setdefault(iso, {}).setdefault(unit, []).append(
+                shape(feature["geometry"]))
+    for feature in json.loads(de_path.read_text(encoding="utf-8"))["features"]:
+        unit = (feature.get("properties") or {}).get("unit")
+        if unit:
+            parts.setdefault("DE", {}).setdefault(unit, []).append(
+                shape(feature["geometry"]))
+
+    return {iso: {unit: shapely.make_valid(unary_union(geoms))
+                  for unit, geoms in sorted(units.items())}
+            for iso, units in sorted(parts.items())}
+
+
+def country_footprint(countries: Sequence[str], units_by_country: dict,
+                      coverage: NationalCoverage):
+    """The ground one product covers, as a WGS84 geometry.
+
+    Refuses, rather than returning an empty geometry, when a declared country
+    has no polygons at all, when a named unit is not in the layer, or when the
+    filters leave nothing. Every one of those is a product that would draw zero
+    candidate cells with nothing recorded anywhere - the Germany bug exactly.
+    """
+    import shapely
+    from shapely.ops import unary_union
+
+    units: dict[str, object] = {}
+    for iso in countries:
+        found = units_by_country.get(iso) or {}
+        if not found:
+            raise NationalPlanError(
+                f"the admin boundary layers hold no unit for country {iso!r}, "
+                f"so its footprint would be empty and every draw over it would "
+                f"return zero cells with no error. Both layers must be read: "
+                f"`admin_ne10m.geojson` carries no German features and Germany "
+                f"comes from `admin_de_kreise.geojson`. Countries present: "
+                f"{sorted(units_by_country)}")
+        units.update(found)
+
+    named = coverage.include_units | coverage.exclude_units
+    unknown = sorted(named - set(units))
+    if unknown:
+        raise NationalPlanError(
+            f"admin unit(s) {unknown} are named in a NationalCoverage for "
+            f"{list(countries)} but are not in the boundary layers; a name that "
+            f"matches nothing would silently shrink the footprint instead of "
+            f"selecting ground. Units available: {len(units)}")
+    for prefix in coverage.unit_prefixes:
+        if not any(name.startswith(prefix) for name in units):
+            raise NationalPlanError(
+                f"no admin unit in {list(countries)} starts with {prefix!r}; "
+                f"the prefix selects nothing and the footprint would be empty")
+
+    keep = set(units)
+    if coverage.include_units or coverage.unit_prefixes:
+        keep = {name for name in units
+                if name in coverage.include_units
+                or any(name.startswith(p) for p in coverage.unit_prefixes)}
+    keep -= coverage.exclude_units
+    if not keep:
+        raise NationalPlanError(
+            f"the coverage filters for {list(countries)} kept no admin unit at "
+            f"all, so the footprint is empty")
+
+    footprint = shapely.make_valid(unary_union([units[n] for n in sorted(keep)]))
+    if footprint.is_empty:
+        raise NationalPlanError(
+            f"the footprint assembled for {list(countries)} from "
+            f"{len(keep)} admin unit(s) is empty")
+    return footprint
+
+
+def national_plans(plans: Sequence[SourcePlan], registry, probe_store, *,
+                   units_by_country: dict | None = None,
+                   boundaries=None, uses: Sequence[str] | None = None) -> list:
+    """One `DiscoveryPlan` per release-ready product, over its real footprint.
+
+    The per-route detail is taken from the SAME `SourcePlan`s the AOI path
+    uses, so the probe modules stay the one place a route's endpoint, layer or
+    template is written down. Only the ground changes.
+
+    `boundaries` is attached to EVERY plan and is the two-layer resolver: it is
+    what turns a drawn cell's centroid into a sub-national `admin_region`, and
+    for a German cell only the Kreise layer can answer.
+    """
+    from data.aerial.corpus.boundaries import load_wave_a_boundaries
+    from data.aerial.corpus.discover_pool import DiscoveryPlan
+    from data.aerial.gate import DEFAULT_USES, selectable_routes, usable_products
+
+    uses = DEFAULT_USES if uses is None else uses
+    units_by_country = admin_units() if units_by_country is None else units_by_country
+    boundaries = load_wave_a_boundaries() if boundaries is None else boundaries
+
+    by_key = {p.key: p for p in plans}
+    out = []
+    for src, prod in usable_products(registry, probe_store, uses):
+        key = f"{src.id}/{prod.id}"
+        routes = selectable_routes(registry, src, prod, probe_store, uses)
+        if not routes:
+            continue
+        route = routes[0]
+        coverage = NATIONAL_COVERAGE.get(key)
+        if coverage is None:
+            raise NationalPlanError(
+                f"release-ready product {key!r} has no NATIONAL_COVERAGE entry, "
+                f"so --national has no ground to draw it over. Add the CRS its "
+                f"crops are cut in and the admin units its imagery covers; "
+                f"defaulting to the whole country would be a guess about "
+                f"coverage, and defaulting to nothing would starve it silently.")
+        harness = by_key.get(key)
+        out.append(DiscoveryPlan(
+            source_id=src.id, product_id=prod.id, route_id=route.id,
+            block=src.block, country=src.countries[0], crs=coverage.crs,
+            footprint=country_footprint(src.countries, units_by_country, coverage),
+            licence_ref=prod.licence, geometry=prod.geometry,
+            declared_bands=tuple(prod.bands),
+            # The COARSEST declared GSD, for the same reason `build_pool` takes
+            # the coarsest contributing tile's: a crop must not advertise a
+            # sharpness some of its ground does not have.
+            native_gsd_m=prod.native_gsd_m.max,
+            delivered_gsd_m=route.delivered_gsd_m, route_rendered=route.rendered,
+            # A rendered route's href is its endpoint and is the same for every
+            # crop, so the synthetic tile is genuinely fetchable. An item-index
+            # route's href is per item and does NOT exist at this stage - see
+            # `national_discovery_report`'s `fetchable` field, which says so per
+            # product rather than letting the fetch discover it.
+            href=(harness.synth_href if harness is not None else "")
+                 or route.discovery.endpoint,
+            acquired_start=None, acquired_end=None,
+            acquired_precision=NATIONAL_ACQUIRED_PRECISION,
+            boundaries=boundaries))
+
+    missing = sorted(set(by_key) - {p.key for p in out})
+    if missing:
+        raise NationalPlanError(
+            f"the harness plans product(s) {missing} that no national plan "
+            f"covers; a product in one list and not the other is a product "
+            f"discovered over the wrong ground, or not at all")
+    return out
+
+
+def national_targets(total_crops: int, overbuild: float | None = None) -> dict:
+    """Quota unit -> crops for the whole corpus, over-built exactly as the
+    block targets are. Six units (spec D1), largest remainder, so they sum to
+    the pool size rather than to one crop less."""
+    from data.aerial.corpus.allocate import largest_remainder
+    from data.aerial.corpus.plan_pool import POOL_OVERBUILD, QUOTA_FAMILY_SHARES
+
+    overbuild = POOL_OVERBUILD if overbuild is None else overbuild
+    return largest_remainder(round(total_crops * overbuild),
+                             dict(QUOTA_FAMILY_SHARES))
+
+
+# --- the WorldCover refinement pass -----------------------------------------
+#: Design D2 step 3, verbatim: the two GHSL rasters decide built, rural_village
+#: and water; the other three units exist only in ground they return None for,
+#: and WorldCover splits THOSE cells - and only the ones actually drawn.
+REFINE_GROUPS: dict[str, tuple[str, ...]] = {
+    "agriculture": ("cropland", "grassland"),
+    "forest": ("tree_cover", "shrubland"),
+    "mountain": ("bare_sparse_vegetation", "snow_and_ice"),
+}
+
+#: How much of a crop must be one of the nine classes above before any of the
+#: three units describes it. A cell that is 70% built-up and 30% cropland is
+#: not agriculture; without this floor the argmax below would call it that,
+#: because the classes this rule cannot use are simply absent from the vote.
+REFINE_MIN_FRACTION = 0.5
+
+
+def refine_unit(proportions) -> str | None:
+    """One quota unit from a crop's WorldCover class proportions, or None.
+
+    None is an answer, not a failure - `discover_pool` leaves such a cell
+    unused rather than defaulting it into a bucket, and a default is
+    indistinguishable from a measurement once it is in the pool. A tie between
+    two groups is None for the same reason.
+    """
+    totals = {unit: sum(float(proportions.get(name, 0.0)) for name in classes)
+              for unit, classes in REFINE_GROUPS.items()}
+    if sum(totals.values()) < REFINE_MIN_FRACTION:
+        return None
+    best = max(totals.values())
+    winners = [unit for unit, value in totals.items() if value == best]
+    return winners[0] if best > 0 and len(winners) == 1 else None
+
+
+def worldcover_refiner(report: dict, *, version: str | None = None,
+                       timeout_s: float | None = None,
+                       stall_limit: int | None = None):
+    """A `cover_refiner` for `discover_pool`: one bounded WorldCover window per
+    undecided cell, turned into one of the three refinable units.
+
+    Bounded twice over, and both bounds are `label_cover`'s rather than new
+    ones: each read carries its wall-clock deadline, and a run of consecutive
+    failures stops the pass altogether. A dead bucket must cost a shorter pool
+    and a line in the report, never a wedged run - which is what it cost this
+    project for 5 h 24 m on 2026-08-01.
+
+    Injected as a callable, so no test can reach the network through it.
+    """
+    import rasterio
+    from data.aerial.corpus.label_cover import (
+        COVER_READ_TIMEOUT_S, COVER_STALL_LIMIT, DEFAULT_WORLDCOVER_VERSION,
+        WORLDCOVER_BUCKET, CoverReadTimeout, cover_label, read_cover_window,
+        worldcover_gdal_env,
+    )
+
+    version = DEFAULT_WORLDCOVER_VERSION if version is None else version
+    timeout_s = COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s
+    stall_limit = COVER_STALL_LIMIT if stall_limit is None else stall_limit
+    stats = {"reads": 0, "labelled": 0, "undecided": 0, "failed": 0,
+             "timeouts": 0, "abandoned": 0, "version": version}
+    report["cover_refine"] = stats
+    state = {"stalls": 0, "stopped": False}
+
+    def opener(key: str):
+        return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
+
+    def refine(refs):
+        labels: list[str | None] = []
+        with rasterio.Env(**worldcover_gdal_env()):
+            for ref in refs:
+                if state["stopped"]:
+                    stats["abandoned"] += 1
+                    labels.append(None)
+                    continue
+                stats["reads"] += 1
+                try:
+                    codes, transform, keys = read_cover_window(
+                        ref.bbox, ref.crs, version=version,
+                        open_dataset=opener, timeout_s=timeout_s)
+                except CoverReadTimeout:
+                    stats["timeouts"] += 1
+                    _stalled(stats, state, stall_limit)
+                    labels.append(None)
+                    continue
+                except Exception:                                 # noqa: BLE001
+                    _stalled(stats, state, stall_limit)
+                    labels.append(None)
+                    continue
+                state["stalls"] = 0
+                label = cover_label(f"{ref.crs}:{ref.col}:{ref.row}", codes,
+                                    transform, crop_crs=ref.crs,
+                                    crop_bbox=ref.bbox, version=version,
+                                    keys=keys)
+                unit = refine_unit(label.as_dict()) if label.usable else None
+                stats["labelled" if unit else "undecided"] += 1
+                labels.append(unit)
+        return labels
+
+    return refine
+
+
+def _stalled(stats: dict, state: dict, stall_limit: int) -> None:
+    stats["failed"] += 1
+    state["stalls"] += 1
+    if state["stalls"] >= stall_limit:
+        state["stopped"] = True
+
+
+def national_discovery_report(result, plans: Sequence, *, targets,
+                              seconds: float) -> dict:
+    """What the discovery decided, and what it decided it from.
+
+    The census, the built-fraction threshold and the redistribution are here
+    because they are the DECISION: a block short of ground and a block that
+    absorbed somebody else's deficit produce the same pool size, and only these
+    numbers tell them apart. They do not survive the pool codec - `read_pool`
+    returns a plain `PoolResult` - so this report is where they live.
+    """
+    from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
+
+    return {
+        "mode": "national",
+        "seconds": round(seconds, 1),
+        # The parameter the whole census rests on (design D2): supply was
+        # measured at this built fraction and a different one measures a
+        # different corpus.
+        "built_threshold": result.built_threshold,
+        "targets": dict(targets),
+        "pool_entries": len(result.entries),
+        "products": [{"key": p.key, "block": p.block, "country": p.country,
+                      "crs": p.crs, "route_id": p.route_id,
+                      "bounds": [round(v, 4) for v in p.footprint.bounds],
+                      # A synthetic tile can only be fetched when its href is
+                      # the same for every crop, i.e. on a rendered route. An
+                      # item-index route's href is per item and is resolved at
+                      # fetch time, which this stage does not do - said here
+                      # rather than left for the fetch to discover.
+                      "fetchable_from_plan_href": bool(p.route_rendered),
+                      "coverage_note": NATIONAL_COVERAGE[p.key].note}
+                     for p in plans],
+        "blocks": [{"block": b.block, "counts": dict(b.counts),
+                    "supply": dict(b.supply), "target": dict(b.target),
+                    "capped": dict(b.capped), "final": dict(b.final)}
+                   for b in result.blocks],
+        "redistribution": [{"unit": r.unit, "deficit": r.deficit,
+                            "moved": dict(r.moved), "unplaced": r.unplaced}
+                           for r in result.redistribution],
+        "shortfalls": dict(result.shortfalls),
+        "reasons": dict(result.reasons),
+        # Two halves of one story: the caps that were ENFORCED and how often
+        # each turned a crop away, and the caps this stage could not evaluate
+        # at all. A deferred cap is absent from `cap_binds` rather than sitting
+        # at 0, because a 0 reads as "enforced, never bound".
+        "cap_binds": dict(result.cap_binds),
+        "deferred_caps": list(result.deferred_caps),
+        "deferred_cap_reasons": {name: DEFERRED_CAP_REASONS[name]
+                                 for name in result.deferred_caps
+                                 if name in DEFERRED_CAP_REASONS},
+        "refusals": [{"source_id": r.source_id, "product_id": r.product_id,
+                      "reason": r.reason} for r in result.refusals],
+        "per_source_pool": _counter(f"{e.source_id}/{e.product_id}"
+                                    for e in result.entries),
+    }
+
+
+def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
+                       args, report: dict, out_root: Path):
+    """The `--national` discovery stage: census, cap, redistribute, draw.
+
+    Returns a `DiscoveryResult`, which IS a `PoolResult`, so `run_ingest(pool=)`
+    takes it unchanged and every stage after fetch is the same code the AOI
+    path runs. The pool is written here rather than by `run_ingest`, which
+    deliberately never overwrites a pool it was handed.
+    """
+    from data.aerial.corpus.discover_pool import discover_pool
+    from data.aerial.corpus.ingest import POOL_FILENAME
+    from data.aerial.corpus.plan_pool import write_pool
+    from data.aerial.corpus.strata import load_strata
+
+    t0 = time.monotonic()
+    dplans = national_plans(plans, registry, probe_store)
+    targets = national_targets(args.limit)
+    print(f"  national: {len(dplans)} product footprint(s), targets {targets}",
+          flush=True)
+    strata = load_strata()
+    refiner = worldcover_refiner(report) if args.cover_refine else None
+    result = discover_pool(dplans, strata, targets=targets, seed=args.seed,
+                           cover_refiner=refiner)
+    report["discovery"] = national_discovery_report(
+        result, dplans, targets=targets, seconds=time.monotonic() - t0)
+    write_pool(result, out_root / POOL_FILENAME)
+    for block in result.blocks:
+        print(f"  census {block.block:16s} " + " ".join(
+            f"{unit}={block.counts.get(unit, 0)}"
+            for unit in sorted(block.counts)), flush=True)
+    print(f"  pool {len(result.entries)} entries, "
+          f"{len(result.shortfalls)} unit(s) short", flush=True)
+    return result
+
+
 # --- stage 1: discovery -----------------------------------------------------
 def discover(plans: Sequence[SourcePlan], report: dict) -> dict:
     tiles_by_product: dict[tuple[str, str], list[SourceTile]] = {}
@@ -833,7 +1348,10 @@ def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
     threading.Thread(target=watch, name="stall-watchdog", daemon=True).start()
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line, as data. Separate from `main` so a test can assert a
+    default without running a build - `--national` in particular, whose whole
+    contract is that it is OFF unless asked for."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, default=200,
                         help="shipped-crop target; the pool is over-built 1.7x "
@@ -861,10 +1379,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                              "good; without this flag such a resume is refused")
     parser.add_argument("--device", default=None,
                         help="cuda or cpu; default picks cuda when available")
+    parser.add_argument("--national", action="store_true",
+                        help="draw the pool from each product's real footprint "
+                             "(admin boundaries + the two GHSL strata rasters) "
+                             "instead of build_plans()'s hand-placed AOI boxes. "
+                             "OFF by default: every existing invocation keeps "
+                             "the AOI path unchanged")
+    parser.add_argument("--no-cover-refine", dest="cover_refine",
+                        action="store_false",
+                        help="--national only: skip the WorldCover refinement "
+                             "pass. The two strata rasters decide built, "
+                             "rural_village and water on their own; without "
+                             "the refiner the other three units (45% of the "
+                             "corpus) come back short and SAY so. This is the "
+                             "census-only run: `--national --no-cover-refine "
+                             "--stop-after discovery` measures supply in "
+                             "seconds and fetches nothing")
+    parser.set_defaults(cover_refine=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.resume_fetched and args.stop_after == "discovery":
         parser.error("--resume-fetched runs no discovery, so --stop-after "
                      "discovery would never be reached")
+    if args.resume_fetched and args.national:
+        parser.error("--resume-fetched runs no discovery at all, so --national "
+                     "would have no effect; the pool the fetch ran on is the "
+                     "pool this run works")
 
     from data.aerial.corpus.allocate import BLOCK_SHARES, allocate, quota_table
     from data.aerial.corpus.candidate import read_parquet
@@ -885,9 +1429,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     _install_stall_watchdog(out_root)
     out_root.mkdir(parents=True, exist_ok=True)
     report: dict = {"command": f"python scripts/smoke_build.py --limit {args.limit} "
-                               f"--out {args.out} --seed {args.seed}",
+                               f"--out {args.out} --seed {args.seed}"
+                               + (" --national" if args.national else ""),
                     "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "limit": args.limit, "seed": args.seed, "workers": args.workers}
+                    "limit": args.limit, "seed": args.seed, "workers": args.workers,
+                    # Which ground the pool was drawn from. "resumed" is neither:
+                    # the pool is a decision an earlier run already took, and
+                    # saying "aoi" for it would attribute a national pool to the
+                    # hand-placed boxes.
+                    "discovery_mode": ("resumed" if args.resume_fetched
+                                       else "national" if args.national else "aoi")}
     report_path = out_root / "smoke_report.json"
 
     def flush():
@@ -956,10 +1507,18 @@ def main(argv: Sequence[str] | None = None) -> int:
               + (f" ({unfetched} unfetched, allowed)" if unfetched else ""),
               flush=True)
     else:
-        print("stage: discovery", flush=True)
+        print(f"stage: discovery ({report['discovery_mode']})", flush=True)
         t_disc = time.monotonic()
-        report["discovery"] = {}
-        tiles_by_product = discover(plans, report["discovery"])
+        if args.national:
+            # The national path produces a POOL, not a tile list, and hands it
+            # to `run_ingest(pool=)` - the same door `--resume-fetched` uses.
+            # `tiles_by_product` stays None, which is what keeps the two paths
+            # from ever being half-mixed: run_ingest consults exactly one.
+            pool = national_discovery(plans, registry, probe_store, args,
+                                      report, out_root)
+        else:
+            report["discovery"] = {}
+            tiles_by_product = discover(plans, report["discovery"])
         report["timings"]["discovery_s"] = round(time.monotonic() - t_disc, 1)
         flush()
         if args.stop_after == "discovery":
@@ -1024,8 +1583,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Not when resuming: calibration measures what one crop read costs on the
     # wire, and the machine resuming a fetch is by definition not the machine
     # that did the fetching - it has no discovery output to pick a tile from,
-    # and its network figures would describe the wrong host.
-    if not args.skip_calibrate and not args.resume_fetched:
+    # and its network figures would describe the wrong host. Not under
+    # --national either, and for the same reason: it picks a real discovered
+    # tile per product, and national discovery produces no tile list at all.
+    if not args.skip_calibrate and tiles_by_product is not None:
         print("stage: per-source wire-byte calibration", flush=True)
         calibrate(plans, tiles_by_product, report)
         flush()
