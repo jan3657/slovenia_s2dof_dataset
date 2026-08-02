@@ -415,9 +415,12 @@ Both mutations reverted; `git diff` clean; 27 passed.
 | file | change |
 | --- | --- |
 | `data/aerial/corpus/discover_pool.py` | `tile_resolver` hook; `CellResolution`, `ProductResolution`, `_ResolutionLedger`; `resolution_buckets`, `match_cells_to_tiles`; `RESOLUTION_DROP_REASONS`; two-phase draw (queue, then resolve-and-accept); `DiscoveryResult.resolution` and `.fetchable`; resolution note in the shortfall reason; `_entry` takes real tiles |
-| `scripts/smoke_build.py` | `driver_tile_resolver`, `RESOLUTION_QUERY_LIMIT`, `UNRESOLVABLE_INDEX_ROUTES`; resolver wired into `national_discovery`; `pool_fetchable`, `resolution`, `resolution_drop_reasons`, `tile_resolve` in the discovery report; per-product resolve line on stdout |
-| `data/aerial/tests/test_corpus_discover_pool.py` | 8 tests |
-| `data/aerial/tests/test_smoke_build_national.py` | 7 tests |
+| `scripts/smoke_build.py` | `driver_tile_resolver`, `RESOLUTION_QUERY_LIMIT`, `RESOLUTION_QUERY_LIMITS`, `UNRESOLVABLE_INDEX_ROUTES`; resolver wired into `national_discovery`; `pool_fetchable`, `resolution`, `resolution_drop_reasons`, `tile_resolve` in the discovery report; per-product resolve line on stdout |
+| `data/aerial/tests/test_corpus_discover_pool.py` | 9 tests (19 -> 28) |
+| `data/aerial/tests/test_smoke_build_national.py` | 9 tests (14 -> 23) |
+
+Suite: **1,483 -> 1,501 collected**, 18 added, none weakened, skipped or
+deleted.
 
 `footprint_index.py` is unchanged - see section 1.
 
