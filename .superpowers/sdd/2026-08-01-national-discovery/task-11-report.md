@@ -137,7 +137,7 @@ fetching 3 of 151 ch_swisstopo/swissimage_dop10 crops
 
 fetching 3 of 39 it_fvg/trueorto_1720 crops
   trueorto_1720__epsg32633__401_4934                   written                                                                 54.9s
-  trueorto_1720__epsg32633__315_4966                   written                                                                 55.7s
+  trueorto_1720__epsg32633__315_4976                   written                                                                 55.7s
   trueorto_1720__epsg32633__351_4966                   written                                                                 56.8s
 ```
 
@@ -158,6 +158,40 @@ change, not a resolution change.
 The single `index_truncated` is the truncation guard firing on real data: one
 bucket came back at the 1,000-item query limit, and its uncovered cell is
 reported as "the answer was incomplete" rather than as ground nobody surveyed.
+
+### Per product, live, 30 cells each
+
+Resolution alone, on cells drawn from each product's real national footprint -
+no strata, no quota, so this measures only what Task 11 changed:
+
+```
+si_dof/dof050                  cells= 30 resolved= 30 queries= 25 dropped={}   1.0s
+    tiles/cell=[1, 2, 4] crs=EPSG:3794 date=2025-01-01 (year) href=https://ipi.eprostor.gov.si/jv-api/v1/download-dof
+de_niedersachsen/dop20         cells= 30 resolved=  8 queries= 26 dropped={'too_many_source_tiles': 22}  50.8s
+    tiles/cell=[5, 6, 9] crs=EPSG:25832 date=2025-03-09 (day) href=https://dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud/325565832/2025-0
+ch_swisstopo/swissimage_dop10  cells= 30 resolved= 23 queries= 28 dropped={'too_many_source_tiles': 7}  17.1s
+    tiles/cell=[8] crs=EPSG:2056 date=2019-01-01 (year) href=https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/swissimage-dop10_2019_27
+```
+
+All three now carry a real per-tile identity, a real asset href and **the
+flight's own date** - `2025-03-09` at `day` precision for Niedersachsen, where
+the plan could only ever say `range` with no date at all.
+
+**The counted drop found a live bug.** The first run of this table read
+`si_dof/dof050 ... resolved=0 dropped={'index_error': 30}`, and the recorded
+exception said why:
+
+```
+HTTPError: 400 Client Error: Bad Request for url: https://ipi.eprostor.gov.si/wfs-si-gurs/wfs?...&count=1000&bbox=...
+```
+
+Measured: `SI.GURS.DTS:PS_LIST5` answers `count=300` and returns 400 for
+`count=400`, so the resolver's default limit of 1,000 made **every Slovenian
+cell** an error. Fixed with `RESOLUTION_QUERY_LIMITS`, a per-route override, so
+the fix does not cost swisstopo the hundreds of 1 km items it needs in the same
+bucket. Worth stating plainly: requirement 3 is not paperwork - a pool that had
+silently lost Slovenia is precisely the failure mode this project keeps
+finding, and the drop counter surfaced it in the first live run.
 
 ---
 
@@ -381,8 +415,13 @@ Both mutations reverted; `git diff` clean; 27 passed.
    carry, and it says so per product instead of failing at fetch.
 2. **swisstopo loses 21% of its cells to `too_many_source_tiles`** because the
    collection stacks several survey years over the same ground with no vintage
-   filter on this plan. Cheapest recovery in the project: give the swisstopo
-   `SourcePlan` a `vintage`, as NAIP already has, and re-measure.
+   filter on this plan, and **Niedersachsen loses 78%** to the same rule -
+   22 of 30 in the per-product check, 219 of 286 in the national one.
+   Cheapest recovery in the project: give both `SourcePlan`s a `vintage`, as
+   NAIP already has, and re-measure. This is not a Task 11 regression - it is
+   `plan_pool`'s existing `too_many_source_tiles` rule reaching national
+   discovery for the first time, because until now there were no real tiles
+   here to count.
 3. **Query cost is per pass, not per run.** `MAX_DRAW_ROUNDS = 4`, so a
    product whose units fill slowly can pay its bucket ceiling up to four times.
    Measured on the live check it took one pass; a national run should be
