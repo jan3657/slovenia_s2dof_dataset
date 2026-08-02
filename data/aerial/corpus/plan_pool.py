@@ -79,6 +79,91 @@ QUOTA_FAMILY_SHARES: dict[str, Fraction] = {
     "mountain": Fraction(4, 100),
 }
 
+# The bridge between the two vocabularies, and the ONLY one. A crop is
+# LABELLED with one of the ten scene families (`SceneLabel.primary_family`,
+# from RemoteCLIP under the WorldCover admissible set); it is COUNTED against
+# one of the six quota units above. Those are different questions, so they are
+# different fields - but the allocator has to group the pool by the unit it is
+# filling, and without this table it groups by the label and the `built` cell
+# matches nothing at all.
+#
+# It lives beside `QUOTA_FAMILY_SHARES` so the two cannot drift: every value
+# here is a key there, and `assert_quota_units_agree` says so at import time.
+# Do not inline "the five built families" at a call site - that is how a
+# fourth copy of a constant gets born.
+QUOTA_UNIT_OF: dict[str, str] = {
+    "suburban": "built",
+    "dense_urban": "built",
+    "industrial": "built",
+    "transport": "built",
+    "construction": "built",
+    "agriculture": "agriculture",
+    "forest": "forest",
+    "rural_village": "rural_village",
+    "water": "water",
+    "mountain": "mountain",
+}
+
+
+class UnknownSceneFamilyError(ValueError):
+    """A scene family with no quota unit. Raised, never defaulted: a family
+    quietly swept into a bucket - or dropped - would show up as a deficit in
+    some cell, and a deficit is indistinguishable from ordinary scarcity.
+
+    A ValueError rather than a KeyError on purpose - a stray `except KeyError`
+    around a dict lookup must not be able to swallow it."""
+
+
+def quota_unit_of(family: str) -> str:
+    """The quota unit a ten-family scene label is counted against.
+
+    `family_disputed` is NOT a key: a disputed crop carries
+    `primary_family=None` and `allocate.eligibility` excludes it before any
+    grouping happens, so it never reaches here. If that order ever changes
+    this raises rather than inventing a unit for it."""
+    try:
+        return QUOTA_UNIT_OF[family]
+    except KeyError:
+        raise UnknownSceneFamilyError(
+            f"scene family {family!r} has no quota unit; add it to "
+            f"QUOTA_UNIT_OF in data/aerial/corpus/plan_pool.py (known "
+            f"families: {', '.join(sorted(QUOTA_UNIT_OF))})") from None
+
+
+class NotAQuotaUnitError(ValueError):
+    """A quota cell keyed on something the pool is never grouped under. It can
+    only ever report a 100% deficit, which reads exactly like scarcity - the
+    mirror of the bug `QUOTA_UNIT_OF` exists to close."""
+
+
+def assert_quota_units(families) -> None:
+    """Every quota cell must name a quota UNIT. `quota_table(n, table.shares)`
+    still happily builds a ten-family table, and a `suburban` cell allocated
+    against a unit-grouped pool matches nothing at all."""
+    stray = sorted(set(families) - set(QUOTA_UNIT_OF.values()))
+    if stray:
+        detail = ", ".join(
+            f"{f!r} (a scene family; its quota unit is {QUOTA_UNIT_OF[f]!r})"
+            if f in QUOTA_UNIT_OF else repr(f) for f in stray)
+        raise NotAQuotaUnitError(
+            f"quota cells name {detail}, which is not a quota unit; the pool "
+            f"is grouped by unit, so such a cell can never be filled. Build "
+            f"the table from QUOTA_FAMILY_SHARES "
+            f"({', '.join(sorted(QUOTA_FAMILY_SHARES))}).")
+
+
+def assert_quota_units_agree() -> None:
+    """The two tables are one design decision written twice; a unit in one and
+    not the other is a starved quota cell or an unreachable share."""
+    units, shares = set(QUOTA_UNIT_OF.values()), set(QUOTA_FAMILY_SHARES)
+    if units != shares:
+        raise ValueError(
+            f"QUOTA_UNIT_OF maps to {sorted(units)} but QUOTA_FAMILY_SHARES "
+            f"declares {sorted(shares)}")
+
+
+assert_quota_units_agree()
+
 
 class DuplicateProductIdError(ValueError):
     pass
