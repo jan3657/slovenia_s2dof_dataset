@@ -1,0 +1,36 @@
+{
+  "ghsl_built_s_2020": {
+    "crs": "ESRI:54009",
+    "dtype": "uint32",
+    "height": 18000,
+    "nodata": 4294967295.0,
+    "sha256": "c3998b5c308791c84974a8a0447d7ef4296f6ebd5914bcf4d21a24d39fca43c5",
+    "transform": [
+      1000.0,
+      0.0,
+      -18041000.0,
+      0.0,
+      -1000.0,
+      9000000.0
+    ],
+    "url": "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0.zip",
+    "width": 36082
+  },
+  "ghsl_smod_2020": {
+    "crs": "ESRI:54009",
+    "dtype": "int16",
+    "height": 18000,
+    "nodata": -200.0,
+    "sha256": "1e2d7d7a6994b0458fc5d6ff985fb872f27841162b1808a3d52e32ae1a4953a0",
+    "transform": [
+      1000.0,
+      0.0,
+      -18041000.0,
+      0.0,
+      -1000.0,
+      9000000.0
+    ],
+    "url": "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_SMOD_GLOBE_R2023A/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000/V2-0/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000_V2_0.zip",
+    "width": 36082
+  }
+}
