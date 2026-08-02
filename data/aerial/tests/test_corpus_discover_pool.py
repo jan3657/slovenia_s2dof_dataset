@@ -247,9 +247,9 @@ def test_a_capped_blocks_deficit_moves_to_a_block_with_headroom():
     plans = (_one_block_plan(supply=4, block="southern")
              + _one_block_plan(supply=60, block="naip", source_id="us_naip",
                                product_id="us_naip_dop", region="california"))
-    # southern's share of 20 is 3, naip's is 7 (PILOT_BLOCK_SHARES, renormalised
-    # over the two blocks present). southern can only supply... it can supply 4,
-    # so make the ask bigger than its ground.
+    # PILOT_BLOCK_SHARES renormalised over the two blocks present is southern
+    # 0.3 / naip 0.7, so 40 built splits 12 / 28. southern's ground holds 4, so
+    # 8 crops are freed and naip - which has 60 - has to absorb them.
     result = discover_pool(plans=plans, strata=_fake_strata(60),
                            targets={"built": 40}, seed=5)
     by_block = {b.block: b for b in result.blocks}

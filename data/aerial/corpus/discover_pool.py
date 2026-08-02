@@ -738,6 +738,7 @@ def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
                 f"infeasible, and the refiner labelled the drawn cells "
                 f"otherwise.")
     return (f"draw: {got} of {asked} {unit!r} crop(s) filled from {attempted} "
-            f"attempted, though the census measured {supply_n}. The drawn cells "
-            f"did not carry the ground the census counted - a footprint whose "
-            f"supply is spread thinly needs more passes than {MAX_DRAW_ROUNDS}.")
+            f"attempted, though the census measured {supply_n}. The ground is "
+            f"there and the draw did not reach it inside its pass budget - "
+            f"raise `candidates_per_crop`, `max_cells_per_pass` or "
+            f"`max_rounds`, in that order, and measure.")
