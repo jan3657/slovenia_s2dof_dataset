@@ -55,17 +55,24 @@ def _origin_cell():
     return cell_for_point(NZ_CRS, x, y, CROP_SIZE_M)
 
 
-def _row_rect(n_cells: int) -> tuple[float, float, float, float]:
-    """`n_cells` crop cells in a row, in EPSG:2193, snapped to the lattice."""
+def _row_rect(n_cells: int, offset_cells: int = 0
+              ) -> tuple[float, float, float, float]:
+    """`n_cells` crop cells in a row, in EPSG:2193, snapped to the lattice.
+
+    `offset_cells` slides the row east along the same line, so two products can
+    be given disjoint ground inside one block without either of them leaving
+    the strip `_fake_strata` codes.
+    """
     cell = _origin_cell()
     xmin, ymin = cell.ix * CROP_SIZE_M, cell.iy * CROP_SIZE_M
+    xmin += offset_cells * CROP_SIZE_M
     return (xmin, ymin, xmin + n_cells * CROP_SIZE_M, ymin + CROP_SIZE_M)
 
 
-def _footprint(n_cells: int):
+def _footprint(n_cells: int, offset_cells: int = 0):
     """That row as a WGS84 polygon, densified before projecting so its edges
     follow the true curve rather than a chord across it."""
-    rect = box(*_row_rect(n_cells)).segmentize(200.0)
+    rect = box(*_row_rect(n_cells, offset_cells)).segmentize(200.0)
     to_wgs = Transformer.from_crs(NZ_CRS, "EPSG:4326", always_xy=True)
     return shapely_transform(to_wgs.transform, rect)
 
@@ -96,6 +103,47 @@ def _one_block_plan(supply: int, *, block: str = "southern",
         route_rendered=False, href="https://example.invalid/nz.tif",
         acquired_start=date(2021, 1, 1), acquired_end=date(2021, 12, 31),
         acquired_precision="range", boundaries=_Boundaries(region))]
+
+
+class _RegionPerCell:
+    """A boundary layer that gives every crop cell its own admin region.
+
+    It isolates the provider cap. With one region and therefore one survey per
+    crop, the admin-region (20%) and survey (15%) caps can never bind, so a
+    rejection counted against `provider` is unambiguously the provider cap and
+    not the tighter cap next to it. The synthetic tile id is one per drawn cell
+    (`discover_pool._synthetic_tile`), which is what makes it a usable key.
+    """
+
+    def region_for(self, tile, centroid_lonlat):
+        return tile.tile_id.replace("#", "-")
+
+
+def _two_provider_plans(block: str, *, per_plan: int = 60):
+    """Two products of DIFFERENT providers, on disjoint ground, in one block.
+
+    `at_basemap` sorts before `nl_pdok`, and `discover_pool` draws its plans in
+    sorted order, so the first one is offered every cell it has before the
+    second is reached. Uncapped that means one provider takes the whole block -
+    which is the domination §7.2 exists to stop, and what these fixtures make
+    visible.
+    """
+    from data.aerial.corpus.discover_pool import DiscoveryPlan
+
+    common = dict(route_id="cog", block=block, country="XX", crs=NZ_CRS,
+                  licence_ref="CC-BY-4.0", geometry="orthophoto",
+                  declared_bands=("R", "G", "B"), native_gsd_m=0.3,
+                  delivered_gsd_m=0.3, route_rendered=False,
+                  href="https://example.invalid/x.tif",
+                  acquired_start=date(2021, 1, 1),
+                  acquired_end=date(2021, 12, 31),
+                  acquired_precision="range", boundaries=_RegionPerCell())
+    return [
+        DiscoveryPlan(source_id="at_basemap", product_id="at_basemap_ortho",
+                      footprint=_footprint(per_plan, 0), **common),
+        DiscoveryPlan(source_id="nl_pdok", product_id="nl_pdok_ortho",
+                      footprint=_footprint(per_plan, per_plan), **common),
+    ]
 
 
 def _fake_strata(built_cells: int = 0, undecided_cells: int = 0) -> Strata:
@@ -383,6 +431,42 @@ def test_crops_drawn_from_one_footprint_never_overlap():
         for b in boxes[i + 1:]:
             assert not (a[0] < b[2] and b[0] < a[2]
                         and a[1] < b[3] and b[1] < a[3]), "crops overlap"
+
+
+# ── the §7.2 anti-dominance caps ─────────────────────────────────────────────
+_PROVIDER_A = "geoland.at"        # at_basemap, drawn first
+_PROVIDER_B = "Kadaster / PDOK"   # nl_pdok, drawn second
+
+
+def test_a_block_dominated_by_one_provider_is_capped_and_the_cap_is_named():
+    """The measured reason this task exists: NAIP has 25.4x the headroom of its
+    quota, `southern` has 0.8x. A draw that takes whatever the first footprint
+    offers ships one provider's imagery as the corpus.
+
+    The fixture reproduces that at test scale - `at_basemap` is offered 60
+    cells before `nl_pdok` is reached at all, against a target of 20 - so an
+    uncapped run gives provider A all 20. Every assertion below is one the cap
+    has to earn: with the cap application removed the mix is 20/0 and
+    `cap_binds` is empty, and three of the four fail.
+    """
+    from collections import Counter
+
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_two_provider_plans(block="eu_rest"),
+                           strata=_fake_strata(built_cells=120),
+                           targets={"built": 20}, seed=7)
+    counts = Counter(e.provider for e in result.entries)
+    assert len(result.entries) == 20, (
+        "the cap redirects the draw to the other provider; it must not shrink "
+        "a block whose ground is there")
+    assert max(counts.values()) <= 10, (
+        f"no provider may hold more than half a non-exempt block: {dict(counts)}")
+    assert set(counts) == {_PROVIDER_A, _PROVIDER_B}, (
+        f"both providers must reach the pool, not just the first drawn: "
+        f"{dict(counts)}")
+    assert result.cap_binds.get("provider", 0) > 0, (
+        f"the cap that bound must be named and counted: {dict(result.cap_binds)}")
 
 
 def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():
