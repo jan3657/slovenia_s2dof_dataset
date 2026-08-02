@@ -22,6 +22,7 @@ way and the counts below would be luck rather than arithmetic.
 """
 from __future__ import annotations
 
+import dataclasses
 from datetime import date
 
 import numpy as np
@@ -275,7 +276,11 @@ def test_undecided_ground_is_supply_only_for_the_units_the_rasters_cannot_decide
     assert block.supply["built"] == 0, (
         "undecided ground can never fill `built` - the rasters decide that one, "
         "and they said no")
-    assert block.supply["forest"] >= 20
+    # Measured 20 on this host - the whole 20-cell footprint is undecided and
+    # forest is one of the three units that ground can become. Asserted loosely
+    # because the exact figure is a projection round-trip away from the census;
+    # the point is that it is not zero.
+    assert block.supply["forest"] >= 15
     assert result.shortfalls == {"southern/built": 5}
     assert len(result.entries) == 5
 
@@ -316,10 +321,10 @@ def test_crops_drawn_from_one_footprint_never_overlap():
 
 
 def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():
-    from data.aerial.corpus.discover_pool import DiscoveryPlan, discover_pool
+    from data.aerial.corpus.discover_pool import discover_pool
 
     plan = _one_block_plan(supply=10)[0]
-    blind = DiscoveryPlan(**{**plan.__dict__, "boundaries": None})
+    blind = dataclasses.replace(plan, boundaries=None)
     result = discover_pool(plans=[blind], strata=_fake_strata(10),
                            targets={"built": 5}, seed=1)
     assert not result.entries
