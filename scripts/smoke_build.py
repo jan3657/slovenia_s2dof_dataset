@@ -442,12 +442,15 @@ def _es_tiles(plan: SourcePlan) -> list[SourceTile]:
 # ---------------------------------------------------------------------
 # D3 says footprints come from each route's own index. These come from admin
 # boundaries, which is coarser in one direction and cheaper by orders of
-# magnitude: it is a local read, so the census-only run takes seconds. The cost
-# is that a country outline is not an imagery footprint - LINZ does not cover
-# all of New Zealand, PNOA's vintages are uneven - so a drawn cell may land on
-# ground its product does not publish. That surfaces at fetch as an ordinary
-# read failure, never as bad data, and Task 8 measures the rate. Where the
-# shipped layers CAN express the real coverage, they do: see NATIONAL_COVERAGE.
+# magnitude: it is a local read, so the whole census-and-draw for a 50,000-crop
+# pilot took 146 s measured here, of which most is decoding the 3.9 GB strata
+# pair once. The cost is that a country outline is not an imagery footprint -
+# LINZ does not cover all of New Zealand, PNOA's vintages are uneven - so a
+# drawn cell may land on ground its product does not publish. That surfaces at
+# fetch as an ordinary read failure, never as bad data, and Task 8 measures the
+# rate. Where the shipped layers CAN express the real coverage, they do: see
+# NATIONAL_COVERAGE, which cuts Niedersachsen out of Germany by its AGS key and
+# FVG out of Italy by its four provinces.
 BOUNDARIES_ROOT = REPO_ROOT / "data/aerial/corpus/boundaries"
 
 #: National discovery has no per-tile date - the sheet index it would come from
@@ -927,11 +930,18 @@ def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
     print(f"  national: {len(dplans)} product footprint(s), targets {targets}",
           flush=True)
     strata = load_strata()
-    refiner = worldcover_refiner(report) if args.cover_refine else None
+    # Its own dict, folded into the discovery report below rather than dropped
+    # at the top level: what the refiner did is part of how this pool was
+    # discovered, and a reader should not have to know that to find it.
+    refine_report: dict = {}
+    refiner = worldcover_refiner(refine_report) if args.cover_refine else None
     result = discover_pool(dplans, strata, targets=targets, seed=args.seed,
                            cover_refiner=refiner)
     report["discovery"] = national_discovery_report(
         result, dplans, targets=targets, seconds=time.monotonic() - t0)
+    # Present and null when the pass was skipped, never absent: an absent key
+    # cannot be told from an older report that did not have the field.
+    report["discovery"]["cover_refine"] = refine_report.get("cover_refine")
     write_pool(result, out_root / POOL_FILENAME)
     for block in result.blocks:
         print(f"  census {block.block:16s} " + " ".join(
