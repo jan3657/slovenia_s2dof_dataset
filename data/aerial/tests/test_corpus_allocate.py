@@ -598,10 +598,26 @@ def test_a_quota_cell_naming_a_scene_family_rather_than_a_unit_raises():
     from data.aerial.corpus.plan_pool import NotAQuotaUnitError
 
     cands, cover, scene = pool(4, block="naip", family="suburban")
-    with pytest.raises(NotAQuotaUnitError, match="suburban"):
+    with pytest.raises(NotAQuotaUnitError, match="suburban") as excinfo:
         allocate(cands, cover=cover, scene=scene,
                  quotas=quotas({("naip", "suburban"): 2}),
                  family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert "built" in str(excinfo.value), "say which unit it belongs to"
+
+
+def test_the_two_quota_tables_cannot_drift_apart(monkeypatch):
+    """`QUOTA_UNIT_OF` and `QUOTA_FAMILY_SHARES` are one decision written
+    twice. A unit in one and not the other is either a quota cell nothing can
+    fill or a share nothing can claim, so the agreement is checked rather than
+    trusted - and checked here with the tables actually disagreeing, so the
+    check cannot pass vacuously."""
+    from data.aerial.corpus import plan_pool
+
+    monkeypatch.setitem(plan_pool.QUOTA_UNIT_OF, "suburban", "megacity")
+    with pytest.raises(ValueError, match="megacity"):
+        plan_pool.assert_quota_units_agree()
+    monkeypatch.undo()
+    assert plan_pool.assert_quota_units_agree() is None
 
 
 def test_a_disputed_crop_is_still_excluded_before_grouping():

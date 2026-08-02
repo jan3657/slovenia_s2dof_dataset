@@ -22,6 +22,7 @@ from data.aerial.corpus.package import (
     PackagingRefused, build_rows, refetch_record, verify_release_ready,
     write_metadata_table, write_shards,
 )
+from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
 from data.aerial.corpus.season import season_shortfalls, season_table
 from data.aerial.corpus.splits import make_splits
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
@@ -144,8 +145,11 @@ def corpus(tmp_path):
              for i, c in enumerate(cands)}
     scene = {c.crop_id: _scene(c.crop_id) for c in cands}
     seasons = season_table(cands)
-    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
-    quotas = tuple(q for q in quota_table(24, QUOTA_FAMILY_SHARES) if q.block == "naip")
+    # Six quota units, not the ten scene families: `allocate` groups the pool
+    # by unit, so a ten-family cell could never be filled. Every crop here is
+    # `agriculture`, so which cells exist does not change the selection.
+    quotas = tuple(q for q in quota_table(24, QUOTA_FAMILY_SHARES)
+                   if q.block == "naip")
     alloc = allocate(cands, cover=cover, scene=scene, quotas=quotas,
                      family_shares=QUOTA_FAMILY_SHARES)
     selected = [c for c in cands if c.crop_id in set(alloc.selected)]
