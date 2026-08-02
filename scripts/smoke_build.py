@@ -525,7 +525,15 @@ NATIONAL_COVERAGE: dict[str, NationalCoverage] = {
              "second plan in EPSG:32628, not a wider zone."),
     "nl_pdok/ortho25": NationalCoverage(
         crs="EPSG:28992",
-        note="Ortho25 is national; RD New is the service's own matrix set."),
+        exclude_units=frozenset({"Bonaire", "St. Eustatius", "Saba"}),
+        note="Ortho25 covers the European Netherlands; RD New is the "
+             "service's own matrix set. The three Caribbean municipalities "
+             "are dropped - Natural Earth carries them as NL units, and with "
+             "them the footprint's bounding box runs from -68.4 to 7.2 "
+             "degrees of longitude, so measured here, 200 draws in EPSG:28992 "
+             "found only 67 cells: two thirds of the budget spent on the "
+             "Atlantic. RD New is a stereographic projection centred on "
+             "Amersfoort and means nothing over the Caribbean in any case."),
     "us_naip/naip_pc": NationalCoverage(
         crs="EPSG:5070",
         exclude_units=frozenset({"Alaska", "Hawaii"}),
