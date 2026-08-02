@@ -470,8 +470,9 @@ deleted.
 
 1. **NAIP (35% of the pilot) and LINZ (15%) resolve nothing** - findings A and
    B. Both have named fixes and both are plan changes. Until they land, the
-   national pool is the 50% of its blocks that `si_neighbours` and `eu_rest`
-   carry, and it says so per product instead of failing at fetch.
+   national pool is the half of its blocks that `si_neighbours` and `eu_rest`
+   carry - measured: 476 of the 959 cells offered were dropped by those two
+   declarations alone - and it says so per product instead of failing at fetch.
 2. **swisstopo loses 21% of its cells to `too_many_source_tiles`** because the
    collection stacks several survey years over the same ground with no vintage
    filter on this plan, and **Niedersachsen loses 78%** to the same rule -
