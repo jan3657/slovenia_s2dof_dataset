@@ -418,6 +418,10 @@ def shortfalls(census: dict[str, float],
     Deficits are rounded to whole km2, and one that rounds to zero is not
     reported: the census counts 1 km cells, so a sub-cell gap is below the
     resolution of the thing being measured.
+
+    `census` is the DICT `census()` returned, and inside this body it shadows
+    that function. The name is the interface's, so it stays; anything here that
+    needs to count ground has to be handed the counts, not recount them.
     """
     unknown = sorted(set(targets) - set(QUOTA_FAMILIES))
     if unknown:
