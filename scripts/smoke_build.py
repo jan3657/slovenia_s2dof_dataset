@@ -988,7 +988,12 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
             try:
                 tiles = driver.search(aoi, vintage=vintage, limit=query_limit)
             except Exception as exc:                              # noqa: BLE001
-                per.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
+                # A few examples, not one per bucket: a dead endpoint would
+                # otherwise put a string in the report for every 20 km of the
+                # country. The COUNT is in `dropped['index_error']`.
+                errors = per.setdefault("errors", [])
+                if len(errors) < 5:
+                    errors.append(f"{type(exc).__name__}: {exc}")
                 for i in indices:
                     out[i] = CellResolution(reason="index_error")
                     dropped("index_error")
