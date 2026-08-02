@@ -38,5 +38,13 @@ logs/*
 # a provider republishing shows up as a diff instead of silently.
 data/aerial/corpus/boundaries/*
 !data/aerial/corpus/boundaries/SOURCES.lock.json
+
+# GHSL strata rasters (national discovery Task 1): 180 MB of CC BY 4.0 global
+# grid, rebuilt by `python scripts/fetch_strata_layers.py`. Redistributable,
+# but git is not the place for it - the lockfile records the sha256 AND the
+# grid, so a republished raster shows up as a diff instead of silently
+# re-stratifying the pool.
+data/aerial/corpus/strata/*
+!data/aerial/corpus/strata/SOURCES.lock.json
 data/aerial/corpus_smoke/crops/
 data/aerial/corpus_smoke/release/
