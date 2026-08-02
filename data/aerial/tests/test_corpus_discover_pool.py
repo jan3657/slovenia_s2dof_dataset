@@ -1,0 +1,326 @@
+"""The seeded quota-filling sampler.
+
+Nothing here reaches the network and nothing here opens the real 3.9 GB strata
+pair. `_fake_strata` builds a genuine `Strata` over a small synthetic code
+array - genuine because `census()` reads the arrays directly, so a duck-typed
+stub carrying only `classify_cell` could not be censused at all, and the census
+is what the whole no-spin guard is computed from.
+
+THE GEOMETRY THE HELPERS SET UP
+-------------------------------
+Every plan's footprint is the exact ground of `supply` crop cells laid in a row
+in EPSG:2193, snapped to `lattice`'s own grid. That makes the drawable supply a
+KNOWN integer rather than a measured one: a cell centre sits 512 m inside the
+footprint, far outside any projection round-trip error, so `candidate_cells`
+returns exactly `supply` cells and the tests can assert exact counts.
+
+The synthetic strata grid is 256 m rather than the real pair's 1 km. The rule
+does not depend on the cell size (`Strata` reads it from the transform), and
+256 m puts every crop-cell centre unambiguously inside one coded region - at
+1 km a crop cell straddling the built/undecided boundary could classify either
+way and the counts below would be luck rather than arithmetic.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pytest
+import shapely
+from pyproj import Transformer
+from rasterio.crs import CRS
+from shapely.geometry import box
+from shapely.ops import transform as shapely_transform
+
+from affine import Affine
+
+from data.aerial.corpus.lattice import CROP_SIZE_M, cell_for_point
+from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata
+
+NZ_CRS = "EPSG:2193"
+MOLLWEIDE = "ESRI:54009"
+# Wellington. Chosen because `nz_linz` is the `southern` block's one
+# release-ready source and `southern` is the block the census measured short.
+ANCHOR_LON, ANCHOR_LAT = 174.77, -41.29
+
+_STRATA_CELL_M = 256.0
+_BUILT_CODE = QUOTA_FAMILIES.index("built")
+_UNDECIDED_CODE = -1
+
+
+# ── the ground ───────────────────────────────────────────────────────────────
+def _origin_cell():
+    to_nz = Transformer.from_crs("EPSG:4326", NZ_CRS, always_xy=True)
+    x, y = to_nz.transform(ANCHOR_LON, ANCHOR_LAT)
+    return cell_for_point(NZ_CRS, x, y, CROP_SIZE_M)
+
+
+def _row_rect(n_cells: int) -> tuple[float, float, float, float]:
+    """`n_cells` crop cells in a row, in EPSG:2193, snapped to the lattice."""
+    cell = _origin_cell()
+    xmin, ymin = cell.ix * CROP_SIZE_M, cell.iy * CROP_SIZE_M
+    return (xmin, ymin, xmin + n_cells * CROP_SIZE_M, ymin + CROP_SIZE_M)
+
+
+def _footprint(n_cells: int):
+    """That row as a WGS84 polygon, densified before projecting so its edges
+    follow the true curve rather than a chord across it."""
+    rect = box(*_row_rect(n_cells)).segmentize(200.0)
+    to_wgs = Transformer.from_crs(NZ_CRS, "EPSG:4326", always_xy=True)
+    return shapely_transform(to_wgs.transform, rect)
+
+
+class _Boundaries:
+    """A stand-in admin layer. `attribution.admin_region_for` refuses to
+    produce a country-level region, so without one every crop is refused - and
+    a national run supplies a real layer for exactly the same reason."""
+
+    def __init__(self, region: str = "wellington") -> None:
+        self._region = region
+
+    def region_for(self, tile, centroid_lonlat):
+        return self._region
+
+
+def _one_block_plan(supply: int, *, block: str = "southern",
+                    source_id: str = "nz_linz",
+                    product_id: str = "nz_linz_aerial",
+                    region: str = "wellington"):
+    from data.aerial.corpus.discover_pool import DiscoveryPlan
+
+    return [DiscoveryPlan(
+        source_id=source_id, product_id=product_id, route_id="cog",
+        block=block, country="NZ", crs=NZ_CRS, footprint=_footprint(supply),
+        licence_ref="CC-BY-4.0", geometry="orthophoto",
+        declared_bands=("R", "G", "B"), native_gsd_m=0.3, delivered_gsd_m=0.3,
+        route_rendered=False, href="https://example.invalid/nz.tif",
+        acquired_start=date(2021, 1, 1), acquired_end=date(2021, 12, 31),
+        acquired_precision="range", boundaries=_Boundaries(region))]
+
+
+def _fake_strata(built_cells: int = 0, undecided_cells: int = 0) -> Strata:
+    """A `Strata` whose first `built_cells` crop-cell columns of the standard
+    row are built and whose next `undecided_cells` columns are undecided.
+
+    Built by asking, for every 256 m Mollweide cell, which crop-cell column of
+    the row its centre falls in - so the coded regions are defined in the same
+    frame the sampler draws in, and the two cannot drift apart.
+    """
+    columns = max(built_cells + undecided_cells, 1)
+    xmin, ymin, xmax, ymax = _row_rect(columns)
+    pad = 4_000.0
+    nz_to_moll = Transformer.from_crs(NZ_CRS, MOLLWEIDE, always_xy=True)
+    moll_to_nz = Transformer.from_crs(MOLLWEIDE, NZ_CRS, always_xy=True)
+
+    corners_x, corners_y = nz_to_moll.transform(
+        [xmin - pad, xmax + pad, xmin - pad, xmax + pad],
+        [ymin - pad, ymin - pad, ymax + pad, ymax + pad])
+    mx0 = np.floor(min(corners_x) / _STRATA_CELL_M) * _STRATA_CELL_M
+    my1 = np.ceil(max(corners_y) / _STRATA_CELL_M) * _STRATA_CELL_M
+    width = int(np.ceil((max(corners_x) - mx0) / _STRATA_CELL_M)) + 1
+    height = int(np.ceil((my1 - min(corners_y)) / _STRATA_CELL_M)) + 1
+
+    transform = Affine(_STRATA_CELL_M, 0.0, mx0, 0.0, -_STRATA_CELL_M, my1)
+    cols, rows = np.meshgrid(np.arange(width) + 0.5, np.arange(height) + 0.5)
+    mxs, mys = transform * (cols.ravel(), rows.ravel())
+    nxs, nys = moll_to_nz.transform(mxs, mys)
+
+    column = np.floor((nxs - xmin) / CROP_SIZE_M)
+    in_row = (nys >= ymin) & (nys < ymax)
+    codes = np.full(nxs.shape, _UNDECIDED_CODE, dtype=np.int8)
+    codes[in_row & (column >= 0) & (column < built_cells)] = _BUILT_CODE
+    return Strata(codes=codes.reshape(height, width), transform=transform,
+                  crs=CRS.from_string(MOLLWEIDE))
+
+
+def _record_draws(monkeypatch):
+    """Every ask put to the enumerator, so a test can see how much ground the
+    sampler went looking for - which is what the shortfall pre-check bounds."""
+    from data.aerial.corpus import discover_pool as module
+
+    real = module.candidate_cells
+    calls: list[dict] = []
+
+    def recording(footprint, crs, seed, limit, **kwargs):
+        cells = real(footprint, crs, seed, limit, **kwargs)
+        calls.append({"limit": limit, "returned": len(cells)})
+        return cells
+
+    monkeypatch.setattr(module, "candidate_cells", recording)
+    return calls
+
+
+# ── the brief's three ────────────────────────────────────────────────────────
+def test_a_block_whose_supply_is_short_is_capped_not_spun_on(monkeypatch):
+    """The failure this whole design exists to avoid: looping forever against
+    a quota the ground cannot satisfy. southern measured 0.8x.
+
+    The last two assertions are the ones the guard has to earn. Without the
+    pre-check the first two still pass - ten cells is all there is either way -
+    so a test that stopped there would be exactly the worthless guard-test this
+    branch has already caught twice.
+    """
+    from data.aerial.corpus.discover_pool import CANDIDATES_PER_CROP, discover_pool
+
+    calls = _record_draws(monkeypatch)
+    result = discover_pool(plans=_one_block_plan(supply=10),
+                           strata=_fake_strata(built_cells=10),
+                           targets={"built": 100}, seed=1)
+    assert result.shortfalls, "a short block must report, not silently succeed"
+    assert len(result.entries) == 10
+
+    assert calls, "the sampler must actually enumerate something"
+    assert max(c["limit"] for c in calls) <= 10 * CANDIDATES_PER_CROP, (
+        "the enumerator was asked for more ground than the census says exists; "
+        "the shortfall pre-check did not reduce the target to the measured "
+        "supply")
+    assert len(calls) == 1, (
+        "one bounded pass fills a target the census has already capped; more "
+        "than one is the sampler retrying against a quota it was told up front "
+        "it cannot reach")
+
+
+def test_sampling_is_deterministic_under_seed():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    a = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
+                      targets={"built": 20}, seed=3)
+    b = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
+                      targets={"built": 20}, seed=3)
+    assert [e.crop_id for e in a.entries] == [e.crop_id for e in b.entries]
+    assert len(a.entries) == 20
+
+    c = discover_pool(plans=_one_block_plan(supply=50), strata=_fake_strata(50),
+                      targets={"built": 20}, seed=4)
+    assert [e.crop_id for e in c.entries] != [e.crop_id for e in a.entries], (
+        "a different seed must draw different ground, or the seed is decorative")
+
+
+def test_the_refiner_is_called_only_for_undecidable_cells():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    seen = []
+
+    def refiner(cells):
+        seen.extend(cells)
+        return ["agriculture"] * len(cells)
+
+    strata = _fake_strata(built_cells=5, undecided_cells=15)
+    result = discover_pool(plans=_one_block_plan(supply=20), strata=strata,
+                           targets={"built": 5, "agriculture": 5}, seed=1,
+                           cover_refiner=refiner)
+    assert 0 < len(seen) <= 15, "refiner must see undecidable cells only"
+    for ref in seen:
+        lon, lat = _centroid_lonlat(ref)
+        assert strata.classify(lon, lat) is None, (
+            f"the refiner was handed {ref}, which the strata already decided")
+    assert not result.shortfalls, result.shortfalls
+    assert len(result.entries) == 10
+
+
+def _centroid_lonlat(ref):
+    to_wgs = Transformer.from_crs(ref.crs, "EPSG:4326", always_xy=True)
+    xmin, ymin, xmax, ymax = ref.bbox
+    return to_wgs.transform((xmin + xmax) / 2.0, (ymin + ymax) / 2.0)
+
+
+# ── what the pre-check actually records ──────────────────────────────────────
+def test_the_measured_supply_replaces_the_target_it_could_not_meet():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=10),
+                           strata=_fake_strata(built_cells=10),
+                           targets={"built": 100}, seed=1)
+    (block,) = result.blocks
+    assert block.block == "southern"
+    assert block.target["built"] == 100
+    assert block.supply["built"] == 10
+    assert block.capped["built"] == 10, (
+        "the target must be REDUCED to the measured supply, not retried")
+    assert result.shortfalls == {"southern/built": 90}
+    assert "supply" in result.reasons["southern/built"]
+
+
+def test_a_capped_blocks_deficit_moves_to_a_block_with_headroom():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    plans = (_one_block_plan(supply=4, block="southern")
+             + _one_block_plan(supply=60, block="naip", source_id="us_naip",
+                               product_id="us_naip_dop", region="california"))
+    # southern's share of 20 is 3, naip's is 7 (PILOT_BLOCK_SHARES, renormalised
+    # over the two blocks present). southern can only supply... it can supply 4,
+    # so make the ask bigger than its ground.
+    result = discover_pool(plans=plans, strata=_fake_strata(60),
+                           targets={"built": 40}, seed=5)
+    by_block = {b.block: b for b in result.blocks}
+    assert by_block["southern"].capped["built"] == 4
+    assert by_block["southern"].final["built"] == 4
+    moved = {r.unit: r for r in result.redistribution}
+    assert "built" in moved
+    assert moved["built"].moved.get("naip", 0) > 0
+    assert by_block["naip"].final["built"] > by_block["naip"].capped["built"]
+    assert len(result.entries) == 40, (
+        "the whole target is still met - the deficit went somewhere with ground")
+
+
+def test_undecided_ground_is_supply_only_for_the_units_the_rasters_cannot_decide():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=20),
+                           strata=_fake_strata(built_cells=0,
+                                               undecided_cells=20),
+                           targets={"built": 5, "forest": 5}, seed=1,
+                           cover_refiner=lambda cells: ["forest"] * len(cells))
+    (block,) = result.blocks
+    assert block.supply["built"] == 0, (
+        "undecided ground can never fill `built` - the rasters decide that one, "
+        "and they said no")
+    assert block.supply["forest"] >= 20
+    assert result.shortfalls == {"southern/built": 5}
+    assert len(result.entries) == 5
+
+
+def test_without_a_refiner_the_refinable_units_are_reported_not_defaulted():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=20),
+                           strata=_fake_strata(built_cells=5,
+                                               undecided_cells=15),
+                           targets={"built": 5, "agriculture": 5}, seed=1)
+    assert result.entries and len(result.entries) == 5
+    assert set(result.shortfalls) == {"southern/agriculture"}
+    assert "refin" in result.reasons["southern/agriculture"]
+
+
+def test_a_target_naming_something_that_is_not_a_quota_unit_is_refused():
+    from data.aerial.corpus.discover_pool import discover_pool
+    from data.aerial.corpus.plan_pool import NotAQuotaUnitError
+
+    with pytest.raises(NotAQuotaUnitError):
+        discover_pool(plans=_one_block_plan(supply=4),
+                      strata=_fake_strata(4), targets={"suburban": 2}, seed=1)
+
+
+def test_crops_drawn_from_one_footprint_never_overlap():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=50),
+                           strata=_fake_strata(50), targets={"built": 30},
+                           seed=11)
+    boxes = [e.bbox for e in result.entries]
+    assert len(set(boxes)) == len(boxes)
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            assert not (a[0] < b[2] and b[0] < a[2]
+                        and a[1] < b[3] and b[1] < a[3]), "crops overlap"
+
+
+def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():
+    from data.aerial.corpus.discover_pool import DiscoveryPlan, discover_pool
+
+    plan = _one_block_plan(supply=10)[0]
+    blind = DiscoveryPlan(**{**plan.__dict__, "boundaries": None})
+    result = discover_pool(plans=[blind], strata=_fake_strata(10),
+                           targets={"built": 5}, seed=1)
+    assert not result.entries
+    assert any("admin_region_unresolved" in r.reason for r in result.refusals)
