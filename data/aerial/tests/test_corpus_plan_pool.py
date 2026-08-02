@@ -15,9 +15,9 @@ import pytest
 from data.aerial.corpus.attribution import CentroidRegion
 from data.aerial.corpus.lattice import CROP_SIZE_M, crop_cell_from_id
 from data.aerial.corpus.plan_pool import (
-    DEFAULT_POOL_CAPS, PILOT_BLOCK_SHARES, PILOT_CROPS, POOL_OVERBUILD,
-    DuplicateProductIdError, PoolCaps, assert_unique_product_ids, build_pool,
-    pool_targets,
+    DEFAULT_POOL_CAPS, PILOT_BLOCK_SHARES, PILOT_CROPS, POOL_CAP_NAMES,
+    POOL_OVERBUILD, DuplicateProductIdError, PoolCapLedger, PoolCaps,
+    assert_unique_product_ids, build_pool, pool_targets,
 )
 from data.aerial.probe.checks import GATING_CHECKS, CheckResult
 from data.aerial.probe.runner import ProbeRecord, ProbeStore
@@ -256,6 +256,24 @@ def test_a_crop_whose_admin_region_cannot_be_resolved_is_refused_and_counted(tmp
 
 
 # ── caps ──────────────────────────────────────────────────────────────────────
+def test_the_cap_ledger_declares_what_it_did_not_evaluate():
+    """`PoolCapLedger` is shared with `discover_pool`, which cannot evaluate the
+    source-tile cap because it draws from ground rather than from a tile index.
+    A cap left out has to be VISIBLY out: absent from `binds`, named in
+    `deferred`. A 0 in `binds` would read as 'enforced, never bound'."""
+    ledger = PoolCapLedger(DEFAULT_POOL_CAPS, {"eu_rest": 1000},
+                           enforced=[n for n in POOL_CAP_NAMES
+                                     if n != "source_tile"])
+    assert ledger.deferred == ("source_tile",)
+    assert "source_tile" not in ledger.binds
+    assert set(ledger.binds) | set(ledger.deferred) == set(POOL_CAP_NAMES)
+    assert ledger.limit("provider", "eu_rest") == 500
+    assert ledger.limit("survey", "eu_rest") == 150
+    assert ledger.limit("admin_region", "eu_rest") == 200
+    with pytest.raises(ValueError, match="unknown cap name"):
+        PoolCapLedger(DEFAULT_POOL_CAPS, {}, enforced=["min_separation"])
+
+
 def test_source_tile_cap_is_four(tmp_path):
     assert DEFAULT_POOL_CAPS.source_tile_max == 4
     res = build_pool(registry=_registry(), probe_store=_store(tmp_path),

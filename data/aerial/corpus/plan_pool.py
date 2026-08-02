@@ -218,6 +218,115 @@ class PoolCaps:
 
 DEFAULT_POOL_CAPS = PoolCaps()
 
+#: The five §7.2 caps expressible over a `PoolEntry`, in the order they are
+#: evaluated. The order decides only which cap is NAMED for a crop that
+#: violates two at once; either way the crop is rejected. (The 2 km minimum
+#: separation is the sixth §7.2 cap and is deliberately not here - see the
+#: module header: it constrains SELECTION, and applying it to a pool would
+#: delete the alternates the allocator needs.)
+POOL_CAP_NAMES: tuple[str, ...] = ("source_tile", "spatial_cell", "provider",
+                                   "survey", "admin_region")
+
+
+class PoolCapLedger:
+    """Incremental §7.2 cap state over `PoolEntry`, evaluated as crops arrive.
+
+    Shared by `build_pool` and `discover_pool.discover_pool` so the two
+    enumeration paths cannot drift into two different readings of §7.2. It is
+    deliberately NOT `allocate.CapLedger`: that one keys the source-tile cap on
+    the bare tile id, carries the 2 km separation index this stage must not
+    apply, and reads an `allocate.Caps` whose shares are `Fraction`s. Both are
+    right for selection and wrong for pool construction, so they stay apart
+    and this one holds what the pool stage means.
+
+    `enforced` names the caps this ledger evaluates. It is not a dial for
+    loosening the corpus - it exists because at DISCOVERY time one cap,
+    `source_tile`, is computed over identity that does not exist yet. A cap
+    left out of `enforced` is absent from `binds` entirely rather than sitting
+    there at 0, because a 0 reads as "enforced, never bound" and that silence
+    is the whole failure mode this parameter exists to break. `deferred` names
+    what was left out, so a caller can say so in its report.
+
+    Counts are kept for every cap including the deferred ones, so `count` can
+    be used to SHOW that a deferred cap could not have bound.
+    """
+
+    _SHARES = ("provider", "survey", "admin_region")
+
+    def __init__(self, caps: PoolCaps, block_targets: Mapping[str, int], *,
+                 enforced: Sequence[str] = POOL_CAP_NAMES) -> None:
+        unknown = sorted(set(enforced) - set(POOL_CAP_NAMES))
+        if unknown:
+            raise ValueError(
+                f"unknown cap name(s) {unknown}; the caps this stage can "
+                f"evaluate are {list(POOL_CAP_NAMES)}")
+        self.caps = caps
+        self.block_targets = dict(block_targets)
+        chosen = set(enforced)
+        self.enforced = tuple(n for n in POOL_CAP_NAMES if n in chosen)
+        self.deferred = tuple(n for n in POOL_CAP_NAMES if n not in chosen)
+        self.binds: dict[str, int] = {name: 0 for name in self.enforced}
+        self._counts: dict[str, dict] = {name: {} for name in POOL_CAP_NAMES}
+
+    def limit(self, name: str, block: str) -> int:
+        if name in self._SHARES:
+            fraction = {"provider": self.caps.provider_fraction,
+                        "survey": self.caps.survey_fraction,
+                        "admin_region": self.caps.admin_region_fraction}[name]
+            return int(math.floor(fraction * self.block_targets.get(block, 0)))
+        if name == "source_tile":
+            return self.caps.source_tile_max
+        return self.caps.spatial_cell_cap(block)
+
+    @staticmethod
+    def _keys(e: PoolEntry) -> dict[str, list]:
+        """The counter keys one crop charges, per cap.
+
+        A source tile is identified by (source, product, tile id), not by tile
+        id alone: tile-id namespaces are per product, and several sources share
+        a block, so keying on the block would make two unrelated tiles that
+        happen to share a name share one 4-crop budget.
+
+        EVERY contributing tile is charged, not just the primary one: a
+        mosaicked crop is carried by all of its tiles, and charging only the
+        largest would let a tile appear in unlimited crops as long as it was
+        never the biggest contributor to any of them - which is exactly the
+        dominance §7.2 caps exist to prevent. Hence a list per cap.
+        """
+        return {
+            "source_tile": [(e.source_id, e.product_id, t.tile_id)
+                            for t in e.tiles],
+            "spatial_cell": [(e.block, e.spatial_cell_id)],
+            "provider": [(e.block, e.provider)],
+            "survey": [(e.block, e.survey_id)],
+            "admin_region": [(e.block, e.admin_region)],
+        }
+
+    def blocking_cap(self, e: PoolEntry) -> str | None:
+        """The first enforced cap this crop would violate, or None. Pure."""
+        keys = self._keys(e)
+        for name in self.enforced:
+            if name == "provider" and e.block in self.caps.provider_exempt_blocks:
+                continue
+            limit = self.limit(name, e.block)
+            counts = self._counts[name]
+            if any(counts.get(k, 0) >= limit for k in keys[name]):
+                return name
+        return None
+
+    def admit(self, e: PoolEntry) -> None:
+        for name, keys in self._keys(e).items():
+            counts = self._counts[name]
+            for key in keys:
+                counts[key] = counts.get(key, 0) + 1
+
+    def reject(self, name: str) -> None:
+        """Record that one crop was turned away by `name`."""
+        self.binds[name] += 1
+
+    def count(self, name: str, key) -> int:
+        return self._counts[name].get(key, 0)
+
 
 @dataclass(frozen=True)
 class PoolEntry:
@@ -439,61 +548,28 @@ def build_pool(*, registry: Registry, probe_store, tiles_by_product,
 
     accepted: list[PoolEntry] = []
     per_block: dict[str, int] = {b: 0 for b in targets}
-    by_provider: dict[tuple[str, str], int] = {}
-    by_survey: dict[tuple[str, str], int] = {}
-    by_region: dict[tuple[str, str], int] = {}
-    by_tile: dict[tuple[str, str, str], int] = {}
-    by_cell: dict[tuple[str, str], int] = {}
-    cap_binds: dict[str, int] = {"provider": 0, "survey": 0, "admin_region": 0,
-                                 "source_tile": 0, "spatial_cell": 0}
+    # Every cap this stage can express is enforced here: unlike discovery,
+    # which works from ground geometry, `build_pool` is handed the real
+    # `SourceTile`s, so `source_tile` has an identity to count.
+    ledger = PoolCapLedger(caps, targets)
 
     for e in candidates:
         target = targets.get(e.block)
         if target is None or per_block[e.block] >= target:
             continue
-        # A source tile is identified by (source, product, tile id), not by
-        # tile id alone: tile-id namespaces are per product, and several
-        # sources share a block, so keying on the block would make two
-        # unrelated tiles that happen to share a name share one 4-crop budget.
-        #
-        # EVERY contributing tile is charged, not just the primary one: a
-        # mosaicked crop is carried by all of its tiles, and charging only the
-        # largest would let a tile appear in unlimited crops as long as it was
-        # never the biggest contributor to any of them - which is exactly the
-        # dominance §7.2 caps exist to prevent.
-        tile_keys = [(e.source_id, e.product_id, t.tile_id) for t in e.tiles]
-        if any(by_tile.get(k, 0) >= caps.source_tile_max for k in tile_keys):
-            cap_binds["source_tile"] += 1
-            continue
-        if by_cell.get((e.block, e.spatial_cell_id), 0) >= caps.spatial_cell_cap(e.block):
-            cap_binds["spatial_cell"] += 1
-            continue
-        if (e.block not in caps.provider_exempt_blocks
-                and by_provider.get((e.block, e.provider), 0)
-                >= math.floor(caps.provider_fraction * target)):
-            cap_binds["provider"] += 1
-            continue
-        if (by_survey.get((e.block, e.survey_id), 0)
-                >= math.floor(caps.survey_fraction * target)):
-            cap_binds["survey"] += 1
-            continue
-        if (by_region.get((e.block, e.admin_region), 0)
-                >= math.floor(caps.admin_region_fraction * target)):
-            cap_binds["admin_region"] += 1
+        blocking = ledger.blocking_cap(e)
+        if blocking is not None:
+            ledger.reject(blocking)
             continue
 
+        ledger.admit(e)
         accepted.append(e)
         per_block[e.block] += 1
-        for key in tile_keys:
-            by_tile[key] = by_tile.get(key, 0) + 1
-        for book, key in ((by_provider, e.provider), (by_survey, e.survey_id),
-                          (by_region, e.admin_region), (by_cell, e.spatial_cell_id)):
-            book[(e.block, key)] = book.get((e.block, key), 0) + 1
 
     shortfalls = {b: t - per_block.get(b, 0) for b, t in targets.items()
                   if t - per_block.get(b, 0) > 0}
     return PoolResult(entries=tuple(accepted), refusals=tuple(refusals),
-                      cap_binds=cap_binds, shortfalls=shortfalls)
+                      cap_binds=dict(ledger.binds), shortfalls=shortfalls)
 
 
 # ── carrying a built pool to another machine ─────────────────────────────────

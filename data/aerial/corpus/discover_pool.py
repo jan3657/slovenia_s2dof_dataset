@@ -45,18 +45,46 @@ unreachable from what we have MEASURED", and undecided ground is unmeasured.
 This module answers "what is the largest target worth attempting", and for a
 unit no raster can decide, unmeasured ground is the only ground there is.
 
-WHAT THIS MODULE DOES NOT DO
-----------------------------
-It does not enforce the §7.2 anti-dominance caps. Three of the five
-(source-tile, survey, admin-region) are computed over identity that does not
-exist until real tiles are discovered - the "tile" here is the crop's own
-ground, minted per cell the way `smoke_build._synth_tiles` mints one per AOI -
-and applying a cap over a synthetic identity would report a cap that never
-binds, which is worse than reporting none. `cap_binds` is therefore empty and
-the caps stay where they already are, in `plan_pool.build_pool` and
-`allocate`. A caller that ships this pool without passing it through a
-cap-enforcing stage gets an uncapped pool; that is a wiring requirement for
-Task 7, and it is recorded here rather than half-done.
+THE §7.2 CAPS: FOUR ENFORCED, ONE DECLARED DEFERRED
+---------------------------------------------------
+The draw is made under `PoolCaps`, using `plan_pool.PoolCapLedger` - the same
+ledger `build_pool` enforces with, so the two enumeration paths cannot drift
+into two readings of §7.2 - and `cap_binds` counts the rejections per cap.
+
+Four of the five caps rest on identity this stage genuinely has:
+
+  * `provider` is the source's organisation, straight out of the registry.
+  * `spatial_cell` is 10 km of ground under the crop's own centre.
+  * `admin_region` is resolved from that centre against the plan's boundary
+    layer. It does NOT need tile identity: `_synthetic_tile` mints an id that
+    deliberately matches no `attribution` tile-id decoder, so every region here
+    comes from the polygon the crop's centre falls in - real geography, and if
+    anything more trustworthy than a decode of somebody's filename.
+  * `survey` is (product x region x year) with the year taken from the PLAN's
+    declared acquisition window rather than from a per-tile date. That
+    partition is real but COARSER than the one fetch will compute: several
+    survey years inside one product and region collapse into one key here. It
+    therefore binds conservatively - earlier than the true partition would,
+    never later - which is the safe direction for an anti-dominance cap and
+    the wrong direction for a shortfall, so a unit short for that reason says
+    so in `reasons`.
+
+The fifth, `source_tile`, is NOT enforced, and is declared rather than
+silently skipped. National discovery works from footprints, not from item
+indexes; which real tile carries a given crop is a per-route question answered
+at fetch time, and several routes (WMS, WMTS) have no tile index at all. The
+tile minted here is the crop's own cell, so every entry carries a tile id no
+other entry shares and a cap of 4 crops per tile could not bind if it were
+applied - it would report a guarantee it never made. So it is left out of
+`cap_binds` entirely (an entry sitting at 0 reads as "enforced, never bound")
+and named in `DiscoveryResult.deferred_caps`, with its reason in
+`DEFERRED_CAP_REASONS`. `test_the_source_tile_cap_is_declared_deferred_...`
+proves the "could not bind" claim rather than asserting it.
+
+A caller that ships this pool must still pass it through `allocate`, which
+enforces the source-tile cap and the 2 km separation over crops that by then
+carry real tiles. That is a wiring requirement for the ingest path, and it is
+recorded here rather than half-done.
 
 No network, no clock. `cover_refiner` is a callable so the one part that would
 reach out - a WorldCover read - is injected, and every test passes a fake.
@@ -83,8 +111,9 @@ from data.aerial.corpus.lattice import (
     CROP_SIZE_M, cell_centre, crop_id, spatial_cell_id_for, split_block_id_for,
 )
 from data.aerial.corpus.plan_pool import (
-    PILOT_BLOCK_SHARES, PoolEntry, PoolRefusal, PoolResult,
-    QUOTA_FAMILY_SHARES, assert_quota_units, quota_unit_of,
+    DEFAULT_POOL_CAPS, PILOT_BLOCK_SHARES, POOL_CAP_NAMES, PoolCapLedger,
+    PoolCaps, PoolEntry, PoolRefusal, PoolResult, QUOTA_FAMILY_SHARES,
+    assert_quota_units, quota_unit_of,
 )
 from data.aerial.corpus.strata import (
     BUILT_FRACTION_THRESHOLD, QUOTA_FAMILIES, UNDECIDED_KEY, census,
@@ -125,6 +154,27 @@ CANDIDATES_PER_CROP = 4
 #: REPORTED short - which is the whole posture of this module, and better than
 #: an unbounded draw that dies of memory halfway through a national run.
 MAX_CELLS_PER_PASS = 200_000
+
+#: The §7.2 caps this stage cannot evaluate, and why. Machine-readable because
+#: a cap that cannot bind has to be DECLARED rather than skipped: a report
+#: reading `DiscoveryResult.deferred_caps` gets the name, and this gets the
+#: sentence to print beside it.
+DEFERRED_CAP_REASONS: Mapping[str, str] = {
+    "source_tile": (
+        "source_tile: national discovery draws from footprints, not from item "
+        "indexes - which real tile carries a crop is a per-route question "
+        "answered at fetch time, and WMS/WMTS routes have no tile index at "
+        "all. The tile recorded here is the crop's own cell, so every entry "
+        "carries a tile id no other entry shares and a cap of "
+        f"{DEFAULT_POOL_CAPS.source_tile_max} crops per tile could not bind. "
+        "It is enforced downstream, by `allocate`, over real tiles."),
+}
+
+#: What discovery enforces, and what it defers. Kept as a pair so a reader
+#: never has to infer one from the other.
+DISCOVERY_DEFERRED_CAPS: tuple[str, ...] = tuple(sorted(DEFERRED_CAP_REASONS))
+DISCOVERY_ENFORCED_CAPS: tuple[str, ...] = tuple(
+    name for name in POOL_CAP_NAMES if name not in DEFERRED_CAP_REASONS)
 
 #: Passes allowed over a block before it is reported short. A second pass only
 #: ever helps when the first drew an unlucky family mix; a pass that accepts
@@ -237,6 +287,12 @@ class DiscoveryResult(PoolResult):
     redistribution: tuple[Redistribution, ...] = ()
     reasons: Mapping[str, str] = field(default_factory=dict)
     built_threshold: float = BUILT_FRACTION_THRESHOLD
+    #: §7.2 caps this stage could not evaluate, named so that a report can say
+    #: which guarantees the pool does NOT yet carry. `cap_binds` holds exactly
+    #: the caps that WERE enforced, so the two together are the whole story and
+    #: neither an absent key nor a zero has to be guessed at. Reasons are in
+    #: `DEFERRED_CAP_REASONS`.
+    deferred_caps: tuple[str, ...] = ()
 
 
 def unit_ground_km2(counts: Mapping[str, int], unit: str) -> float:
@@ -527,7 +583,8 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                   seed: int,
                   cover_refiner: Callable[[Sequence[CellRef]],
                                           Sequence[str | None]] | None = None,
-                  *, block_shares: Mapping[str, float] | None = None,
+                  *, caps: PoolCaps = DEFAULT_POOL_CAPS,
+                  block_shares: Mapping[str, float] | None = None,
                   candidates_per_crop: int = CANDIDATES_PER_CROP,
                   max_cells_per_pass: int = MAX_CELLS_PER_PASS,
                   max_rounds: int = MAX_DRAW_ROUNDS) -> DiscoveryResult:
@@ -549,10 +606,16 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
     UTM zones), and a bare bbox in that setting is ambiguous. `CellRef` already
     carries both, so nothing has to be paired up by position.
 
+    `caps` are the §7.2 anti-dominance caps. Four of the five are enforced as
+    the draw proceeds and counted in `cap_binds`; `source_tile` is declared in
+    `DiscoveryResult.deferred_caps` instead - see the module header for why,
+    and for why declaring it beats applying it over a synthetic identity.
+
     Shortfalls are reported against what each block was ASKED for, not against
     the capped target it was given - a cap that hid the deficit it created
     would be the same silent success this module exists to prevent. Keys are
-    `"<block>/<unit>"`; `DiscoveryResult.reasons` says why for each one.
+    `"<block>/<unit>"`; `DiscoveryResult.reasons` says why for each one, and a
+    unit held short by a cap rather than by the ground says which cap.
     """
     plans = list(plans)
     if not plans:
@@ -582,6 +645,15 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
     final, redistributed = redistribute(target, supply)
     moved_to = {r.unit: r.moved for r in redistributed}
 
+    # The share caps are fractions OF THE BLOCK, and the block being built is
+    # the post-redistribution one: `final`, not `target`. A block whose ground
+    # forced its target down to a third would otherwise get a provider budget
+    # sized for a corpus it is not going to have, and the cap would sit above
+    # the whole block and never bind.
+    ledger = PoolCapLedger(
+        caps, {block: sum(units.values()) for block, units in final.items()},
+        enforced=DISCOVERY_ENFORCED_CAPS)
+
     entries: list[PoolEntry] = []
     refusals: list[PoolRefusal] = []
     blocks_out: list[BlockCensus] = []
@@ -594,6 +666,10 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
         filled = {unit: 0 for unit in final[block]}
         seen: set[str] = set()
         unresolved: dict[str, int] = {}
+        # cap rejections for THIS block, per unit, so a unit short because a
+        # cap bound is not reported as a unit short because the draw was
+        # unlucky - which is the advice `_reason` would otherwise give.
+        blocked: dict[str, dict[str, int]] = {}
 
         for rnd in range(max_rounds):
             if not any(n > 0 for n in remaining.values()):
@@ -622,7 +698,7 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     if remaining.get(unit, 0) <= 0:
                         continue
                     _accept(plan, ref, provider, unit, entries, seen,
-                            remaining, filled, unresolved)
+                            remaining, filled, unresolved, ledger, blocked)
 
                 if cover_refiner is None or not undecided:
                     continue
@@ -648,8 +724,9 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                         unit = _unit_of(label)
                         if unit is None or remaining.get(unit, 0) <= 0:
                             continue
-                        if _accept(plan, ref, provider, unit, entries,
-                                   seen, remaining, filled, unresolved):
+                        if _accept(plan, ref, provider, unit, entries, seen,
+                                   remaining, filled, unresolved, ledger,
+                                   blocked):
                             progressed = True
                     if not progressed:
                         break
@@ -682,7 +759,8 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
             reasons[key] = _reason(block, unit, asked, supply[block][unit],
                                    final[block][unit], filled[unit],
                                    moved_to.get(unit, {}),
-                                   cover_refiner is not None)
+                                   cover_refiner is not None,
+                                   blocked.get(unit, {}))
         blocks_out.append(BlockCensus(
             block=block, counts=dict(counts[block]), supply=dict(supply[block]),
             target=dict(target[block]),
@@ -691,15 +769,17 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
             final=dict(final[block])))
 
     return DiscoveryResult(
-        entries=tuple(entries), refusals=tuple(refusals), cap_binds={},
-        shortfalls=shortfall, blocks=tuple(blocks_out),
-        redistribution=redistributed, reasons=reasons,
-        built_threshold=BUILT_FRACTION_THRESHOLD)
+        entries=tuple(entries), refusals=tuple(refusals),
+        cap_binds=dict(ledger.binds), shortfalls=shortfall,
+        blocks=tuple(blocks_out), redistribution=redistributed, reasons=reasons,
+        built_threshold=BUILT_FRACTION_THRESHOLD,
+        deferred_caps=tuple(ledger.deferred))
 
 
 def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
             entries: list, seen: set, remaining: dict, filled: dict,
-            unresolved: dict) -> bool:
+            unresolved: dict, ledger: PoolCapLedger,
+            blocked: dict) -> bool:
     """Mint the entry, or count why it could not be minted. True if accepted."""
     try:
         entry = _entry(plan, ref, provider)
@@ -709,6 +789,21 @@ def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
         # count the same refusal again.
         seen.add(crop_id(plan.product_id, ref.cell()))
         return False
+    blocking = ledger.blocking_cap(entry)
+    if blocking is not None:
+        ledger.reject(blocking)
+        blocked.setdefault(unit, {})
+        blocked[unit][blocking] = blocked[unit].get(blocking, 0) + 1
+        # Marked seen, and `remaining` deliberately left alone. Cap counts only
+        # ever grow and the limits are fixed, so a cell blocked once is blocked
+        # for the rest of the run; re-offering it next pass would count the
+        # same rejection twice and find the same answer. Leaving `remaining`
+        # untouched is what lets the draw go looking for the crop somewhere the
+        # cap has room, and what makes it a reported SHORTFALL if there is
+        # nowhere - never a silently smaller quota.
+        seen.add(entry.crop_id)
+        return False
+    ledger.admit(entry)
     entries.append(entry)
     seen.add(entry.crop_id)
     remaining[unit] -= 1
@@ -717,8 +812,35 @@ def _accept(plan: DiscoveryPlan, ref: CellRef, provider: str, unit: str,
 
 
 def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
-            got: int, moved: Mapping[str, int], had_refiner: bool) -> str:
-    """Why one unit came up short, in the terms the decision was made in."""
+            got: int, moved: Mapping[str, int], had_refiner: bool,
+            blocked: Mapping[str, int]) -> str:
+    """Why one unit came up short, in the terms the decision was made in.
+
+    A cap that turned crops away is APPENDED to the ground-based reason rather
+    than replacing it, because both can be true at once - a block can be short
+    of ground AND have hit its provider ceiling on the ground it had - and the
+    two call for opposite actions. Without it a cap-held unit reads as an
+    unlucky draw and the reason below advises raising the pass budget, which
+    would spend a national footprint's worth of draws on a limit that is not
+    going to move.
+    """
+    return _ground_reason(block, unit, asked, supply_n, attempted, got, moved,
+                          had_refiner, blocked) + _cap_note(unit, blocked)
+
+
+def _cap_note(unit: str, blocked: Mapping[str, int]) -> str:
+    if not blocked:
+        return ""
+    named = ", ".join(f"{cap} ({n})" for cap, n in sorted(blocked.items()))
+    return (f" The §7.2 anti-dominance cap(s) {named} turned away "
+            f"{sum(blocked.values())} further {unit!r} cell(s). Raising the "
+            f"pass budget will not fill those; only more ground under a "
+            f"different provider, survey, region or 10 km cell will.")
+
+
+def _ground_reason(block: str, unit: str, asked: int, supply_n: int,
+                   attempted: int, got: int, moved: Mapping[str, int],
+                   had_refiner: bool, blocked: Mapping[str, int]) -> str:
     if supply_n < asked:
         where = (", ".join(f"{b} +{n}" for b, n in moved.items() if n)
                  or "nowhere with headroom")
@@ -737,6 +859,13 @@ def _reason(block: str, unit: str, asked: int, supply_n: int, attempted: int,
                 f"a per-unit supply of {supply_n} can still be jointly "
                 f"infeasible, and the refiner labelled the drawn cells "
                 f"otherwise.")
+    if blocked:
+        # Without this branch the one below would advise raising the pass
+        # budget, and the cap note would then contradict it in the same
+        # sentence. The ground was reached; a cap sent it back.
+        return (f"caps: {got} of {asked} {unit!r} crop(s) filled from "
+                f"{attempted} attempted, against a censused {supply_n}. The "
+                f"ground is there and the draw reached it.")
     return (f"draw: {got} of {asked} {unit!r} crop(s) filled from {attempted} "
             f"attempted, though the census measured {supply_n}. The ground is "
             f"there and the draw did not reach it inside its pass budget - "
