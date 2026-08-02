@@ -39,6 +39,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from datetime import date
+from fractions import Fraction
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -62,6 +63,21 @@ PILOT_CROPS = 50_000
 PILOT_BLOCK_SHARES: dict[str, float] = {
     "si_neighbours": 0.20, "eu_rest": 0.30, "naip": 0.35, "southern": 0.15}
 POOL_OVERBUILD = 1.7
+
+# Spec D1: the five built families merge into one quota unit. No cheap global
+# layer distinguishes suburban from industrial from transport - WorldCover has
+# one built class, and SMOD's gradient separates density, not function. Every
+# crop still carries its ten-family RemoteCLIP label; only the QUOTA changes.
+QUOTA_FAMILY_SHARES: dict[str, Fraction] = {
+    "built": Fraction(36, 100),          # was suburban 12 + dense_urban 8
+                                         #   + industrial 7 + transport 5
+                                         #   + construction 4
+    "agriculture": Fraction(22, 100),
+    "forest": Fraction(18, 100),
+    "rural_village": Fraction(15, 100),
+    "water": Fraction(5, 100),
+    "mountain": Fraction(4, 100),
+}
 
 
 class DuplicateProductIdError(ValueError):
