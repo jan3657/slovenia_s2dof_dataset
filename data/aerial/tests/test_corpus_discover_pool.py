@@ -814,6 +814,50 @@ def test_a_rendered_route_needs_no_index_and_is_counted_fetchable():
     assert _resolution_of(result).route_rendered
 
 
+def test_a_bucket_holds_its_cells_whole_so_a_bbox_query_cannot_miss_an_item():
+    """The property the whole batching argument rests on.
+
+    One query per bucket is only sound because every crop cell lies INSIDE one
+    bucket: an item covering any part of such a cell must intersect the
+    bucket's bbox, so a bbox query for the bucket returns it. A bucket size
+    that was not a whole number of crop cells would put cells on a boundary and
+    a cell's covering item could sit outside the box that was asked about -
+    silently, as a `no_covering_item` drop.
+    """
+    from data.aerial.corpus.discover_pool import (
+        RESOLUTION_BUCKET_M, resolution_buckets,
+    )
+    from data.aerial.corpus.lattice import CROP_SIZE_M
+
+    assert RESOLUTION_BUCKET_M % CROP_SIZE_M == 0, (
+        f"{RESOLUTION_BUCKET_M} m is not a whole number of {CROP_SIZE_M} m "
+        f"crop cells, so a crop cell can straddle two buckets")
+
+    cell = _origin_cell()
+    refs = tuple(_row_refs(cell, n=64))
+    buckets = resolution_buckets(refs)
+    assert 1 < len(buckets) < len(refs), (
+        f"64 cells in a row must share buckets and span more than one; got "
+        f"{len(buckets)}")
+    placed = 0
+    for (bx0, by0, bx1, by1), indices in buckets:
+        for i in indices:
+            x0, y0, x1, y1 = refs[i].bbox
+            assert bx0 <= x0 and x1 <= bx1 and by0 <= y0 and y1 <= by1, (
+                f"cell {refs[i]} is not wholly inside its own bucket")
+            placed += 1
+    assert placed == len(refs), "every cell must be in exactly one bucket"
+
+
+def _row_refs(cell, n: int):
+    from data.aerial.corpus.footprint_index import CellRef
+    from data.aerial.corpus.lattice import Cell, cell_bbox
+
+    for i in range(n):
+        c = Cell(crs=NZ_CRS, size_m=CROP_SIZE_M, ix=cell.ix + i, iy=cell.iy)
+        yield CellRef(crs=NZ_CRS, col=c.ix, row=c.iy, bbox=cell_bbox(c))
+
+
 def test_without_a_resolver_an_item_index_route_is_reported_unfetchable():
     """The pre-Task-11 behaviour, kept for the offline tests that rely on it -
     but no longer silent. A synthetic tile on an item-index route is a crop
