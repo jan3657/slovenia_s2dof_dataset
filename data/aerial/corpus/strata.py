@@ -328,6 +328,11 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     count would be quietly wrong for the one source this happens to (NZ).
     Split such a footprint into its two halves and add the censuses.
     """
+    counts = dict.fromkeys(QUOTA_FAMILIES, 0.0)
+    if geom_wgs84.is_empty:
+        # An intersection that came back empty is "none of it", not a crash:
+        # `.bounds` is () on an empty geometry and would fail to unpack below.
+        return {name: int(round(area)) for name, area in counts.items()}
     minx, _, maxx, _ = geom_wgs84.bounds
     if minx < -180.0 or maxx > 180.0:
         raise ValueError(
@@ -335,7 +340,6 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
             f"longitude {minx} .. {maxx}, which reprojects to a band across the "
             f"whole world rather than to the strip it means. Split it at the "
             f"antimeridian and add the two censuses.")
-    counts = dict.fromkeys(QUOTA_FAMILIES, 0.0)
     geom = _to_grid_crs_geometry(strata, geom_wgs84)
     window = _window_of(strata, geom)
     if window is not None:

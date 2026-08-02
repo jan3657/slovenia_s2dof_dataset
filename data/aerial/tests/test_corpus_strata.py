@@ -332,6 +332,8 @@ def test_census_only_counts_cells_inside_the_geometry(tmp_path):
     assert census(st, box(lon0, lat1, lon1, lat0))["built"] == 4
 
     # a geometry entirely off the grid counts nothing rather than raising
-    off = box(30.0, 40.0, 30.1, 40.1)
-    assert census(st, off) == {"built": 0, "agriculture": 0, "forest": 0,
-                               "rural_village": 0, "water": 0, "mountain": 0}
+    nothing = {"built": 0, "agriculture": 0, "forest": 0, "rural_village": 0,
+               "water": 0, "mountain": 0}
+    assert census(st, box(30.0, 40.0, 30.1, 40.1)) == nothing
+    # and so does an intersection that came back empty - .bounds is () there
+    assert census(st, box(0, 0, 1, 1).intersection(box(5, 5, 6, 6))) == nothing
