@@ -619,3 +619,256 @@ def test_a_crop_with_no_resolvable_admin_region_is_refused_and_counted():
                            targets={"built": 5}, seed=1)
     assert not result.entries
     assert any("admin_region_unresolved" in r.reason for r in result.refusals)
+
+
+# ── resolution: from drawn ground to a real asset href ───────────────────────
+#
+# A cell drawn from a footprint has no asset href, and on an item-index route
+# (STAC, WFS) there is nothing to fetch without one - measured live by Task 8,
+# 0 of 36. These fixtures stand in for a route's own index: a FIXED item list,
+# handed to the real matcher, so no test reaches the network and the matching
+# under test is the matching production runs.
+def _tile_for_cell(ix: int, iy: int, *, crs: str = NZ_CRS,
+                   source_id: str = "nz_linz",
+                   product_id: str = "nz_linz_aerial",
+                   tile_id: str | None = None, href: str | None = None,
+                   native_gsd_m: float = 0.3):
+    """One catalogue item covering exactly one crop cell."""
+    from data.aerial.corpus.lattice import Cell, cell_bbox
+    from data.aerial.types import SourceTile
+
+    cell = Cell(crs=crs, size_m=CROP_SIZE_M, ix=ix, iy=iy)
+    tid = tile_id if tile_id is not None else f"item_{ix}_{iy}"
+    return SourceTile(
+        source_id=source_id, product_id=product_id, tile_id=tid,
+        bbox=cell_bbox(cell), tile_crs=crs, native_gsd_m=native_gsd_m,
+        acquired_start=date(2022, 3, 4), acquired_end=date(2022, 3, 4),
+        acquired_precision="day",
+        href=href if href is not None else f"https://items.invalid/{tid}.tif")
+
+
+def _row_items(n_cells: int, offset_cells: int = 0, **kw):
+    """The catalogue's answer for `_footprint(n_cells, offset_cells)`."""
+    cell = _origin_cell()
+    return [_tile_for_cell(cell.ix + offset_cells + i, cell.iy, **kw)
+            for i in range(n_cells)]
+
+
+def _fixed_index(tiles, calls: list | None = None):
+    """A `tile_resolver` over a fixed item list.
+
+    Stands in for `smoke_build.driver_tile_resolver` with the driver's answer
+    already in hand: the matching is the real one, only the query is faked,
+    which is the same device `cover_refiner` uses for WorldCover.
+    """
+    from data.aerial.corpus.discover_pool import match_cells_to_tiles
+
+    def resolve(plan, refs):
+        if calls is not None:
+            calls.append(tuple(f"{r.col}:{r.row}" for r in refs))
+        return match_cells_to_tiles(plan.crs, refs, tiles)
+
+    return resolve
+
+
+def _resolution_of(result, key: str = "nz_linz/nz_linz_aerial"):
+    return next(r for r in result.resolution if r.key == key)
+
+
+def test_a_cell_inside_an_items_footprint_resolves_to_that_items_href():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=8),
+                           strata=_fake_strata(built_cells=8),
+                           targets={"built": 8}, seed=1, caps=_LOOSE,
+                           tile_resolver=_fixed_index(_row_items(8)))
+    assert len(result.entries) == 8
+    hrefs = {t.href: t for t in _row_items(8)}
+    for entry in result.entries:
+        assert entry.href in hrefs, (
+            f"{entry.crop_id} carries {entry.href!r}, which is not an asset "
+            f"href from the route's own index")
+        assert entry.tile.href == entry.href
+        assert entry.tile_id == hrefs[entry.href].tile_id
+        # The item's own date, not the plan's declared window: the index is
+        # the only place a per-tile date exists on these routes.
+        assert entry.acquired_precision == "day"
+    assert _resolution_of(result).resolved == 8
+    assert _resolution_of(result).dropped == 0
+    assert result.fetchable == 8
+
+
+def test_a_cell_no_item_covers_is_dropped_and_the_drop_is_counted():
+    """Half the ground is in the index and half is not. The half that is not
+    must leave the pool WITH A COUNTED REASON - this plan has already closed
+    three silent-starvation bugs and an uncounted drop would be the fourth."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    covered = _row_items(4)                      # cells 0-3 of an 8-cell row
+    result = discover_pool(plans=_one_block_plan(supply=8),
+                           strata=_fake_strata(built_cells=8),
+                           targets={"built": 8}, seed=1, caps=_LOOSE,
+                           tile_resolver=_fixed_index(covered))
+    assert len(result.entries) == 4
+    res = _resolution_of(result)
+    assert res.resolved == 4
+    assert res.dropped == 4, res
+    assert res.dropped_by_reason.get("no_covering_item") == 4, res
+    assert result.fetchable == 4
+    assert any("no_covering_item" in r.reason for r in result.refusals), (
+        "a dropped cell must be reported, not merely absent from the pool")
+    assert "southern/built" in result.shortfalls
+    assert "no_covering_item" in result.reasons["southern/built"], (
+        result.reasons["southern/built"])
+
+
+def test_resolution_is_batched_not_one_query_per_cell():
+    """39,209 cells at one query each is tens of thousands of requests against
+    public national catalogues. This fails the moment somebody resolves per
+    cell: the resolver is called once per (plan, pass), never once per cell."""
+    from data.aerial.corpus.discover_pool import MAX_DRAW_ROUNDS, discover_pool
+
+    calls: list = []
+    result = discover_pool(plans=_one_block_plan(supply=60),
+                           strata=_fake_strata(built_cells=60),
+                           targets={"built": 40}, seed=1, caps=_LOOSE,
+                           tile_resolver=_fixed_index(_row_items(60), calls))
+    assert len(result.entries) == 40
+    assert calls, "the resolver was never called at all"
+    assert len(calls) <= MAX_DRAW_ROUNDS, (
+        f"one plan drawn over at most {MAX_DRAW_ROUNDS} passes must not cost "
+        f"{len(calls)} resolver calls; that is per-cell querying")
+    assert max(len(c) for c in calls) > 1, (
+        "every call carried one cell, which is per-cell querying wearing a "
+        "batch interface")
+
+
+def test_the_resolved_pool_is_deterministic_under_seed():
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    def run(seed):
+        return discover_pool(plans=_one_block_plan(supply=50),
+                             strata=_fake_strata(built_cells=50),
+                             targets={"built": 20}, seed=seed, caps=_LOOSE,
+                             tile_resolver=_fixed_index(_row_items(50)))
+
+    a, b = run(3), run(3)
+    assert [(e.crop_id, e.href) for e in a.entries] == \
+           [(e.crop_id, e.href) for e in b.entries]
+    assert len(a.entries) == 20
+    assert [e.crop_id for e in run(4).entries] != [e.crop_id for e in a.entries]
+
+
+def test_when_the_index_answers_nothing_the_fetchable_count_collapses():
+    """THE LOAD-BEARING PROOF. Break the resolution - an index that returns no
+    items - and the pool's fetchable count must go to zero with the reason
+    named. A guard whose test passes with the guard removed has happened three
+    times on this branch; this one cannot."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    common = dict(plans=_one_block_plan(supply=8),
+                  strata=_fake_strata(built_cells=8),
+                  targets={"built": 8}, seed=1, caps=_LOOSE)
+    working = discover_pool(tile_resolver=_fixed_index(_row_items(8)), **common)
+    broken = discover_pool(tile_resolver=_fixed_index([]), **common)
+
+    assert working.fetchable == 8
+    assert broken.fetchable == 0, (
+        "an index that answers nothing must leave nothing fetchable")
+    assert not broken.entries
+    assert _resolution_of(broken).dropped == 8
+    assert _resolution_of(broken).dropped_by_reason == {"no_covering_item": 8}
+    assert any("no_covering_item" in r.reason for r in broken.refusals)
+
+
+def test_an_item_in_another_crs_than_the_crop_lattice_is_dropped_not_paired():
+    """`fetch` windows a crop out of its tile by raw bbox arithmetic, so a tile
+    whose CRS is not the crop's cannot be read at all. Pairing them would ship
+    a pool that fetches nothing and blames the raster driver."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    elsewhere = [dataclasses.replace(t, tile_crs="EPSG:32760")
+                 for t in _row_items(8)]
+    result = discover_pool(plans=_one_block_plan(supply=8),
+                           strata=_fake_strata(built_cells=8),
+                           targets={"built": 8}, seed=1, caps=_LOOSE,
+                           tile_resolver=_fixed_index(elsewhere))
+    assert not result.entries
+    assert _resolution_of(result).dropped_by_reason == {"tile_crs_mismatch": 8}
+
+
+def test_a_rendered_route_needs_no_index_and_is_counted_fetchable():
+    """WMS/WMTS have no item index and never needed one: the request is built
+    from the bbox. They must not be dropped for failing to resolve."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    plan = dataclasses.replace(_one_block_plan(supply=8)[0],
+                               route_rendered=True,
+                               href="https://wms.invalid/service")
+    result = discover_pool(plans=[plan], strata=_fake_strata(built_cells=8),
+                           targets={"built": 8}, seed=1, caps=_LOOSE,
+                           tile_resolver=_fixed_index([]))
+    assert len(result.entries) == 8
+    assert result.fetchable == 8
+    assert all(e.href == "https://wms.invalid/service" for e in result.entries)
+    assert _resolution_of(result).route_rendered
+
+
+def test_a_bucket_holds_its_cells_whole_so_a_bbox_query_cannot_miss_an_item():
+    """The property the whole batching argument rests on.
+
+    One query per bucket is only sound because every crop cell lies INSIDE one
+    bucket: an item covering any part of such a cell must intersect the
+    bucket's bbox, so a bbox query for the bucket returns it. A bucket size
+    that was not a whole number of crop cells would put cells on a boundary and
+    a cell's covering item could sit outside the box that was asked about -
+    silently, as a `no_covering_item` drop.
+    """
+    from data.aerial.corpus.discover_pool import (
+        RESOLUTION_BUCKET_M, resolution_buckets,
+    )
+    from data.aerial.corpus.lattice import CROP_SIZE_M
+
+    assert RESOLUTION_BUCKET_M % CROP_SIZE_M == 0, (
+        f"{RESOLUTION_BUCKET_M} m is not a whole number of {CROP_SIZE_M} m "
+        f"crop cells, so a crop cell can straddle two buckets")
+
+    cell = _origin_cell()
+    refs = tuple(_row_refs(cell, n=64))
+    buckets = resolution_buckets(refs)
+    assert 1 < len(buckets) < len(refs), (
+        f"64 cells in a row must share buckets and span more than one; got "
+        f"{len(buckets)}")
+    placed = 0
+    for (bx0, by0, bx1, by1), indices in buckets:
+        for i in indices:
+            x0, y0, x1, y1 = refs[i].bbox
+            assert bx0 <= x0 and x1 <= bx1 and by0 <= y0 and y1 <= by1, (
+                f"cell {refs[i]} is not wholly inside its own bucket")
+            placed += 1
+    assert placed == len(refs), "every cell must be in exactly one bucket"
+
+
+def _row_refs(cell, n: int):
+    from data.aerial.corpus.footprint_index import CellRef
+    from data.aerial.corpus.lattice import Cell, cell_bbox
+
+    for i in range(n):
+        c = Cell(crs=NZ_CRS, size_m=CROP_SIZE_M, ix=cell.ix + i, iy=cell.iy)
+        yield CellRef(crs=NZ_CRS, col=c.ix, row=c.iy, bbox=cell_bbox(c))
+
+
+def test_without_a_resolver_an_item_index_route_is_reported_unfetchable():
+    """The pre-Task-11 behaviour, kept for the offline tests that rely on it -
+    but no longer silent. A synthetic tile on an item-index route is a crop
+    with nothing to fetch, and the result says so as a NUMBER."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    result = discover_pool(plans=_one_block_plan(supply=8),
+                           strata=_fake_strata(built_cells=8),
+                           targets={"built": 8}, seed=1, caps=_LOOSE)
+    assert len(result.entries) == 8
+    assert result.fetchable == 0
+    res = _resolution_of(result)
+    assert res.kept_unfetchable == 8
+    assert "no_tile_resolver" in res.reason
