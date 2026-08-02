@@ -16,6 +16,12 @@ and the 40 cells sum to exactly 50,000.
 Shares are `Fraction`s, not floats: 0.35 * 0.07 * 50000 is 1224.9999999999998
 in binary floating point, and a quota table that sums to 49,999 because of
 that is a bug nobody would find.
+
+A quota cell's `family` is a QUOTA UNIT (spec D1's six), while a crop's
+`SceneLabel.primary_family` is one of the ten RemoteCLIP scene families. The
+allocator groups the pool through `plan_pool.quota_unit_of`, which is the one
+bridge between the two vocabularies. Only the grouping changes: every crop
+keeps its ten-family label, in the parquet and in `ccr_v1`.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
+from data.aerial.corpus.plan_pool import quota_unit_of
 from data.aerial.corpus.proximity import SpatialIndex
 
 BLOCKS = ("si_neighbours", "eu_rest", "naip", "southern")
@@ -274,8 +281,15 @@ class _Allocation:
         self.family_shares, self.caps, self.seed = family_shares, caps, seed
         self.eligible, self.excluded = eligibility(candidates, cover, scene)
         self.by_cell: dict[tuple[str, str], list] = defaultdict(list)
+        # Grouped by QUOTA UNIT, not by the ten-family label. A quota cell
+        # says `built`; no crop is ever labelled `built` - it is labelled
+        # `suburban` or `industrial` - so grouping by the raw label leaves the
+        # built cell, 36% of the corpus, matching zero crops and reporting a
+        # 100% deficit that reads like ordinary scarcity. The label itself is
+        # untouched: it stays on the SceneLabel, in the parquet and in ccr_v1.
         for c in self.eligible:
-            self.by_cell[(c.block, scene[c.crop_id].primary_family)].append(c)
+            unit = quota_unit_of(scene[c.crop_id].primary_family)
+            self.by_cell[(c.block, unit)].append(c)
         for pool in self.by_cell.values():
             pool.sort(key=lambda c: (-c.quality_score, _tiebreak(seed, c.crop_id)))
         self.by_id = {c.crop_id: c for c in self.eligible}
