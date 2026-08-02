@@ -230,7 +230,7 @@ entries=476 fetchable=476 (100.0% of pool)
     de_niedersachsen/dop20             queries=  104 cells=  286 resolved=   63
     nz_linz/nz_imagery                 queries=    0 cells=  143 resolved=    0
     si_dof/dof050                      queries=    1 cells=    1 resolved=    0
-    us_naip/naip_pc                    queries=    0 cells=    1 resolved=    0
+    us_naip/naip_pc                    queries=    0 cells=  333 resolved=    0
 ```
 
 **5.4% -> 100.0% of the pool fetchable.** The pool is half the size, and that
