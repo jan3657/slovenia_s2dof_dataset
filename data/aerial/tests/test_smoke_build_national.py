@@ -226,6 +226,58 @@ def test_national_defaults_off():
     assert sb.build_parser().parse_args(["--national"]).national is True
 
 
+def test_the_refiner_sheds_the_pass_once_the_endpoint_has_clearly_died():
+    """A dead WorldCover bucket must cost a shorter pool and a line in the
+    report, never a wedged run. After `stall_limit` consecutive failures the
+    pass stops READING - the later cells are counted as abandoned, not as
+    further reads - which is `label_cover`'s own posture, driven here without
+    a bucket."""
+    from data.aerial.corpus.footprint_index import CellRef
+
+    calls = {"n": 0}
+
+    def dead(bbox, crs, *, version, open_dataset, timeout_s):
+        calls["n"] += 1
+        raise OSError("bucket is gone")
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, stall_limit=2, read_window=dead)
+    refs = [CellRef(crs="EPSG:25832", col=i, row=0,
+                    bbox=(i * 1024.0, 0.0, (i + 1) * 1024.0, 1024.0))
+            for i in range(5)]
+    assert refine(refs) == [None] * 5
+    assert calls["n"] == 2, "reads must stop once the endpoint has died"
+    assert report["cover_refine"]["failed"] == 2
+    assert report["cover_refine"]["abandoned"] == 3
+
+
+def test_the_refiner_labels_a_cell_from_the_window_it_read():
+    """The whole path, end to end, with only the network stubbed: a window of
+    cropland comes back as `agriculture` and is counted as labelled."""
+    import numpy as np
+    from affine import Affine
+
+    from data.aerial.corpus.footprint_index import CellRef
+
+    from data.aerial.corpus.label_cover import WORLDCOVER_DEG_PER_PIXEL
+
+    def cropland(bbox, crs, *, version, open_dataset, timeout_s):
+        # What read_cover_window returns: a window of WorldCover codes on the
+        # product's own 1/12000-degree lon/lat grid, wider than the crop, plus
+        # its geotransform and the keys it came from. Class 40 is cropland.
+        step = WORLDCOVER_DEG_PER_PIXEL
+        return (np.full((200, 200), 40, dtype="uint8"),
+                Affine(step, 0.0, 7.995, 0.0, -step, 52.005), ("k",))
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, read_window=cropland)
+    ref = CellRef(crs="EPSG:4326", col=0, row=0,
+                  bbox=(8.0, 51.995, 8.010, 52.000))
+    assert refine([ref]) == ["agriculture"]
+    assert report["cover_refine"]["labelled"] == 1
+    assert report["cover_refine"]["failed"] == 0
+
+
 def test_the_cover_refiner_maps_worldcover_onto_the_three_refinable_units():
     """Design D2: cropland/grassland -> agriculture, tree/shrub -> forest,
     bare/snow -> mountain. A crop that is mostly none of those is None, not a

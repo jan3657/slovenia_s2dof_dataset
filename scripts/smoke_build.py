@@ -774,7 +774,8 @@ def refine_unit(proportions) -> str | None:
 
 def worldcover_refiner(report: dict, *, version: str | None = None,
                        timeout_s: float | None = None,
-                       stall_limit: int | None = None):
+                       stall_limit: int | None = None,
+                       read_window=None):
     """A `cover_refiner` for `discover_pool`: one bounded WorldCover window per
     undecided cell, turned into one of the three refinable units.
 
@@ -784,7 +785,9 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
     and a line in the report, never a wedged run - which is what it cost this
     project for 5 h 24 m on 2026-08-01.
 
-    Injected as a callable, so no test can reach the network through it.
+    `discover_pool` takes this as an injected callable, so no test reaches the
+    network through it; `read_window` is injectable for the same reason one
+    level down, so the shedding above can be driven by a test without a bucket.
     """
     import rasterio
     from data.aerial.corpus.label_cover import (
@@ -793,6 +796,7 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
         worldcover_gdal_env,
     )
 
+    read_window = read_cover_window if read_window is None else read_window
     version = DEFAULT_WORLDCOVER_VERSION if version is None else version
     timeout_s = COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s
     stall_limit = COVER_STALL_LIMIT if stall_limit is None else stall_limit
@@ -814,7 +818,7 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
                     continue
                 stats["reads"] += 1
                 try:
-                    codes, transform, keys = read_cover_window(
+                    codes, transform, keys = read_window(
                         ref.bbox, ref.crs, version=version,
                         open_dataset=opener, timeout_s=timeout_s)
                 except CoverReadTimeout:
