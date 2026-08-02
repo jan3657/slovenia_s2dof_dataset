@@ -65,9 +65,28 @@ So the census is run on **built fraction**, not SMOD class:
 | block | crops | built needed km² | ≥10% built | ≥20% built | headroom @10% |
 |---|---:|---:|---:|---:|---:|
 | si_neighbours | 10,000 | 3,775 | 23,652 | 7,774 | 6.3x |
-| eu_rest | 15,000 | 5,662 | 16,542 | 7,028 | 2.9x (tight) |
+| eu_rest | 15,000 | 5,662 | 16,542 + 28,135 DE | 7,028 | **7.9x** (corrected) |
 | naip | 17,500 | 6,606 | 167,471 | 61,580 | 25.4x |
 | **southern** | 7,500 | 2,831 | **2,153** | **1,271** | **0.8x** |
+
+**Correction, found during implementation (Task 3).** `admin_ne10m.geojson`
+carries **zero German features** — Germany lives in a separate
+`admin_de_kreise.geojson` (434 Kreise), which is why `fetch_admin_boundaries.py`
+builds two layers. The original census read only the first, so `eu_rest` excluded
+Germany entirely and appeared "tight" at 2.9x. Germany adds 28,135 km², making
+real headroom **7.9x**. Both census implementations reproduce this identically —
+it is a boundary-layer property, not a disagreement.
+
+**Consequence for discovery, and it is not cosmetic:** the sampler MUST query
+both boundary layers. `de_niedersachsen/dop20` is one of the eight release-ready
+products, and a footprint built from `admin_ne10m` alone would hand it zero
+candidate cells while reporting no error.
+
+**The two censuses were cross-checked and agree** (Task 3): built km² at ≥10%
+differs by 11, 5, 15 and 0 cells across the four blocks — 15 in 167,471 at worst.
+All 19 disputed US cells lie within 405 m of an admin boundary and no interior
+cell differs, so the residue is polygon membership under two reprojection
+methods, not the classification rule.
 
 **Recorded because it corrected a guess:** before measuring, this design assumed
 `si_neighbours` would be the short block. It has 6x headroom. The block that
