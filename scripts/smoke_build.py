@@ -874,15 +874,41 @@ def _stalled(stats: dict, state: dict, stall_limit: int) -> None:
 #: from "did not look far enough" - which is reported, not guessed at.
 RESOLUTION_QUERY_LIMIT = 1000
 
-#: Routes whose index cannot answer "which item covers this cell" at a price
-#: this pilot can pay. Keyed as `SourcePlan.key`; the value is the measurement
-#: that justifies it and is printed beside every drop it causes.
+#: Routes whose index cannot serve a drawn cell, and are therefore never
+#: queried. Keyed as `SourcePlan.key`; the value is
+#: `(reason, measurement)` - the reason from `RESOLUTION_DROP_REASONS` that the
+#: cells are dropped under, and the measurement that justifies not asking.
 #:
-#: A route named here loses its cells - they are dropped and counted, not
-#: pooled with nothing to fetch. That is the honest outcome of the two
-#: alternatives being worse: keeping them is the 0-of-36 Task 8 measured, and
-#: walking the catalogue is the request count in the note.
-UNRESOLVABLE_INDEX_ROUTES: dict[str, str] = {}
+#: A route named here LOSES its cells: they are dropped and counted, not pooled
+#: with nothing to fetch. That is the honest outcome of both alternatives being
+#: worse - keeping them is the 0-of-36 Task 8 measured, and querying anyway is
+#: the request count in the note, spent to be told the same thing.
+#:
+#: Both entries were measured live on 2026-08-02 and both have a named fix that
+#: is a plan change, not a resolution change. Task 11's report carries them.
+UNRESOLVABLE_INDEX_ROUTES: dict[str, tuple[str, str]] = {
+    "us_naip/naip_pc": ("tile_crs_mismatch", (
+        "measured 2026-08-02: a /search over Des Moines returns items in "
+        "EPSG:26915, and every NAIP item is in the UTM zone its state was "
+        "flown in. `NATIONAL_COVERAGE['us_naip/naip_pc']` lays the crop "
+        "lattice in EPSG:5070 because a single national footprint has no "
+        "native CRS, so no NAIP item can ever be paired with a NAIP crop - "
+        "`fetch` windows a crop out of its tile by raw bbox arithmetic in one "
+        "CRS. The index is fine; the plan is one plan short. The fix is one "
+        "DiscoveryPlan per UTM zone over the states flown in it, which is a "
+        "change to how NAIP is planned, and querying the catalogue ~10,000 "
+        "times to rediscover this per cell is not part of it.")),
+    "nz_linz/nz_imagery": ("index_unavailable", (
+        "measured 2026-08-02: `s3://nz-imagery` publishes no STAC API and no "
+        "spatial index. The root catalog's 823 child links carry no bbox, an "
+        "item link carries no bbox either, and one collection.json holds 2,105 "
+        "of them - so deciding whether ONE bucket is covered costs 2,105 item "
+        "GETs at 0.31 s each, about 10.7 min, against ONE of 823 collections. "
+        "A 1,000-cell NZ pool spans 515 buckets and the whole catalogue is "
+        "1,409,008 objects. There is no query here to batch: the walk is the "
+        "query. The fix is an index LINZ publishes (or one built once and "
+        "cached), not a resolver that pays this per pool.")),
+}
 
 
 def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
@@ -942,11 +968,13 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
         def dropped(reason: str, n: int = 1) -> None:
             per["dropped"][reason] = per["dropped"].get(reason, 0) + n
 
-        note = unresolvable.get(plan.key)
-        if note:
+        declared = unresolvable.get(plan.key)
+        if declared:
+            reason, note = declared
             per["note"] = note
-            dropped("index_unavailable", len(refs))
-            return [CellResolution(reason="index_unavailable")] * len(refs)
+            per["reason"] = reason
+            dropped(reason, len(refs))
+            return [CellResolution(reason=reason)] * len(refs)
 
         driver = driver_for(plan.key)
         harness = by_key.get(plan.key)

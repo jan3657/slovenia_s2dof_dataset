@@ -312,7 +312,8 @@ def _items(*cells, crs=RESOLVE_CRS):
     from data.aerial.types import SourceTile
 
     return [SourceTile(
-        source_id="nz_linz", product_id="nz_imagery", tile_id=f"i_{ix}_{iy}",
+        source_id="ch_swisstopo", product_id="swissimage_dop10",
+        tile_id=f"i_{ix}_{iy}",
         bbox=cell_bbox(Cell(crs=RESOLVE_CRS, size_m=CROP_SIZE_M, ix=ix, iy=iy)),
         tile_crs=crs, native_gsd_m=0.3, acquired_start=None, acquired_end=None,
         acquired_precision="range", href=f"https://items.invalid/{ix}_{iy}.tif")
@@ -337,8 +338,8 @@ class _FakeDriver:
 def _plan(**kw):
     from data.aerial.corpus.discover_pool import DiscoveryPlan
 
-    base = dict(source_id="nz_linz", product_id="nz_imagery", route_id="cog",
-                block="southern", country="NZ", crs=RESOLVE_CRS,
+    base = dict(source_id="ch_swisstopo", product_id="swissimage_dop10",
+                route_id="cog", block="si_neighbours", country="NZ", crs=RESOLVE_CRS,
                 footprint=box(174.7, -41.3, 174.8, -41.2),
                 licence_ref="CC-BY-4.0", geometry="orthophoto",
                 declared_bands=("R", "G", "B"), native_gsd_m=0.3,
@@ -355,7 +356,7 @@ def test_one_index_query_serves_every_cell_in_its_region():
     cells = [(1000 + i, 2000) for i in range(20)]
     driver = _FakeDriver(_items(*cells))
     report: dict = {}
-    resolve = sb.driver_tile_resolver([], report, drivers={"nz_linz/nz_imagery": driver})
+    resolve = sb.driver_tile_resolver([], report, drivers={"ch_swisstopo/swissimage_dop10": driver})
 
     answers = resolve(_plan(), _refs(*cells))
     assert len(driver.calls) == 1, (
@@ -372,7 +373,7 @@ def test_queries_scale_with_the_ground_touched_not_with_the_pool_size():
     near = [(1000, 2000), (1001, 2000), (1002, 2000)]
     far = [(1000 + 40, 2000), (1000, 2000 + 40)]
     driver = _FakeDriver(_items(*(near + far)))
-    resolve = sb.driver_tile_resolver([], {}, drivers={"nz_linz/nz_imagery": driver})
+    resolve = sb.driver_tile_resolver([], {}, drivers={"ch_swisstopo/swissimage_dop10": driver})
 
     resolve(_plan(), _refs(*(near + far)))
     assert len(driver.calls) == 3, (
@@ -384,7 +385,7 @@ def test_a_truncated_index_answer_is_not_reported_as_missing_ground():
     cover 'no covering item' would blame a survey gap that is not there."""
     driver = _FakeDriver(_items((1000, 2000), (1001, 2000)))
     resolve = sb.driver_tile_resolver([], {}, query_limit=2,
-                                      drivers={"nz_linz/nz_imagery": driver})
+                                      drivers={"ch_swisstopo/swissimage_dop10": driver})
 
     answers = resolve(_plan(), _refs((1000, 2000), (1005, 2000)))
     assert answers[0].tiles
@@ -395,11 +396,11 @@ def test_an_index_that_cannot_be_queried_drops_its_cells_with_that_reason():
     driver = _FakeDriver([], raises=RuntimeError("connection reset"))
     report: dict = {}
     resolve = sb.driver_tile_resolver([], report,
-                                      drivers={"nz_linz/nz_imagery": driver})
+                                      drivers={"ch_swisstopo/swissimage_dop10": driver})
 
     answers = resolve(_plan(), _refs((1000, 2000), (1001, 2000)))
     assert [a.reason for a in answers] == ["index_error", "index_error"]
-    per = report["tile_resolve"]["per_product"]["nz_linz/nz_imagery"]
+    per = report["tile_resolve"]["per_product"]["ch_swisstopo/swissimage_dop10"]
     assert per["dropped"] == {"index_error": 2}
     assert "connection reset" in per["errors"][0]
 
@@ -411,14 +412,32 @@ def test_a_route_declared_unresolvable_is_never_queried():
     driver = _FakeDriver(_items((1000, 2000)))
     report: dict = {}
     resolve = sb.driver_tile_resolver(
-        [], report, drivers={"nz_linz/nz_imagery": driver},
-        unresolvable={"nz_linz/nz_imagery": "measured: 500 item GETs/bucket"})
+        [], report, drivers={"ch_swisstopo/swissimage_dop10": driver},
+        unresolvable={"ch_swisstopo/swissimage_dop10":
+                      ("index_unavailable", "measured: 2105 item GETs/bucket")})
 
     answers = resolve(_plan(), _refs((1000, 2000), (1001, 2000)))
     assert not driver.calls, "a route declared unresolvable must not be queried"
     assert [a.reason for a in answers] == ["index_unavailable"] * 2
-    per = report["tile_resolve"]["per_product"]["nz_linz/nz_imagery"]
-    assert per["note"] == "measured: 500 item GETs/bucket"
+    per = report["tile_resolve"]["per_product"]["ch_swisstopo/swissimage_dop10"]
+    assert per["note"] == "measured: 2105 item GETs/bucket"
+    assert per["dropped"] == {"index_unavailable": 2}
+
+
+def test_every_route_declared_unresolvable_names_a_real_product_and_reason():
+    """A key that matches no product would silently resolve nothing it was
+    meant to skip, and a reason outside the vocabulary would print as an
+    unexplained drop - both are the silent starvation this stage exists to
+    prevent, one indirection further out."""
+    from data.aerial.corpus.discover_pool import RESOLUTION_DROP_REASONS
+
+    keys = {p.key for p in sb.build_plans()}
+    for key, (reason, note) in sb.UNRESOLVABLE_INDEX_ROUTES.items():
+        assert key in keys, f"{key!r} is not a release-ready product"
+        assert reason in RESOLUTION_DROP_REASONS, reason
+        assert "measured" in note, (
+            f"{key!r} is declared unresolvable without a measurement; the "
+            f"cost of asking is exactly what justifies not asking")
 
 
 def test_the_discovery_report_carries_the_resolved_and_dropped_counts():
