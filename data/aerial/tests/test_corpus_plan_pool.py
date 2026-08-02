@@ -135,6 +135,20 @@ def test_pool_targets_follow_the_block_shares():
                  "naip": 29_750, "southern": 12_750}
 
 
+def test_quota_shares_sum_to_exactly_one():
+    """Spec D1: the five built families (suburban, dense_urban, industrial,
+    transport, construction) merge into one quota unit. No cheap global layer
+    distinguishes them - WorldCover has a single built class, and SMOD's
+    gradient separates density, not function. The ten-family RemoteCLIP label
+    is unaffected; only the quota unit changes."""
+    from fractions import Fraction
+
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+    assert sum(QUOTA_FAMILY_SHARES.values()) == Fraction(1)
+    assert set(QUOTA_FAMILY_SHARES) == {
+        "built", "agriculture", "forest", "rural_village", "water", "mountain"}
+
+
 def test_pool_targets_use_largest_remainder_so_nothing_is_lost():
     t = pool_targets(total_crops=7, shares={"si_neighbours": 0.2, "eu_rest": 0.3,
                                             "naip": 0.35, "southern": 0.15},

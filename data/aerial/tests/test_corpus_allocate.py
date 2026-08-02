@@ -102,6 +102,20 @@ def test_an_odd_total_still_sums_exactly():
     assert sum(c.target for c in cells) == 1_001
 
 
+def test_quota_table_covers_every_block_and_family():
+    """Spec D1: `quota_table` is a generic two-level apportionment - it does
+    not hardcode the ten-family shape, so it works unchanged over the six
+    collapsed quota units (`QUOTA_FAMILY_SHARES`), which is what the national
+    discovery sampler feeds it. The ten-family RemoteCLIP label
+    (`scene.primary_family`) is a separate field, untouched here."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+
+    cells = quota_table(1000, QUOTA_FAMILY_SHARES)
+    assert {c.family for c in cells} == set(QUOTA_FAMILY_SHARES)
+    assert {c.block for c in cells} == set(BLOCKS)
+    assert sum(c.target for c in cells) == 1000
+
+
 # --- caps ---------------------------------------------------------------
 import math
 from dataclasses import dataclass, replace
