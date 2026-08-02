@@ -377,6 +377,36 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_dlde_by20_commercial_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  eu_jrc_ghsl_ccby40:
+    id: eu_jrc_ghsl_ccby40
+    instrument: Creative Commons Attribution 4.0 International
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: eu_jrc_ghsl_ccby40@2026-08-02
+    # The JRC's own copyright.txt, served beside the products in the same open
+    # FTP tree, downloaded anonymously with the rasters themselves by
+    # scripts/fetch_strata_layers.py. It is the instrument, not a portal page.
+    source_url: https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_SMOD_GLOBE_R2023A/copyright.txt
+    text_sha256: f20723519a580fb35b3499870f0b1baea54f483195105416e547f0014f1610d2
+    attribution:
+      required: true
+      # Credit ("(c) European Union, 1995-2026") and the change note are both
+      # in the archived text: "Reuse is allowed provided appropriate credit is
+      # given and any changes are indicated." We do change them - the pair is
+      # read into one classified family code per cell - so the note is not
+      # optional, exactly as it is not for BKG's VG250 polygons.
+      string: "© European Union, 1995-2026. Global Human Settlement Layer (GHSL), European Commission, Joint Research Centre; GHS-BUILT-S and GHS-SMOD R2023A, CC BY 4.0. Modified: cells were classified into corpus quota families and counted per footprint."
+      condition: >
+        Credit and an indication of changes, per the archived copyright notice
+        and the Commission reuse decision it implements (2011/833/EU).
+    rights:
+      train_research:             {decision: allow, evidence: [ev_jrc_ghsl_ccby_01], reviewed_on: "2026-08-02"}
+      train_commercial:           {decision: allow, evidence: [ev_jrc_ghsl_ccby_01], reviewed_on: "2026-08-02"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_jrc_ghsl_ccby_01], reviewed_on: "2026-08-02"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_jrc_ghsl_ccby_01], reviewed_on: "2026-08-02"}
+      redistribute_examples:      {decision: allow, evidence: [ev_jrc_ghsl_ccby_01], reviewed_on: "2026-08-02"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
 
 sources:
   - id: us_naip
@@ -1083,6 +1113,30 @@ stratification_sources:
     endpoint: "https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/vg250_01-01.utm32s.shape.ebenen.zip"
     versions: ["0101-aktuell"]
     attribution_string: "© BKG [year] dl-de/by-2-0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf. Verwaltungsgrenzen verändert: aus den Polygonen wurden Regionsbezeichnungen abgeleitet."
+  # The two GHSL rasters national discovery stratifies against. Two entries,
+  # not one: they are two published products at two URLs with two checksums,
+  # and the lockfile that pins them (data/aerial/corpus/strata/SOURCES.lock.json)
+  # keys them separately. They share one licence and one 1 km Mollweide grid -
+  # verified BYTE-IDENTICAL transforms, which is what lets a single cell index
+  # address both (design D2).
+  #
+  # gsd_m is 1000: these are 1 km rasters, three orders of magnitude coarser
+  # than the 0.25-1.0 m imagery rule, which is exactly why they are
+  # stratification sources and not sources.
+  - id: jrc_ghs_built_s
+    name: GHS-BUILT-S R2023A - built-up surface, 1 km, epoch 2020
+    gsd_m: 1000.0
+    licence: eu_jrc_ghsl_ccby40@2026-08-02
+    endpoint: "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+    versions: ["R2023A-V1-0"]
+    attribution_string: "© European Union, 1995-2026. GHS-BUILT-S R2023A, European Commission, Joint Research Centre, CC BY 4.0. Modified: built-up surface was thresholded into a built/not-built classification and counted per footprint."
+  - id: jrc_ghs_smod
+    name: GHS-SMOD R2023A - degree of urbanisation, 1 km, epoch 2020
+    gsd_m: 1000.0
+    licence: eu_jrc_ghsl_ccby40@2026-08-02
+    endpoint: "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_SMOD_GLOBE_R2023A/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000/V2-0/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000_V2_0.zip"
+    versions: ["R2023A-V2-0"]
+    attribution_string: "© European Union, 1995-2026. GHS-SMOD R2023A, European Commission, Joint Research Centre, CC BY 4.0. Modified: settlement classes were mapped onto corpus quota families and counted per footprint."
 
 pending_candidates:
   - "fr_ign: BD ORTHO, Etalab 2.0. geoservices.ign.fr closed 2026-03-26; cartes.gouv.fr endpoint unverified (ev_ign_migration_01)"

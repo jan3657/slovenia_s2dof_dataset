@@ -22,6 +22,7 @@ from data.aerial.corpus.dedup import (
     DEDUP_GAPS, DedupReport, dedup_with_report, png_loader,
     ratings_from_registry,
 )
+from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
 from data.aerial.corpus.fetch import (
     DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
     load_valid_mask, registry_driver_factory,
@@ -105,10 +106,24 @@ def qc_candidates(records: Sequence[IngestRecord], *,
 
 def write_ingest_report(result: IngestResult, path: Path) -> Path:
     cache = result.fetch.cache_stats
+    # The §7.2 caps this pool could NOT evaluate, and why. `cap_binds` holds
+    # exactly the caps that WERE enforced - a deferred cap is absent from it
+    # rather than sitting at 0, because a 0 reads as "enforced, never bound" -
+    # so without these two keys a reader sees four caps and has no way to tell
+    # whether the fifth held or was never applied. `build_pool` enforces all
+    # five and reports an empty list; `discover_pool` defers `source_tile`
+    # (see its DEFERRED_CAP_REASONS) and reports it here with its sentence.
+    # Written as an empty list rather than omitted when nothing is deferred:
+    # an absent key reads as an old report, not as a complete one.
+    deferred = tuple(getattr(result.pool, "deferred_caps", ()) or ())
     payload = {
         "pool_refusals": [{"source_id": r.source_id, "product_id": r.product_id,
                            "reason": r.reason} for r in result.pool.refusals],
         "cap_binds": dict(result.pool.cap_binds),
+        "deferred_caps": list(deferred),
+        "deferred_cap_reasons": {name: DEFERRED_CAP_REASONS[name]
+                                 for name in deferred
+                                 if name in DEFERRED_CAP_REASONS},
         "shortfalls": dict(result.pool.shortfalls),
         "fetch_rejections": dict(result.fetch.rejections),
         # Liveness, not quality: how many work items each host swallowed whole

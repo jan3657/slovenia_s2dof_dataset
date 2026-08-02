@@ -1,0 +1,289 @@
+"""`--national`: the wiring, and the two silences it must not have.
+
+The AOI path is not under test here - it is under test by the other 1466 tests,
+which is exactly the point: `--national` defaults OFF, so every existing
+invocation keeps its behaviour and the proof of that is the unchanged suite.
+What IS under test is the new path, and specifically the two places where it
+could report success while producing nothing:
+
+  * A FOOTPRINT BUILT FROM ONE BOUNDARY LAYER. `admin_ne10m.geojson` carries
+    zero German features; Germany lives in `admin_de_kreise.geojson`. A
+    footprint assembled from the first layer alone hands `de_niedersachsen/dop20`
+    - one of the eight release-ready products - zero candidate cells and no
+    error. So a declared country with no polygons is REFUSED here, and the
+    German footprint is asserted to come back non-empty from the pair.
+
+  * A CAP THAT COULD NOT BE EVALUATED. `discover_pool` defers `source_tile` and
+    leaves it out of `cap_binds` entirely rather than sitting it at 0. If the
+    deferral never reaches the report, an operator reads four caps and cannot
+    tell that the fifth was not applied.
+
+No network, and no real strata rasters: the footprint tests run on two-feature
+synthetic GeoJSON layers written to `tmp_path`, and the report tests build a
+`DiscoveryResult` directly.
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from shapely.geometry import box, mapping
+
+import scripts.smoke_build as sb
+
+
+# --- synthetic boundary layers ----------------------------------------------
+def _feature(unit: str, geom, iso: str | None = None) -> dict:
+    props = {"unit": unit}
+    if iso is not None:
+        props["iso_a2"] = iso
+    return {"type": "Feature", "properties": props, "geometry": mapping(geom)}
+
+
+def _write_layers(root, ne_features, de_features):
+    """The two layers, under the names `corpus.boundaries` uses for them."""
+    from data.aerial.corpus.boundaries import (
+        DE_KREISE_LAYER_FILENAME, NE_LAYER_FILENAME,
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    for name, feats in ((NE_LAYER_FILENAME, ne_features),
+                        (DE_KREISE_LAYER_FILENAME, de_features)):
+        (root / name).write_text(json.dumps(
+            {"type": "FeatureCollection", "features": feats}))
+    return root
+
+
+@pytest.fixture
+def layers(tmp_path):
+    """One Slovenian region and one Italian province in Natural Earth, two
+    Lower Saxony Kreise and one Bavarian one in the Kreise layer. The Kreis
+    names carry their AGS key, which is how Niedersachsen (03) is selected."""
+    return _write_layers(
+        tmp_path / "boundaries",
+        ne_features=[
+            _feature("Osrednjeslovenska", box(14.4, 46.0, 14.6, 46.2), iso="SI"),
+            _feature("Udine", box(13.0, 46.0, 13.2, 46.2), iso="IT"),
+            _feature("Roma", box(12.4, 41.8, 12.6, 42.0), iso="IT"),
+        ],
+        de_features=[
+            _feature("03404-Osnabrück", box(7.9, 52.2, 8.1, 52.4)),
+            _feature("03454-Emsland", box(7.2, 52.6, 7.4, 52.8)),
+            _feature("09162-München", box(11.4, 48.0, 11.6, 48.2)),
+        ])
+
+
+# --- both layers are queried ------------------------------------------------
+def test_germany_yields_a_footprint_from_the_kreise_layer(layers):
+    units = sb.admin_units(layers)
+    assert "DE" in units, "Germany must be present from the Kreise layer"
+    footprint = sb.country_footprint(["DE"], units,
+                                     sb.NationalCoverage(crs="EPSG:25832"))
+    assert not footprint.is_empty
+    assert footprint.area > 0
+
+
+def test_a_declared_country_with_no_polygons_is_refused_not_silently_empty(
+        tmp_path):
+    """The Germany bug, as a test. With only Natural Earth loaded, `DE` has no
+    features at all; an empty footprint would be zero candidate cells and no
+    error - the silent starvation this project keeps finding."""
+    layers = _write_layers(
+        tmp_path / "b",
+        ne_features=[_feature("Udine", box(13.0, 46.0, 13.2, 46.2), iso="IT")],
+        de_features=[])
+    units = sb.admin_units(layers)
+    with pytest.raises(sb.NationalPlanError) as exc:
+        sb.country_footprint(["DE"], units, sb.NationalCoverage(crs="EPSG:25832"))
+    assert "DE" in str(exc.value)
+
+
+def test_a_sub_national_product_is_cut_to_its_own_admin_units(layers):
+    units = sb.admin_units(layers)
+    whole = sb.country_footprint(["DE"], units,
+                                 sb.NationalCoverage(crs="EPSG:25832"))
+    lower_saxony = sb.country_footprint(
+        ["DE"], units,
+        sb.NationalCoverage(crs="EPSG:25832", unit_prefixes=("03",)))
+    assert lower_saxony.area < whole.area
+    assert not lower_saxony.intersects(box(11.4, 48.0, 11.6, 48.2))
+
+
+def test_an_admin_unit_name_that_does_not_exist_is_refused(layers):
+    """A typo in a declared unit list must not quietly shrink a footprint."""
+    units = sb.admin_units(layers)
+    with pytest.raises(sb.NationalPlanError) as exc:
+        sb.country_footprint(
+            ["IT"], units,
+            sb.NationalCoverage(crs="EPSG:32633",
+                                include_units=frozenset({"Udine", "Udnie"})))
+    assert "Udnie" in str(exc.value)
+
+
+def test_every_declared_coverage_names_a_release_ready_product():
+    """The coverage table and the harness's product list are one decision
+    written twice; a key in one and not the other is a product discovered over
+    the wrong ground, or not at all."""
+    planned = {p.key for p in sb.build_plans()}
+    assert set(sb.NATIONAL_COVERAGE) == planned
+
+
+# --- targets ----------------------------------------------------------------
+def test_national_targets_are_six_units_summing_to_the_overbuilt_pool():
+    from data.aerial.corpus.plan_pool import POOL_OVERBUILD, QUOTA_FAMILY_SHARES
+
+    targets = sb.national_targets(2000)
+    assert set(targets) == set(QUOTA_FAMILY_SHARES)
+    assert sum(targets.values()) == round(2000 * POOL_OVERBUILD)
+
+
+# --- the report -------------------------------------------------------------
+def _result(**kw):
+    from data.aerial.corpus.discover_pool import (
+        BlockCensus, DiscoveryResult, Redistribution,
+    )
+    base = dict(
+        entries=(), refusals=(), cap_binds={"provider": 3, "survey": 1},
+        shortfalls={"southern/built": 12},
+        blocks=(BlockCensus(block="southern", counts={"built": 2153},
+                            supply={"built": 2053}, target={"built": 100},
+                            capped={"built": 88}, final={"built": 88}),),
+        redistribution=(Redistribution(unit="built", deficit=12,
+                                       moved={"naip": 10}, unplaced=2),),
+        reasons={"southern/built": "supply: ..."},
+        built_threshold=0.10, deferred_caps=("source_tile",))
+    base.update(kw)
+    return DiscoveryResult(**base)
+
+
+def test_the_discovery_report_records_census_threshold_and_redistribution():
+    report = sb.national_discovery_report(_result(), [], targets={"built": 100},
+                                          seconds=1.5)
+    assert report["mode"] == "national"
+    assert report["built_threshold"] == 0.10
+    assert report["blocks"][0]["block"] == "southern"
+    assert report["blocks"][0]["counts"]["built"] == 2153
+    assert report["blocks"][0]["capped"]["built"] == 88
+    assert report["redistribution"][0] == {
+        "unit": "built", "deficit": 12, "moved": {"naip": 10}, "unplaced": 2}
+    assert report["shortfalls"] == {"southern/built": 12}
+
+
+def test_the_discovery_report_names_the_cap_that_could_not_be_evaluated():
+    report = sb.national_discovery_report(_result(), [], targets={}, seconds=0.0)
+    assert report["deferred_caps"] == ["source_tile"]
+    assert "source_tile" in report["deferred_cap_reasons"]
+    assert set(report["cap_binds"]) & set(report["deferred_caps"]) == set()
+
+
+# --- deferred caps reach the ingest report ----------------------------------
+def test_deferred_caps_reach_the_ingest_report(tmp_path):
+    """`cap_binds` alone cannot say whether a missing cap was enforced and
+    never bound, or never evaluated. Both halves must be in the file."""
+    from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
+    from data.aerial.corpus.ingest import write_ingest_report
+
+    result = SimpleNamespace(
+        pool=_result(), stopped_after="",
+        fetch=SimpleNamespace(cache_stats=None, rejections={}, host_timeouts={},
+                              host_permits_retired={}, breaker_trips={},
+                              written=0, skipped=0, rejected=0),
+        qc_rejections={}, candidates=(), dedup=None)
+    path = write_ingest_report(result, tmp_path / "ingest_report.json")
+    payload = json.loads(path.read_text())
+    assert payload["deferred_caps"] == ["source_tile"]
+    assert payload["deferred_cap_reasons"]["source_tile"] == \
+        DEFERRED_CAP_REASONS["source_tile"]
+    assert "source_tile" not in payload["cap_binds"]
+
+
+def test_a_pool_with_every_cap_enforced_reports_no_deferral(tmp_path):
+    """The AOI path enforces all five, so its report must say so with an empty
+    list rather than by omitting the key - an absent key reads as an old
+    report, not as a complete one."""
+    from data.aerial.corpus.ingest import write_ingest_report
+    from data.aerial.corpus.plan_pool import PoolResult
+
+    result = SimpleNamespace(
+        pool=PoolResult(entries=(), refusals=(),
+                        cap_binds={"source_tile": 0}, shortfalls={}),
+        stopped_after="",
+        fetch=SimpleNamespace(cache_stats=None, rejections={}, host_timeouts={},
+                              host_permits_retired={}, breaker_trips={},
+                              written=0, skipped=0, rejected=0),
+        qc_rejections={}, candidates=(), dedup=None)
+    payload = json.loads(
+        write_ingest_report(result, tmp_path / "r.json").read_text())
+    assert payload["deferred_caps"] == []
+    assert payload["deferred_cap_reasons"] == {}
+
+
+# --- the default path is untouched ------------------------------------------
+def test_national_defaults_off():
+    """Every existing invocation must keep working exactly as it does today,
+    and that rests on this one default."""
+    assert sb.build_parser().parse_args([]).national is False
+    assert sb.build_parser().parse_args(["--national"]).national is True
+
+
+def test_the_refiner_sheds_the_pass_once_the_endpoint_has_clearly_died():
+    """A dead WorldCover bucket must cost a shorter pool and a line in the
+    report, never a wedged run. After `stall_limit` consecutive failures the
+    pass stops READING - the later cells are counted as abandoned, not as
+    further reads - which is `label_cover`'s own posture, driven here without
+    a bucket."""
+    from data.aerial.corpus.footprint_index import CellRef
+
+    calls = {"n": 0}
+
+    def dead(bbox, crs, *, version, open_dataset, timeout_s):
+        calls["n"] += 1
+        raise OSError("bucket is gone")
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, stall_limit=2, read_window=dead)
+    refs = [CellRef(crs="EPSG:25832", col=i, row=0,
+                    bbox=(i * 1024.0, 0.0, (i + 1) * 1024.0, 1024.0))
+            for i in range(5)]
+    assert refine(refs) == [None] * 5
+    assert calls["n"] == 2, "reads must stop once the endpoint has died"
+    assert report["cover_refine"]["failed"] == 2
+    assert report["cover_refine"]["abandoned"] == 3
+
+
+def test_the_refiner_labels_a_cell_from_the_window_it_read():
+    """The whole path, end to end, with only the network stubbed: a window of
+    cropland comes back as `agriculture` and is counted as labelled."""
+    import numpy as np
+    from affine import Affine
+
+    from data.aerial.corpus.footprint_index import CellRef
+
+    from data.aerial.corpus.label_cover import WORLDCOVER_DEG_PER_PIXEL
+
+    def cropland(bbox, crs, *, version, open_dataset, timeout_s):
+        # What read_cover_window returns: a window of WorldCover codes on the
+        # product's own 1/12000-degree lon/lat grid, wider than the crop, plus
+        # its geotransform and the keys it came from. Class 40 is cropland.
+        step = WORLDCOVER_DEG_PER_PIXEL
+        return (np.full((200, 200), 40, dtype="uint8"),
+                Affine(step, 0.0, 7.995, 0.0, -step, 52.005), ("k",))
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, read_window=cropland)
+    ref = CellRef(crs="EPSG:4326", col=0, row=0,
+                  bbox=(8.0, 51.995, 8.010, 52.000))
+    assert refine([ref]) == ["agriculture"]
+    assert report["cover_refine"]["labelled"] == 1
+    assert report["cover_refine"]["failed"] == 0
+
+
+def test_the_cover_refiner_maps_worldcover_onto_the_three_refinable_units():
+    """Design D2: cropland/grassland -> agriculture, tree/shrub -> forest,
+    bare/snow -> mountain. A crop that is mostly none of those is None, not a
+    guess - the three units it could fill are precisely the natural ones."""
+    assert sb.refine_unit({"cropland": 0.8, "tree_cover": 0.2}) == "agriculture"
+    assert sb.refine_unit({"tree_cover": 0.6, "grassland": 0.4}) == "forest"
+    assert sb.refine_unit({"bare_sparse_vegetation": 0.9}) == "mountain"
+    assert sb.refine_unit({"built_up": 0.7, "cropland": 0.3}) is None
+    assert sb.refine_unit({"permanent_water": 1.0}) is None
