@@ -135,6 +135,34 @@ def test_a_misaligned_pair_is_refused_not_stratified(tmp_path):
         Strata.load(b, s)
 
 
+def test_a_swapped_pair_is_refused_because_alignment_cannot_catch_it(tmp_path):
+    """The one misuse the alignment check is blind to.
+
+    The two rasters share a grid, so passing them the other way round is
+    perfectly aligned and loads clean - and then classifies every cell on
+    Earth as undecided, because m2 read as a class code is never 13 and a
+    class code read as m2 is never 10% of a square kilometre. A silent global
+    miss has to be an exception, not a quiet empty pool.
+    """
+    from data.aerial.corpus.strata import Strata, SwappedStrataPairError
+
+    b, s = _pair(tmp_path, [[300_000, 0]], [[21, 13]])
+    assert Strata.load(b, s).classify_cell(0, 0) == "built"
+    with pytest.raises(SwappedStrataPairError, match="wrong way round"):
+        Strata.load(s, b)
+
+
+def test_load_strata_pairs_the_locked_paths_in_the_right_order(tmp_path):
+    """The wiring to Task 1, checked without the 118 MB of real raster."""
+    import scripts.fetch_strata_layers as fetch
+    from data.aerial.corpus import strata as strata_module
+
+    b, s = _pair(tmp_path, [[300_000]], [[21]])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fetch, "strata_paths", lambda: (b, s))
+        assert strata_module.load_strata().classify_cell(0, 0) == "built"
+
+
 def test_a_missing_raster_names_the_script_that_builds_it(tmp_path):
     from data.aerial.corpus.strata import MissingStrataLayerError, Strata
 
@@ -211,6 +239,41 @@ def test_the_projection_is_built_once_not_once_per_lookup(tmp_path):
     st = Strata.load(b, s)
     st.classify(0.0, 0.0)
     assert st._to_grid_crs is st._to_grid_crs
+
+
+def test_a_window_of_the_real_grid_puts_ljubljana_in_the_right_cell(tmp_path):
+    """The lookup where it will actually be used, not at the grid origin.
+
+    A 20x20 sub-window of the REAL 36082x18000 grid - same origin arithmetic,
+    same pixel, no raster larger than 400 cells. Ljubljana is at global cell
+    (19198, 3545) by the transform recorded in the committed SOURCES.lock.json,
+    so on a window whose top-left is (19190, 3540) it must land on (8, 5). A
+    sign slip or a hemisphere flip is invisible at lon 0, lat 0 and obvious
+    here.
+    """
+    from data.aerial.corpus.strata import Strata, census
+
+    top_left_col, top_left_row = 19190, 3540
+    transform = from_origin(-18041000.0 + top_left_col * 1000,
+                            9000000.0 - top_left_row * 1000, 1000, 1000)
+    built = np.zeros((20, 20), dtype="uint32")
+    smod = np.full((20, 20), 11, dtype="int16")
+    built[5, 8] = 600_000                       # 60% built, at Ljubljana
+    smod[6, 9] = 13
+    b, s = _pair(tmp_path, built, smod, transform=transform)
+    st = Strata.load(b, s)
+
+    assert st.cell_of(14.5058, 46.0569) == (8, 5)
+    assert st.classify(14.5058, 46.0569) == "built"
+
+    to_wgs84 = Transformer.from_crs(MOLLWEIDE, "EPSG:4326", always_xy=True)
+    corners = [to_wgs84.transform(*(transform * (col, row)))
+               for col in (0, 20) for row in (0, 20)]
+    lons = [lon for lon, _ in corners]
+    lats = [lat for _, lat in corners]
+    assert census(st, box(min(lons), min(lats), max(lons), max(lats))) == {
+        "built": 1, "agriculture": 0, "forest": 0, "rural_village": 1,
+        "water": 0, "mountain": 0}
 
 
 def test_census_counts_square_kilometres_per_family(tmp_path):

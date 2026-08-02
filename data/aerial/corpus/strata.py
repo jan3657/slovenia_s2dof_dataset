@@ -103,6 +103,19 @@ class MisalignedStrataError(StrataError, ValueError):
     """The two rasters are not one grid, so a cell index means two things."""
 
 
+class SwappedStrataPairError(StrataError, ValueError):
+    """The pair was handed over in the wrong order, or is not this pair.
+
+    The alignment check cannot catch this on its own, which is the whole
+    reason this exists: the two rasters ARE the same grid, so passing them
+    the other way round is aligned, loads cleanly, and classifies every cell
+    on Earth as undecided - built surface read as a class code is never 13 or
+    10, and a class code read as m2 is never 10% of a square kilometre. A
+    silent global miss is the worst failure this module can have, so the
+    roles are checked by dtype, which is free and comes from the header.
+    """
+
+
 def family_codes(built: np.ndarray, smod: np.ndarray,
                  cell_area_m2: float = 1_000_000.0) -> np.ndarray:
     """The rule, in order, over two aligned arrays of the same shape.
@@ -130,6 +143,26 @@ def family_codes(built: np.ndarray, smod: np.ndarray,
     codes[rest & (smod == SMOD_RURAL_CLUSTER)] = _FAMILY_CODE["rural_village"]
     codes[rest & (smod == SMOD_WATER)] = _FAMILY_CODE["water"]
     return codes
+
+
+def _assert_roles(sources: dict) -> None:
+    """Refuse a pair whose two rasters are not the ones the rule expects.
+
+    BUILT-S is unsigned (m2, 0 .. 1e6, NoData at the top of the range); SMOD
+    is signed (small class codes, NoData -200). That is header metadata, so
+    the check is free, and it is the only thing standing between a swapped
+    argument pair and a corpus in which nothing is ever built.
+    """
+    kinds = {role: np.dtype(src.dtypes[0]).kind
+             for role, src in sources.items()}
+    if kinds.get("built_s") != "u" or kinds.get("smod") != "i":
+        raise SwappedStrataPairError(
+            f"the strata pair does not look like (built_s, smod): built_s is "
+            f"{sources['built_s'].dtypes[0]} (expected an unsigned integer m2 "
+            f"raster) and smod is {sources['smod'].dtypes[0]} (expected a "
+            f"signed integer class raster). Either the arguments are the wrong "
+            f"way round, or the JRC products changed and the rule needs "
+            f"rereading before anything is stratified against them.")
 
 
 @dataclass(frozen=True, eq=False)
@@ -175,6 +208,7 @@ class Strata:
                         f"the {role} strata raster {path} is missing; build it "
                         f"with `python scripts/fetch_strata_layers.py`")
                 sources[role] = stack.enter_context(rasterio.open(path))
+            _assert_roles(sources)
 
             grids = {role: (src.width, src.height, str(src.crs),
                             tuple(src.transform)[:6])
@@ -261,6 +295,20 @@ class Strata:
         return Transformer.from_crs(WGS84, str(self.crs), always_xy=True)
 
 
+def load_strata() -> Strata:
+    """The locked pair, in the one order that is correct.
+
+    `strata_paths()` returns (built_s, smod) and `Strata.load` takes them in
+    that order; keeping the two ends together in one place is what stops a
+    caller from pairing them by hand and getting it backwards. Imported here
+    rather than at module scope because `scripts/` is a script directory, not
+    a dependency of the corpus package.
+    """
+    from scripts.fetch_strata_layers import strata_paths
+
+    return Strata.load(*strata_paths())
+
+
 def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     """km2 of each quota family whose cell centre falls inside `geom_wgs84`.
 
@@ -277,25 +325,23 @@ def census(strata: Strata, geom_wgs84: BaseGeometry) -> dict[str, int]:
     counts = dict.fromkeys(QUOTA_FAMILIES, 0.0)
     geom = _to_grid_crs_geometry(strata, geom_wgs84)
     window = _window_of(strata, geom)
-    if window is None:
-        return {name: int(round(area)) for name, area in counts.items()}
-    col0, col1, row0, row1 = window
-
-    shapely.prepare(geom)
-    centre_cols = np.arange(col0, col1) + 0.5
-    # Row by row: the window can be a whole country, but one row of cell
-    # centres is a few thousand points however large the country is.
-    for row in range(row0, row1):
-        xs, ys = strata.transform * (centre_cols,
-                                     np.full_like(centre_cols, row + 0.5))
-        inside = shapely.contains_xy(geom, xs, ys)
-        if not inside.any():
-            continue
-        codes = strata.codes[row, col0:col1][inside]
-        for code, hits in zip(*np.unique(codes, return_counts=True)):
-            if int(code) != _UNDECIDED:
-                counts[QUOTA_FAMILIES[int(code)]] += (int(hits)
-                                                      * strata.cell_area_km2)
+    if window is not None:
+        col0, col1, row0, row1 = window
+        shapely.prepare(geom)
+        centre_cols = np.arange(col0, col1) + 0.5
+        # Row by row: the window can be a whole country, but one row of cell
+        # centres is a few thousand points however large the country is.
+        for row in range(row0, row1):
+            xs, ys = strata.transform * (centre_cols,
+                                         np.full_like(centre_cols, row + 0.5))
+            inside = shapely.contains_xy(geom, xs, ys)
+            if not inside.any():
+                continue
+            codes = strata.codes[row, col0:col1][inside]
+            for code, hits in zip(*np.unique(codes, return_counts=True)):
+                if int(code) != _UNDECIDED:
+                    counts[QUOTA_FAMILIES[int(code)]] += (int(hits)
+                                                          * strata.cell_area_km2)
     return {name: int(round(area)) for name, area in counts.items()}
 
 
