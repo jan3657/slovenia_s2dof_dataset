@@ -64,11 +64,20 @@ short is distinguishable from one that absorbed somebody else's deficit),
 
 - `--national` defaults to `False`, asserted directly:
   `build_parser().parse_args([]).national is False`.
-- The full suite is the real proof: **1466 passed, 3 skipped** at base
-  `27e8d74`; **1480 passed, 3 skipped** at HEAD — the same 1466 plus this
-  task's 14 new tests, none of the existing ones edited except the one that
-  exists to be edited (see §5). The 3 skips are `test_corpus_boundaries.py`
-  cases needing untracked generated layers, exactly as at base.
+- The full suite is the real proof. Final run, at HEAD, with the borrowed
+  rasters and boundary layers **removed** again so the figure is comparable to
+  the stated baseline:
+
+  ```
+  1480 passed, 3 skipped, 19 warnings in 371.94s (0:06:11)
+  ```
+
+  That is the **1466 passed, 3 skipped** baseline plus this task's 14 new
+  tests, none of the existing ones edited except the one that exists to be
+  edited (see §5). The 3 skips are `test_corpus_boundaries.py` cases needing
+  untracked generated layers, exactly as at base. (An earlier run with the
+  layers symlinked in reported 1481 passed, 0 skipped — the same tests, with
+  those 3 able to run.)
 - No pre-existing test was weakened, skipped or deleted.
 
 ## 3. Both boundary layers, and Germany
