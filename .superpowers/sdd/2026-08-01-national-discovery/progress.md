@@ -268,3 +268,59 @@ All eight plan tasks plus the two the plan grew (T9 ten-to-six mapping, T10 caps
 are merged. Task 8 (measurement only, no code) dispatched against the main
 checkout, told to quantify the fetchability gap in crop terms and to state
 plainly if any target was missed.
+Task 8: complete (commit f54f311). MEASUREMENT, no code changed.
+  Pool 39,209 in 148.4 s. Old ceiling recomputed independently from the committed
+  smoke_report.json: 168 tiles, per_source_pool sums to exactly 252 -> 155.6x.
+  BUT: 46.1% of the 85,000 target - MISSED by 45,791.
+  FETCHABLE: 11,023 / 39,209 = 28.1%, measured LIVE not inferred - 2/2 on
+  rendered routes, 0 OF 36 on the four STAC products, every failure a
+  RasterioIOError opening a catalogue endpoint as a raster. Egress ruled out two
+  ways. Real pilot ceiling today: 11,023 crops, three products, two blocks.
+  THREE OF SIX QUOTA UNITS EMPTY (agriculture/forest/mountain = 37,400 crops);
+  realised mix 75.5% built against a 36% design share. Cause: the WorldCover
+  refiner has still never run at scale - deliberately not run, being a per-cell
+  network read.
+  Blocks short: southern 0.76x AND si_neighbours 0.84x; every block under its
+  pool target (naip 64%, eu_rest 53%, si_neighbours 27%, southern 16%).
+  Edge-straddling 3.85% (NZ worst 12.77%).
+  CONSTANTS: CANDIDATES_PER_CROP is INERT - factor 8 gives a byte-identical pool.
+  MAX_CELLS_PER_PASS binds on 21 of 26 passes; raising it 5x buys +13.2% pool for
+  2.08x wall clock and SKEWS a block's quota to the first product visited,
+  costing nl_pdok - a FETCHABLE product - 74% of its entries.
+
+ALL TEN PLAN TASKS MERGED. Suite 1483. Worktrees pruned, branches deleted.
+
+Task 11 (new): close the D3 gap - resolve a drawn cell to a real asset href via
+  each route's own discovery driver, so item-index routes become fetchable.
+  Stalled at the live check (third watchdog stall in this project) with THREE
+  COMMITS SURVIVING and a clean tree: 7882aa8 RED, bfe41ff resolution,
+  4a16893 one request per region. Resumed to finish the live check, the
+  load-bearing proof, the suite and the report.
+Task 11: complete (12 commits, merged at 2db773f). Suite 1501 passed.
+  FETCHABLE 5.4% (51/952) -> 100.0% (476/476), same seed/footprints/census with
+  resolution the only difference. Live proof: 6 of 6 crops written, 3 on a STAC
+  product where Task 8 measured 0 of 36.
+  BATCHING HOLDS - the constraint that mattered most against public catalogues:
+  69/123/139 driver queries for a 1,000-cell pool (si_dof/swisstopo/niedersachsen),
+  HARD CEILINGS 96/187/255 whatever the pool size; 178 queries for the whole
+  959-cell national run.
+  THE DROP COUNTER EARNED ITSELF ON ITS FIRST RUN: it exposed a live bug where
+  GURS WFS returns 400 above count=300, which had silently turned EVERY Slovenian
+  cell into an index_error. Fixed, verified 30/30. This is exactly why
+  requirement 3 said drops must be counted with a reason rather than skipped -
+  a fourth silent starvation, caught by the instrument built to catch it.
+
+Task 11: THE REMAINING GAP, declared not hidden. NAIP (35% of the corpus) and
+  LINZ (15%) resolve NOTHING - half the corpus by share.
+    NAIP: items are per-UTM-zone (EPSG:26915) against a single 5070 lattice.
+          Fix is one plan per zone. Tractable.
+    LINZ: NO SPATIAL INDEX AT ALL. One bucket costs 2,105 item GETs (~10.7 min)
+          against one of 823 collections - the walk IS the query. Needs a
+          different approach, not a bigger loop.
+  Both are declared, both drop-counted, neither queried.
+Task 11: minor (deferred): swisstopo loses 21% and Niedersachsen 78% to
+  too_many_source_tiles - stacked survey years with no `vintage` on those plans.
+  Cheapest recovery available.
+Task 11: minor (deferred): the before/after table predates the GURS fix.
+Task 11: minor (deferred): allocate will bind on REAL tiles for the first time;
+  not exercised end to end.
