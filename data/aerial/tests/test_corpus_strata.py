@@ -21,12 +21,13 @@ MOLLWEIDE = "ESRI:54009"
 def _pair(tmp_path, built_vals, smod_vals, *, transform=None, crs=MOLLWEIDE,
           smod_transform=None, smod_crs=None):
     """Two 1 km rasters on one aligned grid, as the real pair is."""
-    h, w = np.asarray(built_vals).shape
     tr = from_origin(0, 0, 1000, 1000) if transform is None else transform
     b = tmp_path / "built.tif"
     s = tmp_path / "smod.tif"
     grids = ((b, built_vals, "uint32", tr, crs),
-             (s, smod_vals, "int16", smod_transform or tr, smod_crs or crs))
+             (s, smod_vals, "int16",
+              tr if smod_transform is None else smod_transform,
+              crs if smod_crs is None else smod_crs))
     for path, vals, dtype, tform, this_crs in grids:
         vals = np.asarray(vals, dtype=dtype)
         with rasterio.open(path, "w", driver="GTiff", width=vals.shape[1],
