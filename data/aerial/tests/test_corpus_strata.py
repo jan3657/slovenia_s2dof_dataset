@@ -357,6 +357,63 @@ def test_census_refuses_a_footprint_written_past_the_antimeridian(tmp_path):
         census(st, box(179.0, -44.0, 181.0, -43.0))
 
 
+def test_shortfalls_name_only_the_families_that_cannot_be_filled():
+    """Spec D5's pre-check: the deficit is decidable before a single draw."""
+    from data.aerial.corpus.strata import shortfalls
+
+    got = shortfalls({"built": 100, "water": 5}, {"built": 40, "water": 50})
+    assert got == {"water": 45}
+
+
+def test_a_family_absent_from_the_census_is_the_loudest_shortfall():
+    """Zero supply is the case the sampler must never spin against.
+
+    A missing key is not "no opinion", it is "none of it here": treating it as
+    absent-so-skip would let the one unreachable quota be the one quota not
+    reported, which is precisely backwards.
+    """
+    from data.aerial.corpus.strata import shortfalls
+
+    got = shortfalls({"built": 10}, {"built": 10, "mountain": 700})
+    assert got == {"mountain": 700}
+
+
+def test_undecided_area_is_not_supply_for_any_family():
+    """The seventh census key is what the refinement pass still owes.
+
+    It is area nobody has classified yet, so it cannot fill a quota now. If it
+    could offset a deficit, a block of unlooked-at ground would read as a block
+    of built ground and D5's pre-check would pass a quota that cannot be drawn.
+    """
+    from data.aerial.corpus.strata import shortfalls
+
+    got = shortfalls({"built": 1, "undecided": 9_000}, {"built": 500})
+    assert got == {"built": 499}
+
+
+def test_a_target_that_is_met_is_absent_rather_than_reported_as_zero():
+    """Empty means "every quota is reachable" - the caller tests truthiness."""
+    from data.aerial.corpus.strata import shortfalls
+
+    assert shortfalls({"built": 40, "water": 99}, {"built": 40}) == {}
+    assert shortfalls({"built": 40}, {}) == {}
+
+
+def test_a_target_named_for_something_that_is_not_a_quota_family_is_refused():
+    """`undecided` is the trap: it is a census key and never an allocation.
+
+    Targeting it, or misspelling a family, would otherwise be reported as a
+    full-size deficit against a quota that does not exist - a loud number about
+    nothing, in the one report the sampler trusts to be about real quotas.
+    """
+    from data.aerial.corpus.strata import shortfalls
+
+    with pytest.raises(ValueError, match="undecided"):
+        shortfalls({"built": 1, "undecided": 9}, {"undecided": 9})
+    with pytest.raises(ValueError, match="mountian"):
+        shortfalls({"mountain": 1}, {"mountian": 900})
+
+
 def test_census_only_counts_cells_inside_the_geometry(tmp_path):
     from data.aerial.corpus.strata import Strata, census
 
