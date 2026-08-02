@@ -420,7 +420,12 @@ Both mutations reverted; `git diff` clean; 27 passed.
 | `data/aerial/tests/test_smoke_build_national.py` | 9 tests (14 -> 23) |
 
 Suite: **1,483 -> 1,501 collected**, 18 added, none weakened, skipped or
-deleted.
+deleted. Final full run on the final tree:
+
+```
+$ python -m pytest data/aerial -q
+1501 passed, 18 warnings in 374.82s (0:06:14)
+```
 
 `footprint_index.py` is unchanged - see section 1.
 
@@ -493,3 +498,9 @@ deleted.
 5. **The 2 km separation and the source-tile cap still run in `allocate`**, and
    this pool now carries real tiles for the first time, so that stage will
    actually bind on this path. It has not been exercised end to end here.
+6. **The before/after table was measured before the `si_dof` `count` fix**, so
+   it shows Slovenia contributing 1 cell and losing it to `index_error`. The
+   fix is verified separately and live - 30 of 30 cells resolved, section 3 -
+   but the national table has not been re-run with it; a re-run costs about
+   ten minutes of census and would move the numbers slightly in Slovenia's
+   favour. The 5.4% -> 100.0% headline does not depend on it.
