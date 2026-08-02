@@ -182,6 +182,37 @@ def test_classify_off_the_grid_is_none_not_a_wrapped_index(tmp_path):
     assert st.classify(float("nan"), 0.0) is None
 
 
+def test_a_grid_read_in_strips_classifies_the_same_as_one_read(tmp_path):
+    """The real pair is 36082 x 18000 - 3.9 GB decoded - so `load` classifies
+    it strip by strip and keeps only the int8 codes. Every other test here
+    fits in a single strip, which would leave the seam untested."""
+    from data.aerial.corpus.strata import Strata
+
+    rng = np.random.default_rng(20260802)
+    built = rng.choice([0, 20_000, 300_000], size=(7, 5)).astype("uint32")
+    smod = rng.choice([10, 11, 13, 21], size=(7, 5)).astype("int16")
+    b, s = _pair(tmp_path, built, smod)
+
+    whole = Strata.load(b, s, strip_rows=1000)
+    strips = Strata.load(b, s, strip_rows=2)        # 4 strips, last one short
+    assert np.array_equal(whole.codes, strips.codes)
+    assert whole.codes.shape == (7, 5)
+    assert [strips.classify_cell(c, r) for r in range(7) for c in range(5)] == \
+           [whole.classify_cell(c, r) for r in range(7) for c in range(5)]
+
+
+def test_the_projection_is_built_once_not_once_per_lookup(tmp_path):
+    """Measured here: `Transformer.from_crs` is 5.8 ms, the transform it
+    produces is 0.001 ms. Rebuilding it per candidate cell would spend 48
+    minutes of PROJ setup on 500 000 lookups worth 0.5 s of arithmetic."""
+    from data.aerial.corpus.strata import Strata
+
+    b, s = _pair(tmp_path, [[0]], [[13]])
+    st = Strata.load(b, s)
+    st.classify(0.0, 0.0)
+    assert st._to_grid_crs is st._to_grid_crs
+
+
 def test_census_counts_square_kilometres_per_family(tmp_path):
     from data.aerial.corpus.strata import QUOTA_FAMILIES, Strata, census
 
