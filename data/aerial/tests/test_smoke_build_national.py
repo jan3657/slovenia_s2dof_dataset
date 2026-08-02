@@ -424,6 +424,26 @@ def test_a_route_declared_unresolvable_is_never_queried():
     assert per["dropped"] == {"index_unavailable": 2}
 
 
+def test_a_per_route_query_limit_replaces_the_default_for_that_route():
+    """One service refusing the default limit must not be worked around by
+    lowering it for everybody: `si_dof`'s WFS answers count=300 and 400s on
+    count=400, while swisstopo needs hundreds of items per bucket."""
+    driver = _FakeDriver(_items((1000, 2000)))
+    resolve = sb.driver_tile_resolver(
+        [], {}, drivers={"ch_swisstopo/swissimage_dop10": driver},
+        query_limit=1000, query_limits={"ch_swisstopo/swissimage_dop10": 250})
+
+    resolve(_plan(), _refs((1000, 2000)))
+    assert driver.calls[0][1] == 250, driver.calls
+
+
+def test_every_declared_query_limit_names_a_real_product():
+    keys = {p.key for p in sb.build_plans()}
+    for key, limit in sb.RESOLUTION_QUERY_LIMITS.items():
+        assert key in keys, f"{key!r} is not a release-ready product"
+        assert 0 < limit <= sb.RESOLUTION_QUERY_LIMIT, limit
+
+
 def test_every_route_declared_unresolvable_names_a_real_product_and_reason():
     """A key that matches no product would silently resolve nothing it was
     meant to skip, and a reason outside the vocabulary would print as an

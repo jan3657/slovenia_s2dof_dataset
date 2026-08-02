@@ -874,6 +874,16 @@ def _stalled(stats: dict, state: dict, stall_limit: int) -> None:
 #: from "did not look far enough" - which is reported, not guessed at.
 RESOLUTION_QUERY_LIMIT = 1000
 
+#: Per-route overrides, because a service may refuse the default outright.
+#: Measured 2026-08-02: `SI.GURS.DTS:PS_LIST5` answers `count=300` and returns
+#: HTTP 400 for `count=400`, so the default made EVERY Slovenian cell an
+#: `index_error` - found by the drop counter, which is what it is for. A 20 km
+#: bucket holds 72 of its 2,250 x 3,000 m sheets, so 250 is four times what the
+#: bucket can contain and still inside what the server will answer.
+RESOLUTION_QUERY_LIMITS: dict[str, int] = {
+    "si_dof/dof050": 250,
+}
+
 #: Routes whose index cannot serve a drawn cell, and are therefore never
 #: queried. Keyed as `SourcePlan.key`; the value is
 #: `(reason, measurement)` - the reason from `RESOLUTION_DROP_REASONS` that the
@@ -915,6 +925,7 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
                          drivers: dict | None = None,
                          bucket_m: float | None = None,
                          query_limit: int = RESOLUTION_QUERY_LIMIT,
+                         query_limits: dict | None = None,
                          unresolvable: dict | None = None):
     """A `tile_resolver` for `discover_pool`: one index query per region.
 
@@ -938,6 +949,8 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
     bucket_m = RESOLUTION_BUCKET_M if bucket_m is None else bucket_m
     unresolvable = (UNRESOLVABLE_INDEX_ROUTES if unresolvable is None
                     else dict(unresolvable))
+    query_limits = (RESOLUTION_QUERY_LIMITS if query_limits is None
+                    else dict(query_limits))
     by_key = {p.key: p for p in plans}
     built: dict[str, object] = dict(drivers or {})
     stats: dict = {"queries": 0, "buckets": 0, "cells": 0, "resolved": 0,
@@ -979,6 +992,8 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
         driver = driver_for(plan.key)
         harness = by_key.get(plan.key)
         vintage = getattr(harness, "vintage", None)
+        limit = query_limits.get(plan.key, query_limit)
+        per["limit"] = limit
         out: list = [None] * len(refs)
         for bbox, indices in resolution_buckets(refs, bucket_m=bucket_m):
             stats["buckets"] += 1
@@ -986,7 +1001,7 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
             stats["queries"] += 1
             per["queries"] += 1
             try:
-                tiles = driver.search(aoi, vintage=vintage, limit=query_limit)
+                tiles = driver.search(aoi, vintage=vintage, limit=limit)
             except Exception as exc:                              # noqa: BLE001
                 # A few examples, not one per bucket: a dead endpoint would
                 # otherwise put a string in the report for every 20 km of the
@@ -1000,7 +1015,7 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
                 continue
             # An answer at the limit is incomplete, and a cell it did not cover
             # must not be reported as ground the survey never flew.
-            truncated = len(tiles) >= query_limit
+            truncated = len(tiles) >= limit
             answers = match_cells_to_tiles(plan.crs, [refs[i] for i in indices],
                                            tiles)
             for i, answer in zip(indices, answers):
