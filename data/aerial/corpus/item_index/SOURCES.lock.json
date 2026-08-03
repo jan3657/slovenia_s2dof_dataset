@@ -1,0 +1,84 @@
+{
+  "indexes": {
+    "ch_swisstopo/swissimage_dop10": {
+      "bbox": [
+        5.9503666,
+        45.8151271,
+        10.4998461,
+        47.8091281
+      ],
+      "bytes": 6935700,
+      "collection": "ch.swisstopo.swissimage-dop10",
+      "endpoint": "https://data.geo.admin.ch/api/stac/v0.9",
+      "fetched_at": "2026-08-03T09:52:44Z",
+      "http_requests": 1179,
+      "items": 117860,
+      "max_age_days": 30,
+      "product_key": "ch_swisstopo/swissimage_dop10",
+      "seconds": 400.6,
+      "sha256": "6d44f3eda17dd5522e211aaa9923f8c7cdf3a47db2ac42520ec2ae56fd0806b8",
+      "tile_crs": {
+        "EPSG:2056": 117860
+      },
+      "vintage": null
+    },
+    "de_niedersachsen/dop20": {
+      "bbox": [
+        6.5813567,
+        51.2867671,
+        11.6252571,
+        53.9762822
+      ],
+      "bytes": 5638042,
+      "collection": "DOP",
+      "endpoint": "https://dop.stac.lgln.niedersachsen.de",
+      "fetched_at": "2026-08-03T09:52:44Z",
+      "http_requests": 94,
+      "items": 93513,
+      "max_age_days": 30,
+      "product_key": "de_niedersachsen/dop20",
+      "seconds": 159.0,
+      "sha256": "614ba241ed3dd1a4ac8b4cd7427653b10f6ece13cd8bfdc9c671fb1ba0a2d942",
+      "tile_crs": {
+        "EPSG:25832": 93513
+      },
+      "vintage": null
+    },
+    "us_naip/naip_pc": {
+      "bbox": [
+        -156.003132,
+        17.622574,
+        -64.560026,
+        49.44193
+      ],
+      "bytes": 22102879,
+      "collection": "naip",
+      "endpoint": "https://planetarycomputer.microsoft.com/api/stac/v1",
+      "fetched_at": "2026-08-03T10:10:23Z",
+      "http_requests": 341,
+      "items": 340712,
+      "max_age_days": 30,
+      "product_key": "us_naip/naip_pc",
+      "seconds": 320.7,
+      "sha256": "f7884b1a2f3bb6e350349b996a1c7201bd96fbf6747b4a6125c96b0fe5ce5e04",
+      "tile_crs": {
+        "EPSG:26905": 239,
+        "EPSG:26910": 14017,
+        "EPSG:26911": 33293,
+        "EPSG:26912": 42958,
+        "EPSG:26913": 44390,
+        "EPSG:26914": 55529,
+        "EPSG:26915": 51224,
+        "EPSG:26916": 39037,
+        "EPSG:26917": 34037,
+        "EPSG:26918": 18113,
+        "EPSG:26919": 7812,
+        "EPSG:26920": 63
+      },
+      "vintage": [
+        2021,
+        2024
+      ]
+    }
+  }
+}
