@@ -575,6 +575,59 @@ def pass_limit(remaining: Mapping[str, int], counts: Mapping[str, int],
     return max(1, min(int(ceiling), int(math.ceil(factor * max(needs)))))
 
 
+def visit_order(group: Sequence[DiscoveryPlan]
+                ) -> tuple[tuple[DiscoveryPlan, int], ...]:
+    """`(plan, plans of its product still to come)` for one block's plans.
+
+    A block draws its plans in order and the first is offered the whole block
+    before the second is reached - that is deliberate, it is what the §7.2
+    caps redirect, and `test_the_provider_cap_is_not_applied_to_the_exempt_
+    blocks` measures it. But it is a rule about PRODUCTS, and since a product
+    flown per UTM zone is one product described by several plans, applying it
+    between those plans would hand the whole product's quota to whichever zone
+    happens to sort first.
+
+    So the second number is how many plans of THIS product remain, this one
+    included, and `plan_share` divides by it. Plans of one product are assumed
+    adjacent, which `discover_pool` guarantees by sorting the block on
+    (source_id, product_id) - the same key `DiscoveryPlan.key` is built from.
+
+    A product with one plan gets 1, i.e. its whole share, which is every
+    product other than NAIP and is why this changes nothing that existed
+    before it.
+    """
+    counts: dict[str, int] = {}
+    for plan in group:
+        counts[plan.key] = counts.get(plan.key, 0) + 1
+    left = dict(counts)
+    out = []
+    for plan in group:
+        out.append((plan, left[plan.key]))
+        left[plan.key] -= 1
+    return tuple(out)
+
+
+def plan_share(remaining: Mapping[str, int], plans_left: int) -> dict[str, int]:
+    """The most of each unit ONE plan of a product may queue in one pass.
+
+    What is still wanted, divided by the plans of this product still to come -
+    rounded UP, so the shares of a product whose quota does not divide evenly
+    still add up to the quota rather than to one crop less. A plan whose ground
+    is too thin to fill its share leaves the rest to the next one, because the
+    divisor shrinks as the plans are visited; and `discover_pool` runs several
+    rounds, so a product that under-filled early is offered the residue again.
+
+    `plans_left == 1` returns `remaining` unchanged, which is the single-plan
+    case and therefore every product but NAIP.
+    """
+    if plans_left < 1:
+        raise DiscoveryError(
+            f"plans_left must be at least 1, got {plans_left!r}; a plan being "
+            f"drawn is by definition one of the plans still to come")
+    return {unit: -(-max(0, int(n)) // plans_left)
+            for unit, n in remaining.items()}
+
+
 def supply_crops(counts: Mapping[str, int]) -> dict[str, int]:
     """Census km2 -> how many crops of each unit that ground could yield.
 
@@ -957,16 +1010,32 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
             if not any(n > 0 for n in remaining.values()):
                 break
             before = len(entries)
-            for plan in group:
-                limit = pass_limit(remaining, counts[block],
+            for plan, plans_left in visit_order(group):
+                # ONE PRODUCT'S SHARE, HOWEVER MANY PLANS IT TAKES TO DRAW IT.
+                # A product flown per UTM zone is one product described by ten
+                # plans (see `smoke_build.zone_footprints`), and a block visits
+                # its plans in order: without this the zone visited first would
+                # take the product's whole quota and NAIP - 35% of the corpus -
+                # would be three states on one coast. `share` is what is left
+                # divided by the plans of this product still to come, so the
+                # zones split their product's ground evenly and any zone too
+                # thin to fill its share leaves it to the next.
+                #
+                # A product with ONE plan gets `left == 1` and therefore
+                # `share == remaining`, i.e. exactly the behaviour every other
+                # product has today: the split changes how one product's own
+                # quota is spread, never how much of the block it gets or how
+                # it competes with the products beside it.
+                share = plan_share(remaining, plans_left)
+                limit = pass_limit(share, counts[block],
                                    factor=candidates_per_crop,
                                    ceiling=max_cells_per_pass)
                 if limit <= 0:
-                    break
+                    continue
                 provider = provider_for(plan.source_id)
                 drawn = candidate_cells(
                     plan.footprint, plan.crs,
-                    seed=_draw_seed(seed, block, plan.key, str(rnd)),
+                    seed=_draw_seed(seed, block, plan.key, plan.crs, str(rnd)),
                     limit=limit)
 
                 # PHASE 1 - decide which drawn cells are worth an entry, and
@@ -976,10 +1045,9 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                 # cell, which is tens of thousands of requests against a public
                 # national catalogue.
                 #
-                # `planned` stands in for `remaining` while queueing, so the
-                # pass never queues more cells of a unit than the block still
-                # wants and no resolution is bought for crops there is no room
-                # for.
+                # `planned` stands in for `share` while queueing, so the pass
+                # never queues more cells of a unit than this plan may take
+                # and no resolution is bought for crops there is no room for.
                 pending: list[tuple[CellRef, str]] = []
                 planned: dict[str, int] = {}
 
@@ -991,7 +1059,7 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     if unit is None:
                         undecided.append(ref)
                         continue
-                    if _wanted(remaining, planned, unit) <= 0:
+                    if _wanted(share, planned, unit) <= 0:
                         continue
                     planned[unit] = planned.get(unit, 0) + 1
                     pending.append((ref, unit))
@@ -1002,7 +1070,7 @@ def discover_pool(plans: Sequence[DiscoveryPlan], strata, targets: Mapping[str, 
                     # still fill something. The chunk shrinks as units fill and
                     # the list shrinks every pass, so this terminates.
                     while undecided:
-                        need = sum(max(0, _wanted(remaining, planned, u))
+                        need = sum(max(0, _wanted(share, planned, u))
                                    for u in REFINABLE_UNITS)
                         if need <= 0:
                             break

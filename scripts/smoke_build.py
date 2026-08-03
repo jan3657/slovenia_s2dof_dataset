@@ -470,12 +470,117 @@ class NationalPlanError(RuntimeError):
     """
 
 
+# --- products flown per UTM zone --------------------------------------------
+#
+# One national footprint needs one CRS, and some programmes have none: NAIP is
+# flown state by state in that state's UTM zone and its STAC items are indexed
+# there, EPSG:26910 through 26919 across the conterminous states. A crop cell
+# laid on a single national lattice can never be paired with such an item -
+# `discover_pool.match_cells_to_tiles` sets aside every tile whose `tile_crs`
+# is not the lattice's, because `fetch` windows a crop out of its tile by raw
+# bbox arithmetic in one CRS (design D1, nothing reprojects) - so before this
+# existed every NAIP cell in the country was dropped `tile_crs_mismatch`, and
+# NAIP is 35% of the corpus by design share.
+#
+# The answer is one plan per zone: its own lattice, its own slice of the
+# footprint, its own catalogue query. What must NOT change with it is the
+# product's identity - `product_id`, `country` and the item-id decode are what
+# key the §7.2 survey cap (product x region x year), so a state flown in two
+# zones still counts as one survey. The split touches `crs` and `footprint`
+# and nothing else.
+
+#: EPSG of NAD83 / UTM zone 1N. Zone z is `NAD83_UTM_EPSG_BASE + z`, which is
+#: the ONE place a zone number becomes a CRS - a hand-kept table of the ten
+#: CONUS codes is a table that can drift from the band arithmetic beside it.
+NAD83_UTM_EPSG_BASE = 26900
+
+#: Width of a UTM zone, in degrees of longitude. Sixty of them tile the world.
+UTM_ZONE_WIDTH_DEG = 6.0
+
+
+def utm_zone_for_lon(lon: float) -> int:
+    """The UTM zone a longitude belongs to. THE mapping from ground to zone.
+
+    Bands are HALF-OPEN in the east - `[-96, -90)` is zone 15 - so every
+    longitude has exactly one zone and no longitude has two. That is what
+    makes the per-zone footprints below a partition rather than an overlap: a
+    cell whose centre falls on a boundary meridian belongs to the zone that
+    meridian OPENS, and to no other.
+
+    Longitude 180 folds into zone 60 rather than opening a 61st.
+    """
+    if not -180.0 <= float(lon) <= 180.0:
+        raise NationalPlanError(
+            f"longitude {lon!r} is not in [-180, 180], so it names no UTM "
+            f"zone; a footprint written past the antimeridian has to be split "
+            f"at it first (`strata.census` refuses one for the same reason)")
+    band = int(math.floor((float(lon) + 180.0) / UTM_ZONE_WIDTH_DEG))
+    return min(60, band + 1)
+
+
+def utm_zone_band(zone: int) -> tuple[float, float]:
+    """`(west, east)` of a zone, the same six-degree arithmetic inverted.
+
+    Paired with `utm_zone_for_lon` in one place so the band a footprint is cut
+    on cannot disagree with the zone a drawn cell is checked against.
+    """
+    if not 1 <= int(zone) <= 60:
+        raise NationalPlanError(f"there is no UTM zone {zone!r}; zones are 1-60")
+    west = -180.0 + UTM_ZONE_WIDTH_DEG * (int(zone) - 1)
+    return (west, west + UTM_ZONE_WIDTH_DEG)
+
+
+def utm_zone_epsg(zone: int, base: int) -> str:
+    """The CRS of one zone, derived from the zone number rather than listed."""
+    return f"EPSG:{int(base) + int(zone)}"
+
+
+def zone_footprints(footprint, base: int) -> dict[int, object]:
+    """`zone -> that zone's slice of the footprint`, for the zones it reaches.
+
+    The clips tile the footprint: their union is the whole of it and any two
+    share only a meridian, which has no area, so no ground is discovered twice
+    and none is missed. A zone the footprint does not reach gets no entry at
+    all rather than an empty geometry - `candidate_cells` refuses an empty
+    footprint outright, and an empty plan would be a product reported as
+    drawing nothing over ground it does not have.
+
+    Slivers of zero area are dropped for the same reason: intersecting a
+    polygon with a band it merely touches yields a line, and a line is not
+    ground.
+    """
+    import shapely
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    west, south, east, north = footprint.bounds
+    out: dict[int, object] = {}
+    for zone in range(utm_zone_for_lon(west), utm_zone_for_lon(east) + 1):
+        band_w, band_e = utm_zone_band(zone)
+        clip = shapely.make_valid(footprint.intersection(
+            box(band_w, south - 1.0, band_e, north + 1.0)))
+        parts = [g for g in getattr(clip, "geoms", [clip])
+                 if g.geom_type in ("Polygon", "MultiPolygon") and g.area > 0.0]
+        if parts:
+            out[zone] = shapely.make_valid(unary_union(parts))
+    return out
+
+
 @dataclass(frozen=True)
 class NationalCoverage:
     """One product's ground, named in the vocabulary the boundary layers use.
 
-    `crs` is the product's own projected CRS - the CRS its crops are cut in,
-    because nothing reprojects (design D1).
+    WHERE THE CROPS ARE CUT: exactly one of two ways, never both.
+
+      * `crs` - the product's own projected CRS, for a programme that has one.
+        The CRS its crops are cut in, because nothing reprojects (design D1).
+      * `utm_zone_epsg_base` - for a programme flown per UTM zone, whose items
+        have no single CRS to name. The footprint is split into one plan per
+        zone and each takes `base + zone`. See the section above.
+
+    Requiring exactly one of them is not tidiness: a coverage carrying both
+    would hold a CRS nothing reads, and a reader would have no way to know
+    which one the draw actually used.
 
     The three filters are NAMES, never boxes. That is the whole point: a name
     can be checked against the layer and a typo raises, whereas a box is
@@ -483,11 +588,42 @@ class NationalCoverage:
     `unit_prefixes` are alternative ways to say "keep these" (empty means keep
     everything the countries have); `exclude_units` then removes.
     """
-    crs: str
+    crs: str = ""
     include_units: frozenset[str] = frozenset()
     exclude_units: frozenset[str] = frozenset()
     unit_prefixes: tuple[str, ...] = ()
     note: str = ""
+    utm_zone_epsg_base: int | None = None
+
+    def __post_init__(self) -> None:
+        if bool(self.crs) == bool(self.utm_zone_epsg_base):
+            raise NationalPlanError(
+                f"a NationalCoverage says where a product's crops are cut in "
+                f"exactly one of two ways - a single `crs`, or a "
+                f"`utm_zone_epsg_base` for a programme flown per UTM zone - "
+                f"and this one names "
+                f"{'both' if self.crs else 'neither'} "
+                f"(crs={self.crs!r}, utm_zone_epsg_base="
+                f"{self.utm_zone_epsg_base!r}). Neither is a product with no "
+                f"ground; both is a CRS nothing reads.")
+
+
+def plan_grounds(coverage: NationalCoverage,
+                 footprint) -> list[tuple[str, object]]:
+    """`[(crs, ground)]` for one product: one pair, or one per UTM zone.
+
+    The single place the two shapes of `NationalCoverage` become plans, so a
+    caller never has to ask which kind it is holding.
+    """
+    if coverage.utm_zone_epsg_base is None:
+        return [(coverage.crs, footprint)]
+    clips = zone_footprints(footprint, coverage.utm_zone_epsg_base)
+    if not clips:
+        raise NationalPlanError(
+            "the footprint reaches no UTM zone with any area in it, so a "
+            "product flown per zone would be planned over nothing")
+    return [(utm_zone_epsg(zone, coverage.utm_zone_epsg_base), clips[zone])
+            for zone in sorted(clips)]
 
 
 #: Per product: the CRS its crops are cut in, and which admin units its imagery
@@ -538,13 +674,18 @@ NATIONAL_COVERAGE: dict[str, NationalCoverage] = {
              "Atlantic. RD New is a stereographic projection centred on "
              "Amersfoort and means nothing over the Caribbean in any case."),
     "us_naip/naip_pc": NationalCoverage(
-        crs="EPSG:5070",
+        utm_zone_epsg_base=NAD83_UTM_EPSG_BASE,
         exclude_units=frozenset({"Alaska", "Hawaii"}),
-        note="NAIP is flown per state in that state's UTM zone, so a single "
-             "national footprint has no native CRS; EPSG:5070 (CONUS Albers) "
-             "is the CRS the lattice is laid in for the draw. Alaska and "
-             "Hawaii are dropped because 5070 is defined for the conterminous "
-             "states and would place them plausibly and wrongly."),
+        note="NAIP is flown per state in that state's UTM zone and its items "
+             "are indexed there, so a single national footprint has no native "
+             "CRS and one was the whole reason this product resolved zero "
+             "cells: the lattice was laid in EPSG:5070 and no NAIP item is "
+             "ever in it. The footprint is split into one plan per zone "
+             "instead, EPSG:26910-26919 across the conterminous states, each "
+             "cutting its crops in the frame its own items arrive in. Alaska "
+             "and Hawaii are still dropped: they are zones 1-8, three "
+             "thousand km of empty draw away from the rest, and the pilot's "
+             "US share is CONUS."),
     "nz_linz/nz_imagery": NationalCoverage(
         crs="EPSG:2193",
         exclude_units=frozenset({"Chatham Islands Territory",
@@ -698,27 +839,35 @@ def national_plans(plans: Sequence[SourcePlan], registry, probe_store, *,
                 f"defaulting to the whole country would be a guess about "
                 f"coverage, and defaulting to nothing would starve it silently.")
         harness = by_key.get(key)
-        out.append(DiscoveryPlan(
-            source_id=src.id, product_id=prod.id, route_id=route.id,
-            block=src.block, country=src.countries[0], crs=coverage.crs,
-            footprint=country_footprint(src.countries, units_by_country, coverage),
-            licence_ref=prod.licence, geometry=prod.geometry,
-            declared_bands=tuple(prod.bands),
-            # The COARSEST declared GSD, for the same reason `build_pool` takes
-            # the coarsest contributing tile's: a crop must not advertise a
-            # sharpness some of its ground does not have.
-            native_gsd_m=prod.native_gsd_m.max,
-            delivered_gsd_m=route.delivered_gsd_m, route_rendered=route.rendered,
-            # A rendered route's href is its endpoint and is the same for every
-            # crop, so the synthetic tile is genuinely fetchable. An item-index
-            # route's href is per item and does NOT exist at this stage - see
-            # `national_discovery_report`'s `fetchable` field, which says so per
-            # product rather than letting the fetch discover it.
-            href=(harness.synth_href if harness is not None else "")
-                 or route.discovery.endpoint,
-            acquired_start=None, acquired_end=None,
-            acquired_precision=NATIONAL_ACQUIRED_PRECISION,
-            boundaries=boundaries))
+        footprint = country_footprint(src.countries, units_by_country, coverage)
+        # One ground for a product with a single CRS, one per UTM zone for a
+        # product flown per zone. Everything else on the plan is the PRODUCT's
+        # and is identical across the zones - `product_id` above all, which
+        # keys the §7.2 survey cap, the crop id and every downstream join.
+        for crs, ground in plan_grounds(coverage, footprint):
+            out.append(DiscoveryPlan(
+                source_id=src.id, product_id=prod.id, route_id=route.id,
+                block=src.block, country=src.countries[0], crs=crs,
+                footprint=ground,
+                licence_ref=prod.licence, geometry=prod.geometry,
+                declared_bands=tuple(prod.bands),
+                # The COARSEST declared GSD, for the same reason `build_pool`
+                # takes the coarsest contributing tile's: a crop must not
+                # advertise a sharpness some of its ground does not have.
+                native_gsd_m=prod.native_gsd_m.max,
+                delivered_gsd_m=route.delivered_gsd_m,
+                route_rendered=route.rendered,
+                # A rendered route's href is its endpoint and is the same for
+                # every crop, so the synthetic tile is genuinely fetchable. An
+                # item-index route's href is per item and does NOT exist at
+                # this stage - see `national_discovery_report`'s `fetchable`
+                # field, which says so per product rather than letting the
+                # fetch discover it.
+                href=(harness.synth_href if harness is not None else "")
+                     or route.discovery.endpoint,
+                acquired_start=None, acquired_end=None,
+                acquired_precision=NATIONAL_ACQUIRED_PRECISION,
+                boundaries=boundaries))
 
     missing = sorted(set(by_key) - {p.key for p in out})
     if missing:
@@ -894,20 +1043,16 @@ RESOLUTION_QUERY_LIMITS: dict[str, int] = {
 #: worse - keeping them is the 0-of-36 Task 8 measured, and querying anyway is
 #: the request count in the note, spent to be told the same thing.
 #:
-#: Both entries were measured live on 2026-08-02 and both have a named fix that
-#: is a plan change, not a resolution change. Task 11's report carries them.
+#: The entry that remains was measured live on 2026-08-02 and has a named fix
+#: that is a plan change, not a resolution change. Task 11's report carries it.
+#:
+#: `us_naip/naip_pc` was here and is not any more. Its note said the index was
+#: fine and the plan was one plan short - one `DiscoveryPlan` per UTM zone -
+#: and Task 12 built exactly that, so the declaration would now be turning
+#: away cells the catalogue can answer for. What proves it is gone is the drop
+#: counter, not this comment: NAIP's `dropped_by_reason` no longer carries
+#: `tile_crs_mismatch` at all.
 UNRESOLVABLE_INDEX_ROUTES: dict[str, tuple[str, str]] = {
-    "us_naip/naip_pc": ("tile_crs_mismatch", (
-        "measured 2026-08-02: a /search over Des Moines returns items in "
-        "EPSG:26915, and every NAIP item is in the UTM zone its state was "
-        "flown in. `NATIONAL_COVERAGE['us_naip/naip_pc']` lays the crop "
-        "lattice in EPSG:5070 because a single national footprint has no "
-        "native CRS, so no NAIP item can ever be paired with a NAIP crop - "
-        "`fetch` windows a crop out of its tile by raw bbox arithmetic in one "
-        "CRS. The index is fine; the plan is one plan short. The fix is one "
-        "DiscoveryPlan per UTM zone over the states flown in it, which is a "
-        "change to how NAIP is planned, and querying the catalogue ~10,000 "
-        "times to rediscover this per cell is not part of it.")),
     "nz_linz/nz_imagery": ("index_unavailable", (
         "measured 2026-08-02: `s3://nz-imagery` publishes no STAC API and no "
         "spatial index. The root catalog's 823 child links carry no bbox, an "
@@ -1056,6 +1201,10 @@ def national_discovery_report(result, plans: Sequence, *, targets,
         "built_threshold": result.built_threshold,
         "targets": dict(targets),
         "pool_entries": len(result.entries),
+        # One row per PLAN, not per product: a programme flown per UTM zone
+        # contributes one row per zone, each with its own `crs` and `bounds`,
+        # because that is exactly what was drawn. The per-product counts are
+        # `resolution` below, where the zones of one product are summed.
         "products": [{"key": p.key, "block": p.block, "country": p.country,
                       "crs": p.crs, "route_id": p.route_id,
                       "bounds": [round(v, 4) for v in p.footprint.bounds],
