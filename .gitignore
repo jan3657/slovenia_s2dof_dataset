@@ -46,5 +46,15 @@ data/aerial/corpus/boundaries/*
 # re-stratifying the pool.
 data/aerial/corpus/strata/*
 !data/aerial/corpus/strata/SOURCES.lock.json
+
+# ESA WorldCover tile mirror (national discovery Task 14): ~15 GB of CC BY 4.0
+# 10 m land cover, exactly the 3-degree tiles the release-ready footprints
+# touch, rebuilt by `python scripts/fetch_worldcover_tiles.py`. Held on disk
+# because reading them remotely is one /vsis3 open per DISTINCT tile through
+# one site proxy, which wedges a national refinement pass. Same deal as the
+# strata rasters: the lockfile is what git tracks, and it records the grid as
+# well as the bytes.
+data/aerial/corpus/worldcover/*
+!data/aerial/corpus/worldcover/SOURCES.lock.json
 data/aerial/corpus_smoke/crops/
 data/aerial/corpus_smoke/release/

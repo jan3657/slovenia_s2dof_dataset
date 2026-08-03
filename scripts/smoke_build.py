@@ -953,7 +953,7 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
                        timeout_s: float | None = None,
                        stall_limit: int | None = None,
                        workers: int | None = None,
-                       read_window=None):
+                       read_window=None, tile_opener=None):
     """A `cover_refiner` for `discover_pool`: one bounded WorldCover window per
     undecided cell, turned into one of the three refinable units.
 
@@ -985,12 +985,24 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
     `workers` of them, each of which would be a 120 s deadline paid to learn
     what the first three already said. After one clean chunk it opens up to
     `workers` and stays there.
+
+    READS THE LOCAL MIRROR FIRST (Task 14). `tile_opener` defaults to a
+    `LocalFirstTileOpener` over `scripts/fetch_worldcover_tiles.py`'s output,
+    so a tile the mirror holds costs a file read and no socket at all. That is
+    the difference between this pass finishing and the wedge measured on
+    2026-08-02: one /vsis3 open per DISTINCT 3 degree tile, several hundred of
+    them through one site proxy, 38 s of CPU with 73 threads and zero open
+    sockets. What the mirror did is reported under `tiles` - including, BY
+    NAME, every tile it did not have and therefore had to read remotely, so
+    that a mirror built over the wrong footprints can be told apart from a slow
+    endpoint without reading anything but the report.
     """
     import rasterio
     from data.aerial.corpus.label_cover import (
         COVER_READ_TIMEOUT_S, COVER_STALL_LIMIT, DEFAULT_WORLDCOVER_VERSION,
-        WORLDCOVER_BUCKET, CoverReadTimeout, cover_label, read_cover_window,
-        worldcover_gdal_env,
+        WORLDCOVER_BUCKET, CoverReadTimeout, LocalFirstTileOpener,
+        WorldCoverTileAbsent, absent_tiles_from_lock, cover_label,
+        read_cover_window, worldcover_gdal_env, worldcover_tiles_dir,
     )
     from data.aerial.corpus.parallel import default_workers, ordered_map_threads
 
@@ -1000,13 +1012,19 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
     stall_limit = COVER_STALL_LIMIT if stall_limit is None else stall_limit
     workers = max(1, cover_refine_workers() if workers is None else workers)
     stats = {"reads": 0, "labelled": 0, "undecided": 0, "spanning": 0,
-             "failed": 0, "timeouts": 0, "abandoned": 0, "version": version,
-             "workers": workers}
+             "absent": 0, "failed": 0, "timeouts": 0, "abandoned": 0,
+             "version": version, "workers": workers}
     report["cover_refine"] = stats
     state = {"stalls": 0, "stopped": False}
 
-    def opener(key: str):
-        return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
+    if tile_opener is None:
+        root = worldcover_tiles_dir()
+        tile_opener = LocalFirstTileOpener(
+            root,
+            remote_opener=lambda key: rasterio.open(
+                f"/vsis3/{WORLDCOVER_BUCKET}/{key}"),
+            absent=absent_tiles_from_lock(root))
+    opener = tile_opener
 
     def read_one(ref):
         """One cell, on a worker thread, returning an OUTCOME rather than
@@ -1020,6 +1038,14 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
                 open_dataset=opener, timeout_s=timeout_s)
         except CoverReadTimeout:
             return ("timeout", None)
+        except WorldCoverTileAbsent:
+            # A tile the bucket does not publish - WorldCover ships land only,
+            # so a tile list derived from geometry necessarily names some that
+            # are all ocean. Decided from the lockfile before any byte moves,
+            # so like `spanning` below it is no evidence at all about the
+            # endpoint and must not spend the stall budget: three cells over
+            # open water in a row would otherwise shed an entire national pass.
+            return ("absent", None)
         except NotImplementedError:
             # A crop straddling two WorldCover tiles. Decided from the crop's
             # own envelope against a 3 degree grid, before any byte moves, so
@@ -1060,11 +1086,11 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
                         stats["labelled" if unit else "undecided"] += 1
                         labels.append(unit)
                         continue
-                    if kind == "spanning":
+                    if kind in ("spanning", "absent"):
                         # NOT a stall, and the streak is not reset either: a
                         # cell that never reached the network is no evidence
                         # in either direction about whether the bucket is up.
-                        stats["spanning"] += 1
+                        stats[kind] += 1
                     else:
                         stats["timeouts"] += kind == "timeout"
                         _stalled(stats, state, stall_limit)
@@ -1078,6 +1104,10 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
                     width = workers
         stats["abandoned"] += len(refs) - len(labels)
         labels.extend([None] * (len(refs) - len(labels)))
+        # Where the windows actually came from. Cumulative over every call, so
+        # a pool refined in several passes reports one set of totals.
+        if hasattr(opener, "report"):
+            stats["tiles"] = opener.report()
         return labels
 
     return refine
@@ -1530,14 +1560,21 @@ def cover_labels(candidates, report: dict, *,
     import rasterio
     from data.aerial.corpus.label_cover import (
         COVER_READ_TIMEOUT_S, COVER_STALL_LIMIT, WORLDCOVER_BUCKET,
-        label_crops, worldcover_gdal_env,
+        LocalFirstTileOpener, absent_tiles_from_lock, label_crops,
+        worldcover_gdal_env, worldcover_tiles_dir,
     )
 
     t0 = time.monotonic()
+    # Local mirror first, remote as the fallback - the same opener the national
+    # refinement pass uses (Task 14), so the two stages cannot disagree about
+    # where a WorldCover window comes from.
+    root = worldcover_tiles_dir()
+    opener = LocalFirstTileOpener(
+        root,
+        remote_opener=lambda key: rasterio.open(
+            f"/vsis3/{WORLDCOVER_BUCKET}/{key}"),
+        absent=absent_tiles_from_lock(root))
     with rasterio.Env(**worldcover_gdal_env()):
-        def opener(key: str):
-            return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
-
         result = label_crops(
             candidates, open_dataset=opener,
             timeout_s=COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s,
@@ -1557,6 +1594,8 @@ def cover_labels(candidates, report: dict, *,
         "failure_reasons": _counter(v.split(":")[0]
                                     for v in result.failures.values()),
         "failure_sample": dict(list(result.failures.items())[:5]),
+        # Where the windows came from, and which tiles the mirror did not hold.
+        "tiles": opener.report(),
     }
     return out
 
@@ -1899,6 +1938,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="--national only: skip the WorldCover refinement "
                              "pass. The two strata rasters decide built, "
                              "rural_village and water on their own; without "
+                             # `%%`, not `%`: argparse runs every help string
+                             # through %-formatting, and a bare per-cent sign
+                             # crashed `--help` outright.
                              "the refiner the other three units (45%% of the "
                              "corpus) come back short and SAY so. This is the "
                              "census-only run: `--national --no-cover-refine "

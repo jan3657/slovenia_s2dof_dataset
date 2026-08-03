@@ -1085,6 +1085,14 @@ stratification_sources:
     licence: esa_worldcover_ccby40@2026-07-29
     endpoint: "s3://esa-worldcover"
     versions: ["v100-2020", "v200-2021"]
+    # The bucket is the SOURCE, not the read path. Only the 3-degree tiles the
+    # release-ready footprints touch are used, and national discovery Task 14
+    # mirrors exactly those to disk (scripts/fetch_worldcover_tiles.py, lock at
+    # data/aerial/corpus/worldcover/SOURCES.lock.json) because each distinct
+    # tile is its own /vsis3 open through one site proxy and several hundred of
+    # them wedge a national refinement pass. Measured 2026-08-03: 175 tiles,
+    # 11.6 GB, of the 176 derived - S51E177 is open ocean and not published,
+    # since WorldCover ships land only. The bucket remains the fallback.
     # Same verbatim [year] template as the licence's attribution.string -
     # substitute per version used (2020 for v100-2020, 2021 for v200-2021).
     attribution_string: "© ESA WorldCover project [year] / Contains modified Copernicus Sentinel data ([year]) processed by ESA WorldCover consortium"
