@@ -1074,3 +1074,154 @@ def test_a_product_split_into_zones_still_takes_one_products_share():
     assert two_plans["other_pc"] == one_plan["other_pc"], (
         f"splitting NAIP into zones moved quota between products: "
         f"{dict(one_plan)} -> {dict(two_plans)}")
+
+
+# --- the refiner over the LOCAL tile mirror (Task 14) ------------------------
+#
+# A national pass wedged at 38 s CPU / 73 threads / zero sockets because every
+# distinct 3 degree tile is its own /vsis3 open through one site proxy. The
+# tiles the footprints need are mirrored to disk instead; these pin what the
+# refiner does with that mirror and what it says when a tile is not in it.
+def _tile_on_disk(root, key: str, code: int = 40, *, n: int = 600):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from data.aerial.corpus.label_cover import WORLDCOVER_DEG_PER_PIXEL
+
+    path = root / key.rsplit("/", 1)[-1]
+    with rasterio.open(path, "w", driver="GTiff", width=n, height=n, count=1,
+                       dtype="uint8", crs="EPSG:4326",
+                       transform=from_origin(15.99, 46.01,
+                                             WORLDCOVER_DEG_PER_PIXEL,
+                                             WORLDCOVER_DEG_PER_PIXEL)) as dst:
+        dst.write(np.full((n, n), code, dtype="uint8"), 1)
+    return path
+
+
+def _slovenia_refs(n: int):
+    """`n` cells inside the one 3 degree tile a mirrored file can stand in for,
+    each on its own patch of ground so a fake read can tell them apart."""
+    return [_CellRef(crs="EPSG:4326", col=i, row=0,
+                     bbox=(16.000 + 0.01 * i, 45.995,
+                           16.009 + 0.01 * i, 46.004))
+            for i in range(n)]
+
+
+def test_the_refiner_labels_from_the_LOCAL_mirror_and_never_opens_a_socket(tmp_path):
+    """THE LOAD-BEARING TEST for the refiner. The remote opener raises, so the
+    only way these cells get labelled is off the files on disk. Take the
+    local-tile preference out and this fails, which is precisely the property
+    the mirror exists to buy: a pilot-scale pass with no /vsis3 opens at all.
+    """
+    from data.aerial.corpus.label_cover import (
+        LocalFirstTileOpener, worldcover_key,
+    )
+
+    key = worldcover_key(16.0, 46.0)
+    _tile_on_disk(tmp_path, key, 10, n=1500)         # tree_cover -> forest
+
+    def never(k):
+        raise AssertionError(f"went to the network for {k}")
+
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=never)
+    report: dict = {}
+    labels = sb.worldcover_refiner(report, tile_opener=opener, workers=4)(
+        _slovenia_refs(6))
+
+    assert labels == ["forest"] * 6
+    stats = report["cover_refine"]
+    assert stats["labelled"] == 6 and stats["failed"] == 0
+    assert stats["tiles"]["local"] == 6
+    assert stats["tiles"]["remote"] == 0
+
+
+def test_a_tile_missing_from_the_mirror_is_NAMED_in_the_report(tmp_path):
+    """Silent starvation guard number six. A tile the mirror does not hold
+    still works - the remote path is still there and still bounded - but the
+    run must be able to say WHICH tile it fell back on, or a mirror built from
+    the wrong footprints looks exactly like a slow endpoint."""
+    from data.aerial.corpus.label_cover import (
+        LocalFirstTileOpener, worldcover_key,
+    )
+
+    key = worldcover_key(16.0, 46.0)
+    remote_path = _tile_on_disk(tmp_path / "remote", key, 40, n=1500)
+    (tmp_path / "mirror").mkdir()
+
+    def remote(k):
+        import rasterio
+        return rasterio.open(remote_path)
+
+    opener = LocalFirstTileOpener(tmp_path / "mirror", remote_opener=remote)
+    report: dict = {}
+    labels = sb.worldcover_refiner(report, tile_opener=opener, workers=1)(
+        _slovenia_refs(3))
+
+    assert labels == ["agriculture"] * 3, "the remote fallback still works"
+    stats = report["cover_refine"]
+    assert stats["tiles"]["remote"] == 3 and stats["tiles"]["local"] == 0
+    assert stats["tiles"]["missing_tiles"] == {"N45E015": 3}
+
+
+def test_a_cell_over_a_tile_that_does_not_EXIST_is_not_an_endpoint_failure(tmp_path):
+    """The same argument as the tile seam, one level out. WorldCover ships land
+    only, so a derived tile over open ocean 404s forever; three such cells in a
+    row must not shed the pass as if the bucket had died. Counted under its own
+    name, and it never touches the stall budget."""
+    from data.aerial.corpus.label_cover import (
+        LocalFirstTileOpener, worldcover_key,
+    )
+
+    key = worldcover_key(16.0, 46.0)
+    _tile_on_disk(tmp_path, key, 10, n=1500)
+
+    def never(k):
+        raise AssertionError("an absent tile must not be asked for")
+
+    # Every cell resolves to N45E015; declaring it absent makes all of them
+    # absent, which is the pessimal case for the stall budget.
+    opener = LocalFirstTileOpener(tmp_path / "empty", remote_opener=never,
+                                  absent=("N45E015",))
+    report: dict = {}
+    refs = _slovenia_refs(8)
+    labels = sb.worldcover_refiner(report, tile_opener=opener, workers=1,
+                                   stall_limit=3)(refs)
+
+    stats = report["cover_refine"]
+    assert labels == [None] * 8
+    assert stats["absent"] == 8
+    assert stats["failed"] == 0, "a tile that does not exist is not a stall"
+    assert stats["abandoned"] == 0, "eight absent tiles must not shed the pass"
+    assert stats["reads"] == 8
+
+
+def test_every_read_still_lands_in_exactly_one_outcome_counter_with_absent(tmp_path):
+    """The audit invariant, extended by the new outcome. A cell that is neither
+    labelled nor accounted for under some named reason is a cell that vanished,
+    which is how the previous five starvations hid."""
+    from data.aerial.corpus.label_cover import (
+        CoverReadTimeout, WorldCoverTileAbsent,
+    )
+
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        i = _index(bbox)
+        if i == 1:
+            raise WorldCoverTileAbsent("S51E177 is not published")
+        if i == 2:
+            raise NotImplementedError("crop spans 2 WorldCover tiles")
+        if i == 3:
+            raise CoverReadTimeout("too slow")
+        if i == 4:
+            raise OSError("connection reset")
+        return _window(bbox, 40 if i % 2 == 0 else 80)
+
+    report: dict = {}
+    sb.worldcover_refiner(report, read_window=read, workers=1,
+                          stall_limit=99)(_lonlat_refs(8))
+    s = report["cover_refine"]
+    assert s["reads"] == (s["labelled"] + s["undecided"] + s["spanning"]
+                          + s["absent"] + s["failed"])
+    assert s["reads"] + s["abandoned"] == 8
+    assert s["absent"] == 1 and s["spanning"] == 1
+    assert s["timeouts"] == 1 and s["failed"] == 2

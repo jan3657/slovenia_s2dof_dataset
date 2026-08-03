@@ -439,3 +439,124 @@ def test_a_read_that_fails_fast_does_not_count_towards_the_stall_budget():
     assert report.abandoned == 0
     assert list(report.labels) == ["crop_3"]
     assert "OSError" in report.failures["crop_0"]
+
+
+# --- the local tile mirror (Task 14) ----------------------------------------
+#
+# Reading WorldCover remotely is one /vsis3 open per DISTINCT 3 degree tile.
+# One tile is healthy (150 scattered reads at 21.3 reads/s, measured); several
+# hundred through one institutional proxy is a wedge - 38 s CPU, 73 threads,
+# zero open sockets, killed after seven minutes. `fetch_worldcover_tiles.py`
+# mirrors the tiles the footprints need; this is the reader side of that.
+def _local_tile(root, key: str, *, code: int = 40, west: float = 15.99,
+                north: float = 46.01, n: int = 240):
+    """A real GeoTIFF at the WorldCover pixel size, named as the key ends."""
+    path = root / key.rsplit("/", 1)[-1]
+    with rasterio.open(path, "w", driver="GTiff", width=n, height=n, count=1,
+                       dtype="uint8", crs="EPSG:4326",
+                       transform=from_origin(west, north, DEG, DEG)) as dst:
+        dst.write(np.full((n, n), code, dtype="uint8"), 1)
+    return path
+
+
+def _never(key):
+    raise AssertionError(f"went to the network for {key}")
+
+
+def test_a_tile_on_disk_is_read_WITHOUT_touching_the_network(tmp_path):
+    """THE LOAD-BEARING TEST. Remove the local-tile preference from
+    `LocalFirstTileOpener` and this fails on the injected remote opener, which
+    is the whole point of the mirror: the tiles the corpus needs are read as
+    files, not as several hundred proxied /vsis3 opens.
+    """
+    from data.aerial.corpus.label_cover import LocalFirstTileOpener
+
+    key = worldcover_key(16.0, 46.0)
+    _local_tile(tmp_path, key, code=10)
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=_never)
+    with opener(key) as ds:
+        assert int(ds.read(1).max()) == 10
+    assert opener.report()["local"] == 1
+    assert opener.report()["remote"] == 0
+    assert opener.report()["missing_tiles"] == {}
+
+
+def test_a_tile_NOT_on_disk_falls_back_to_remote_and_is_COUNTED(tmp_path):
+    """Requirement 3. The remote path still works - it is bounded by
+    `read_cover_window`'s deadline - but a tile the mirror does not have is a
+    named, counted fact in the report, never an unexplained slow run."""
+    from data.aerial.corpus.label_cover import LocalFirstTileOpener
+
+    key = worldcover_key(16.0, 46.0)
+    opened = []
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=opened.append)
+    opener(key)
+    opener(key)
+    assert opened == [key, key]
+    report = opener.report()
+    assert report["remote"] == 2 and report["local"] == 0
+    assert report["missing_tiles"] == {"N45E015": 2}
+
+
+def test_a_tile_the_bucket_does_not_publish_is_shed_under_its_OWN_reason(tmp_path):
+    """A derived tile over open ocean does not exist upstream; the lock records
+    that. Asking the network for it would buy a 404 per cell and, worse, three
+    in a row would shed the whole pass as if the endpoint had died. So it
+    raises a distinct exception, counted separately, before any byte moves."""
+    from data.aerial.corpus.label_cover import (
+        LocalFirstTileOpener, WorldCoverTileAbsent,
+    )
+
+    key = worldcover_key(178.0, -50.0)                    # S51E177, all ocean
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=_never,
+                                  absent=("S51E177",))
+    with pytest.raises(WorldCoverTileAbsent):
+        opener(key)
+    assert opener.report()["absent_tiles"] == {"S51E177": 1}
+    assert opener.report()["remote"] == 0
+
+
+def test_the_opener_counts_are_safe_under_the_threads_the_refiner_uses(tmp_path):
+    """The refinement pass reads on 16 threads. A counter that lost updates
+    would under-report exactly the thing this is here to report."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from data.aerial.corpus.label_cover import LocalFirstTileOpener
+
+    key = worldcover_key(16.0, 46.0)
+    _local_tile(tmp_path, key)
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=_never)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for ds in pool.map(opener, [key] * 200):
+            ds.close()
+    assert opener.report()["local"] == 200
+
+
+def test_a_real_window_read_off_a_local_tile_labels_the_crop(tmp_path):
+    """End to end through the module's own read path: `read_cover_window` with
+    the local opener produces the same shape of label the remote path does."""
+    from data.aerial.corpus.label_cover import LocalFirstTileOpener
+
+    key = worldcover_key(16.0, 46.0)
+    _local_tile(tmp_path, key, code=10, n=600)
+    opener = LocalFirstTileOpener(tmp_path, remote_opener=_never)
+    bbox = (16.000, 45.995, 16.009, 46.004)
+    codes, transform, keys = read_cover_window(bbox, "EPSG:4326",
+                                               open_dataset=opener)
+    label = cover_label("c", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=bbox, keys=keys)
+    assert label.usable and label.proportion("tree_cover") == 1.0
+    assert opener.report()["local"] == 1
+
+
+def test_the_absent_set_is_read_from_the_lockfile(tmp_path):
+    """The reader learns which tiles do not exist from the same lock the
+    fetcher writes, so the two cannot drift apart."""
+    import json
+
+    from data.aerial.corpus.label_cover import absent_tiles_from_lock
+
+    (tmp_path / "SOURCES.lock.json").write_text(json.dumps(
+        {"tiles": {"N45E015": {}}, "absent": {"S51E177": {"http_status": 404}}}))
+    assert absent_tiles_from_lock(tmp_path) == frozenset({"S51E177"})
+    assert absent_tiles_from_lock(tmp_path / "nowhere") == frozenset()
