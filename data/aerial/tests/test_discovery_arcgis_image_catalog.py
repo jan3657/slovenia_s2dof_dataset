@@ -167,25 +167,43 @@ def test_a_scene_straddling_a_meridian_yields_one_tile_per_zone(patched):
 
 
 def test_the_zone_tiles_are_clipped_to_their_band_not_the_whole_footprint():
-    """Reprojecting an unclipped footprint into a zone it only partly reaches
-    lands hundreds of metres from the truth and claims ground the zone plan
-    would then draw over. Checked by comparing the two halves' widths against
-    the ground each really has."""
+    """Reprojecting an UNCLIPPED footprint into a zone it only partly reaches
+    claims ground the zone plan would then draw over - tens of kilometres of
+    it, at this latitude.
+
+    Two assertions, because they fail for different reasons. The first is that
+    each tile is the envelope of its own CLIPPED corners: an envelope, so it
+    takes the widest of the footprint's two latitudes rather than the middle
+    one, which is what a bbox has to be to cover the polygon it describes. The
+    second is the one the clipping exists for - the eastern tile's western edge
+    is the reprojection of the MERIDIAN, not of the footprint's far side.
+    """
     from pyproj import Transformer
 
     driver = _driver()
     tiles = {t.tile_crs: t for t in driver.tiles_for_feature(STRADDLER)}
-    z55, z56 = tiles["EPSG:7855"], tiles["EPSG:7856"]
 
-    # zone 55 is 149.5 .. 150.0, zone 56 is 150.0 .. 150.5 - each half a degree
-    for epsg, west, east, tile in ((7855, 149.5, 150.0, z55),
-                                   (7856, 150.0, 150.5, z56)):
+    # zone 55 is 149.5 .. 150.0 of the footprint, zone 56 is 150.0 .. 150.5
+    for epsg, west, east in ((7855, 149.5, 150.0), (7856, 150.0, 150.5)):
+        tile = tiles[f"EPSG:{epsg}"]
         tr = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True)
-        xw, _ = tr.transform(west, -23.25)
-        xe, _ = tr.transform(east, -23.25)
-        expected = abs(xe - xw)
-        got = tile.bbox[2] - tile.bbox[0]
-        assert abs(got - expected) < 0.02 * expected, (epsg, got, expected)
+        xs, ys = tr.transform([west, east, west, east],
+                              [-23.5, -23.5, -23.0, -23.0])
+        assert tile.bbox == pytest.approx((min(xs), min(ys), max(xs), max(ys)))
+
+    # ...and the clip is what makes that true. Unclipped, the zone 56 tile
+    # would start a full degree further west - measured here rather than
+    # asserted as a round number, so the test states the size of the error it
+    # is preventing.
+    tr56 = Transformer.from_crs("EPSG:4326", "EPSG:7856", always_xy=True)
+    unclipped_xs, _ = tr56.transform([149.5, 150.5, 149.5, 150.5],
+                                     [-23.5, -23.5, -23.0, -23.0])
+    clipped = tiles["EPSG:7856"]
+    assert clipped.bbox[0] - min(unclipped_xs) > 50_000, (
+        "the zone 56 tile's western edge is not the meridian - it still "
+        "carries ground that belongs to zone 55")
+    assert (clipped.bbox[2] - clipped.bbox[0]) < 0.6 * (
+        max(unclipped_xs) - min(unclipped_xs))
 
 
 def test_a_zone_the_footprint_never_reaches_gets_no_tile(patched):

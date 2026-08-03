@@ -200,7 +200,14 @@ class StaticManifestDiscovery:
         out: list[SourceTile] = []
         for feature in self.features():
             bounds = _feature_bounds(feature.get("geometry"))
-            if bounds is None or not _overlaps(bounds, aoi):
+            if bounds is None:
+                # NOT `continue`. "This sheet is somewhere else" and "this
+                # sheet says nowhere at all" are different statements, and
+                # skipping the second silently removes ground from the pool
+                # while reporting a healthy manifest. `tile_for_feature`
+                # raises with the sheet named.
+                self.tile_for_feature(feature)
+            if not _overlaps(bounds, aoi):
                 continue
             tile, _ = self.tile_for_feature(feature)
             if vintage is not None and not _in_vintage(tile, vintage):
