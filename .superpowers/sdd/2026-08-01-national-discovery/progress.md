@@ -324,3 +324,39 @@ Task 11: minor (deferred): swisstopo loses 21% and Niedersachsen 78% to
 Task 11: minor (deferred): the before/after table predates the GURS fix.
 Task 11: minor (deferred): allocate will bind on REAL tiles for the first time;
   not exercised end to end.
+
+Task 12: complete (2 commits: 4d5045c red, f15ad8b green). Suite 1512 passed,
+  3 skipped, from a 1498+3 baseline; 14 tests added, none touched.
+  NAIP RESOLVED 0/195 (0.0%) -> 190/195 (97.4%), all 190 fetchable, live
+  against the Planetary Computer; 5 of 5 crops written for real. The only
+  drops are 5 no_covering_item; tile_crs_mismatch is gone from the counter and
+  us_naip is gone from UNRESOLVABLE_INDEX_ROUTES.
+  THE ZONE MAPPING HAS ONE HOME: `utm_zone_for_lon` (half-open 6-degree bands)
+  and its inverse `utm_zone_band`; the CRS is arithmetic (26900 + zone), never
+  a list. Task 11 predicted this fix would need a state->zone table - it does
+  not, and a table would have been the second home.
+  THE CAP KEY DID NOT MOVE: two zone plans over Kansas admit floor(0.15*24)==3
+  crops BETWEEN them, one survey's ceiling. Had the split reached the key the
+  same run would hold 6. National run: 44 states, 47 surveys, no cap bound.
+  BATCHING HELD: 971 queries for a 1,000-cell pool against 964 for the single
+  plan replaced - 1.007x for 10x the plans - and the hard ceiling FELL, 25,638
+  buckets against 32,092, because zone clips bound CONUS tighter than one
+  Albers bbox. Live: 185 queries for 195 cells.
+Task 12: THE SKEW THE BRIEF WARNED OF DID HAPPEN, and the survey-cap test caught
+  it on its first run: with the block visiting all ten plans in order, EPSG:26914
+  took everything and 26915 got nothing. Fixed by `visit_order`/`plan_share` in
+  discover_pool - A PRODUCT SPLIT INTO TEN PLANS IS STILL ONE PRODUCT and shares
+  its own quota between its own plans. plans_left==1 returns `remaining`
+  unchanged, so every other product is bit-for-bit as before. Live result: 17-21
+  entries per zone across all ten. Asserted, not assumed: a second product in
+  the same block gets the same count whether NAIP is one plan or two.
+Task 12: NOT fixed, and deliberately: the INTER-product rule is untouched, so
+  nl_pdok still loses 74% to being third in eu_rest. Changing that collides with
+  test_the_provider_cap_is_not_applied_to_the_exempt_blocks ("the first product
+  drawn must be allowed the whole block") and is a controller decision.
+Task 12: minor (deferred): NAIP's absolute query cost at 50k crops is ~29,750
+  cells x 0.97 q/cell, bounded at 25,638 buckets/pass x 4 passes. Watch the
+  first national run. The lever (`bucket_m` per product) exists but is global.
+Task 12: minor (deferred): Alaska and Hawaii are still excluded, but the reason
+  changed - it was "5070 is undefined there", it is now "the pilot is CONUS".
+  Re-adding them is three more zone plans.
