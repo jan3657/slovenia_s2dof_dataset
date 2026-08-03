@@ -531,3 +531,39 @@ THE LAST BOTTLENECK: driver_tile_resolver, ~1.1 s per STAC query, ~29,750
   queries at 50k - the bill Task 12 deferred. It is the SAME DISEASE one stage
   over: fetch the index once instead of querying per cell, exactly as WorldCover
   and GHSL now do. -> Task 16.
+
+Task 16: complete (10 commits, merged at 04b5b38). Suite 1667 passed.
+  *** THE 50k RUN COMPLETED *** --limit 50000 in 84.5 minutes (discovery 67 min,
+  ingest 17 min). Pool 74,439 entries, 74,439 FETCHABLE (100%), all eight
+  products present, 60,474 of 88,656 offered cells resolved.
+  Mix: built 31.7%, agriculture 27.7%, forest 22.6%, rural_village 10.5%,
+  water 5.3%, mountain 2.2%.
+  WorldCover: 193,939 reads, ALL LOCAL, 0 remote, 0 timeouts, 0 abandoned.
+  QUERIES: ~18,269 HTTP requests -> 137. 133x. NAIP 12,028 -> 0, Niedersachsen
+  371 -> 0, swisstopo 319 -> 0. The 137 remaining are LINZ (26) and Slovenia
+  (111), deliberately left live. The three indexes cost 1,614 requests ONCE
+  (552,085 items, 34.7 MB, 881 s) so the first run repays them tenfold.
+  Found and fixed en route: stac_item_to_tile built a fresh PROJ pipeline PER
+  ITEM - 63 minutes of CPU on NAIP alone, now 8.5 s, bit-identical against
+  rasterio across five CRSs.
+  Task 12's ~29,750 NAIP query prediction was 2.5x HIGH; the real figure is
+  12,028. Predictions in this project keep running high - worth remembering.
+Task 16: minor (deferred): an empty harvest would have destroyed the index it
+  was refreshing (fixed in-task, noted as a class of hazard).
+Task 16: minor (deferred): the 30-day staleness default is a judgement, not a
+  measurement; --verify-live is the way to make it one.
+Indexes copied into the main checkout and verified: 3 products, 552,085 items,
+  34 MB, `--check` clean.
+
+THE LAST BLOCKER: the fetch half. At 50k, ALL EIGHT hosts tripped their circuit
+  breakers on consecutive timeouts and 74,269 crops were shed host_circuit_open.
+  Nothing lost - sheds are not persisted, so they stay retryable, and the run
+  reported honestly instead of wedging. But no dataset comes out.
+  Known and NOT the cause: the tile cache already groups crops by whole tile set
+  (crop_group_key), so redundant opens are already avoided.
+  -> Task 17: DIAGNOSE FIRST. Candidates to separate: group_timeout_s too tight
+     for 113 MB Slovenian sheets and hundred-MB NAIP quads; genuine proxy
+     collapse on many distinct opens; per-host workers too high for OPENS as
+     opposed to range reads. Told explicitly that "this needs a different network
+     position" is a successful outcome - the owner has said login nodes have
+     direct egress while compute nodes do not.
