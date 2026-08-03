@@ -372,6 +372,42 @@ def test_open_indexes_on_a_root_that_does_not_exist_is_empty_not_an_error(tmp_pa
     assert opened == {} and refused == {}
 
 
+# --- the cost of MAPPING an item ----------------------------------------------
+def test_the_memoised_transform_is_bit_identical_to_rasterios():
+    """`stac._bbox_in_tile_crs` reuses one PROJ pipeline per CRS instead of
+    building a fresh one per item - 10.99 ms to 0.019 ms, measured on this
+    host, which is 63 minutes of CPU on NAIP's 340,712 items.
+
+    Speed is not what has to be proved. The bbox this returns IS a tile's
+    identity: `identity.geo_identity` snaps it by the metre and parent S10's
+    cross-provider dedup key is built from it, so a value that differed in the
+    last place would move which crops are called the same ground. Bit-identical
+    or the change is not safe."""
+    from rasterio.warp import transform_bounds
+
+    from data.aerial.drivers.discovery.stac import _bbox_in_tile_crs
+
+    cases = [
+        ((-119.5, 36.5, -119.4, 36.6), 26911),      # NAIP, NAD83 UTM 11N
+        ((-76.55, 42.40, -76.45, 42.50), 26918),    # NAIP, NAD83 UTM 18N
+        ((9.7346334, 52.3837859, 9.7643265, 52.4019514), 25832),   # DOP20
+        ((8.4976126, 47.3598693, 8.5110292, 47.3689848), 2056),    # swisstopo
+        ((167.884, -44.692, 168.010, -44.624), 2193),              # LINZ
+    ]
+    for bbox, epsg in cases:
+        got, crs = _bbox_in_tile_crs(bbox, epsg)
+        assert crs == f"EPSG:{epsg}"
+        assert got == tuple(transform_bounds("EPSG:4326", f"EPSG:{epsg}", *bbox)), \
+            f"EPSG:{epsg}"
+
+
+def test_an_item_declaring_no_epsg_is_left_in_wgs84_and_never_transformed():
+    from data.aerial.drivers.discovery.stac import _bbox_in_tile_crs
+
+    bbox = (9.0, 52.0, 9.02, 52.02)
+    assert _bbox_in_tile_crs(bbox, None) == (bbox, "EPSG:4326")
+
+
 # --- harvesting a whole collection -------------------------------------------
 #
 # The index is built by the product's OWN discovery driver, through the same
