@@ -1100,3 +1100,77 @@ def test_the_parser_can_print_its_own_help():
         sys.modules.pop(spec.name, None)
     assert "--no-cover-refine" in text
     assert "45% of the" in text
+
+
+# --- LINZ resolves through its root catalogue (task 15) ---------------------
+def test_linz_is_not_declared_unresolvable_and_its_cells_carry_hrefs():
+    """The declaration that `s3://nz-imagery` cannot answer 'which item covers
+    this cell' rested on the walk BEING the query - 2,105 item GETs against one
+    of 823 collections. The root catalogue answers it in one GET plus one per
+    candidate collection, so the declaration is what this task removes. The
+    drop counter is what proves it; this is the cheap half."""
+    assert "nz_linz/nz_imagery" not in sb.UNRESOLVABLE_INDEX_ROUTES, (
+        "LINZ resolves once discovery reads catalog.json instead of walking "
+        "items; the declaration that it cannot is what this task removes")
+
+
+def test_the_linz_plan_drives_the_catalogue_index_not_the_item_walk():
+    """`build_plans` is the one place a route's driver is configured, and a
+    LINZ plan still walking items would resolve nothing however good the
+    catalogue path is."""
+    plan = next(p for p in sb.build_plans() if p.key == "nz_linz/nz_imagery")
+    driver = plan.discovery()
+    assert driver.catalog_index is True
+    assert driver.tile_epsg == 2193
+    assert driver.collection_gsd_max_m == 0.25
+    # The gate is a BAND, not a ceiling: `<= 0.25 m` alone would admit the
+    # 0.04-0.2 m urban programme, whose 1:500 and 1:1000 tiles are too small
+    # to fill a 1024 m crop cell and whose native GSD is outside the range the
+    # registry declares for this product.
+    assert driver.collection_gsd_min_m == 0.25
+    assert driver.min_tile_scale >= 2000
+
+
+def test_linz_collections_are_selected_by_the_registrys_own_native_gsd_range():
+    """Requirement 3. A discovery gate wider than the product's declared
+    native GSD would ship crops whose `native_gsd_m` contradicts the manifest
+    `package.py` writes from the registry."""
+    from data.aerial.probe import measure_nz_linz as m_nz
+    from data.aerial.sources.loader import load_registry
+
+    registry = load_registry(sb.REGISTRY_PATH)
+    product = next(p for s in registry.sources if s.id == "nz_linz"
+                   for p in s.products if p.id == "nz_imagery")
+    assert (m_nz.COLLECTION_GSD_MIN_M, m_nz.COLLECTION_GSD_MAX_M) == (
+        product.native_gsd_m.min, product.native_gsd_m.max)
+
+
+def test_a_linz_cell_resolves_to_a_real_tiff_href_through_the_resolver():
+    """End to end through `driver_tile_resolver`, with the catalogue faked but
+    the driver, the bucketing and the matching all real."""
+    from data.aerial.corpus.lattice import CROP_SIZE_M
+    from data.aerial.drivers import http_session
+    from data.aerial.tests import test_discovery_linz_catalog as fx
+
+    plan = _plan(source_id="nz_linz", product_id="nz_imagery", block="southern",
+                 route_id="s3_static_cog", crs="EPSG:2193", native_gsd_m=0.25,
+                 delivered_gsd_m=0.25, footprint=box(166.0, -47.0, 179.0, -34.0),
+                 href="https://nz-imagery.s3.ap-southeast-2.amazonaws.com/catalog.json")
+    b = fx.LIVE_COG_BOUNDS["CB08_5000_0107"]
+    refs = _refs((int(b[0] // CROP_SIZE_M) + 1, int(b[1] // CROP_SIZE_M) + 1))
+
+    fake = fx.FakeSession()
+    real = http_session.session
+    http_session.session = lambda: fake
+    try:
+        report: dict = {}
+        resolve = sb.driver_tile_resolver(
+            [], report, drivers={"nz_linz/nz_imagery": fx._driver()})
+        answers = resolve(plan, refs)
+    finally:
+        http_session.session = real
+
+    assert all(a.tiles for a in answers), [a.reason for a in answers]
+    assert answers[0].tiles[0].href.endswith(".tiff")
+    per = report["tile_resolve"]["per_product"]["nz_linz/nz_imagery"]
+    assert per["resolved"] == 1 and per["dropped"] == {}

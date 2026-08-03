@@ -121,8 +121,12 @@ class TileIdPatternRegion:
 @dataclass(frozen=True)
 class StacPropertyRegion:
     """Sub-national unit carried as a STAC item property, copied onto the tile
-    id by the discovery driver as `<region>|<id>`. Present for no Wave A
-    source today; declared so a source that gains one needs no new type."""
+    id by the discovery driver as `<region>|<id>`.
+
+    `nz_linz` uses it: its collections declare `linz:region`, and that is the
+    only place the region is stated - the survey slug is often a district.
+    A tile id with no `|` answers None and falls through to the centroid
+    boundary layer, which is what every other route's tiles do."""
     property_name: str
 
     def region_for(self, tile: SourceTile,
@@ -162,7 +166,14 @@ def load_admin_boundaries(path, property_name: str) -> CentroidRegion:
 # Everything else resolves through the centroid boundary layer.
 ADMIN_DECODERS: dict[str, AdminRegionResolver] = {
     "us_naip": TileIdPatternRegion(re.compile(r"^(?P<region>[a-z]{2})_m_")),
-    "nz_linz": TileIdPatternRegion(re.compile(r"^(?P<region>[a-z-]+?)_\d{4}")),
+    # LINZ's region is the collection's own `linz:region`, carried onto the
+    # tile id as `<region>|<id>` by the catalogue-index discovery path. It is
+    # NOT the survey name: `waimakariri_2024_0.25m` is a district inside
+    # canterbury, and 34 of the 110 rural surveys are named for a district or
+    # a city rather than for the region they belong to, so decoding the name
+    # would split one region's §7.2 survey cap across several keys and let
+    # each of them fill 15% of the block.
+    "nz_linz": StacPropertyRegion(property_name="linz:region"),
 }
 
 

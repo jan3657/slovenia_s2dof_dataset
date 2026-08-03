@@ -52,8 +52,28 @@ BANDS = ("R", "G", "B")        # registry: products.nz_imagery.bands
 NATIVE_GSD_M = 0.25
 DELIVERED_GSD_M = 0.25
 COLLECTION_GSD_MAX_M = 0.25
+# The BAND, not a ceiling. registry: products.nz_imagery.native_gsd_m is
+# {min: 0.25, max: 0.25}, and national discovery selects collections against
+# exactly that - a `<= 0.25 m` gate would admit the 0.04-0.2 m Urban Aerial
+# Photos programme, whose crops would then carry a `native_gsd_m` the shipped
+# manifest contradicts. `test_linz_collections_are_selected_by_the_registrys_
+# own_native_gsd_range` pins the pair equal.
+COLLECTION_GSD_MIN_M = 0.25
 MAX_COLLECTIONS = 40
 TILE_CRS = "EPSG:2193"
+
+# `linz:geospatial_category` values this product reads. The catalogue also
+# holds 375 scanned-aerial-photos (historic Crown Aerial Film Library film,
+# 1940s-1980s), 24 ancillary-aerial-photos (event-response flights over
+# earthquakes and cyclones) and 2 satellite-imagery mosaics - measured over
+# the 685 RGB collections at 1.0 m or finer, 2026-08-03. The field is what
+# separates them; regexing "SN\d+" out of titles is not.
+COLLECTION_CATEGORIES = ("rural-aerial-photos", "urban-aerial-photos")
+
+# The finest Topo50 grid whose tiles a 1024 m crop cell can be assembled from
+# within `lattice.MAX_TILES_PER_CROP` (9). 1:2000 tiles are 960 x 1440 m, so a
+# cell needs at most 3 x 2 = 6; 1:1000 needs up to 12 and 1:500 up to 24.
+MIN_TILE_SCALE = 2000
 
 # The two 0.25 m rural surveys this probe pins, named exactly enough that the
 # walk reads two collection documents rather than 156.
