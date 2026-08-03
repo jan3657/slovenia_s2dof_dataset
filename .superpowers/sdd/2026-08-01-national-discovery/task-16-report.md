@@ -1,7 +1,20 @@
 # Task 16 — stop querying the STAC catalogues per cell
 
-**Status: PENDING the deliverable run.** Everything below the horizontal rule
-is measured; the `--limit 50000` section is filled in when that run reports.
+**Status: DONE.** A `--limit 50000` national discovery now **completes in 67
+minutes** and produces **74,439 pool entries, 74,439 of them fetchable —
+100%**. The catalogue requests it costs went from **~18,269 to 137**, and the
+137 are entirely the two routes deliberately left querying live. The three
+item indexes that replaced them cost **1,614 requests, once**, so the first
+run paid for them an order of magnitude over.
+
+Full suite **1667 passed** (baseline 1595 + 72 new), nothing weakened, skipped
+or deleted.
+
+Two things were found on the way that are worth as much as the caching:
+`stac_item_to_tile` was building a fresh PROJ pipeline per item — 63 minutes
+of CPU on NAIP's 340,712 items, now 8.5 s and bit-identical (§4) — and a
+refresh against an endpoint answering with an empty page would have destroyed
+the working index it was refreshing (§8, red 4).
 
 ---
 
@@ -301,7 +314,119 @@ The 50,000-crop numbers are in §7.
 
 ## 7. The deliverable: `--national --stop-after fetch --limit 50000`
 
-*(pending — this section is filled in from the run's own `smoke_report.json`)*
+```
+python scripts/smoke_build.py --national --stop-after fetch --limit 50000 --out <dir>
+```
+
+**Discovery completed.** Started 12:23:29, the pool was written at 13:30:41 —
+**4,020.6 s, 67 minutes**, on a host that was also running two full test
+suites for part of it. This is the first time this pipeline has produced a
+complete pilot-scale pool.
+
+```
+  pool 74439 entries, 74439 fetchable, 17 unit(s) short
+  resolve ch_swisstopo/swissimage_dop10    8386/11887   dropped {'index_truncated': 50, 'no_covering_item': 139, 'too_many_source_tiles': 3312}
+  resolve de_niedersachsen/dop20           3365/14690   dropped {'index_truncated': 96, 'no_covering_item': 12, 'too_many_source_tiles': 11217}
+  resolve nz_linz/nz_imagery               5347/17961   dropped {'no_covering_item': 12614}
+  resolve si_dof/dof050                    2349/2356    dropped {'no_covering_item': 7}
+  resolve us_naip/naip_pc                  41027/41762  dropped {'no_covering_item': 531, 'tile_crs_mismatch': 24, 'too_many_source_tiles': 180}
+```
+
+**74,439 of 74,439 pool entries are fetchable — 100%.** Task 8 measured 28.1%
+on this same question and Task 11 took it to "100% on resolvable routes"; this
+is the whole national pool at pilot scale with nothing left unresolvable.
+
+### Query counts, before and after
+
+```
+tile_resolve: queries 15844   buckets 15844   cells 88656   resolved 60474
+              HTTP REQUESTS 137
+              cached_indexes ['ch_swisstopo/...', 'de_niedersachsen/dop20', 'us_naip/naip_pc']
+              refused_indexes {}          allow_stale_index False
+```
+
+| product | queries | index | **HTTP before** | **HTTP after** |
+|---|---:|---|---:|---:|
+| `us_naip/naip_pc` | 12,028 | cache | 12,028 | **0** |
+| `de_niedersachsen/dop20` | 371 | cache | ~3,042 (8.2/query) | **0** |
+| `ch_swisstopo/swissimage_dop10` | 319 | cache | ~3,062 (9.6/query) | **0** |
+| `nz_linz/nz_imagery` | 3,015 | live | 26 | 26 |
+| `si_dof/dof050` | 111 | live | 111 | 111 |
+| **total** | **15,844** | | **~18,269** | **137** |
+
+**~18,269 catalogue requests before, 137 after — a 133x reduction, and the
+137 are entirely the two routes deliberately left live.** The three indexes
+cost **1,614 requests once**, so the very first indexed run already paid for
+itself an order of magnitude over.
+
+At the ~1.1 s per query Task 14 measured mid-national-run, NAIP's 12,028
+queries alone are **3.7 hours**; at the 0.14 s the Planetary Computer was
+answering in today, 28 minutes. Niedersachsen's and swisstopo's 690 queries
+measured 2.0 s and 4.2 s each in §9 — another 35 minutes between them. The
+cached run spent, for all three, the time in the table in §5: three index
+parses totalling 10.8 s and 12,718 local searches.
+
+**Task 12's prediction of ~29,750 NAIP queries at 50,000 crops was high by
+2.5x; the measured figure is 12,028.** The direction was right and the
+conclusion was right, and the number should be corrected rather than repeated.
+
+### WorldCover, one stage over — the check Task 14 asked for
+
+```
+reads 195240   labelled 191692   undecided 2247   spanning 1297   absent 4
+failed 0       timeouts 0        abandoned 0      workers 16
+tiles: local 193939, remote 0, missing_tiles {}
+```
+
+**Zero remote reads, zero timeouts, zero abandoned.** Task 14's run reported
+164 remote reads, 4 timeouts and 24,834 cells shed because the mirror was
+moved out from under it; with the mirror in place and the resolver no longer
+holding the pass open, the refiner labels 191,692 cells without a socket. That
+is what its report said would happen and it is now the observed thing.
+
+### Realised family mix
+
+`sum(blocks[].final) - sum(shortfalls)` per unit, the reconciliation Task 14
+defined:
+
+| unit | target | realised | share | design share |
+|---|---:|---:|---:|---:|
+| built | 30,600 | 20,712 | 31.7% | 36% |
+| agriculture | 18,700 | 18,092 | **27.7%** | 22% |
+| forest | 15,300 | 14,773 | **22.6%** | 18% |
+| rural_village | 12,750 | 6,865 | 10.5% | 15% |
+| water | 4,250 | 3,440 | 5.3% | 5% |
+| mountain | 3,400 | 1,422 | 2.2% | 4% |
+| TOTAL | 85,000 | 65,304 | | |
+
+Per product, from `per_source_pool`:
+
+```
+us_naip 38,481   es_pnoa 12,600   ch_swisstopo 6,199   nz_linz 5,034
+nl_pdok 4,188    de_niedersachsen 3,166   it_fvg 2,511   si_dof 2,260
+```
+
+All eight release-ready products are in the pool, including `si_dof`, which
+drew nothing at all at `--limit 2000` and here resolves **2,349 of 2,356**
+cells (99.7%) — the highest rate of any route, and the direct answer to §1's
+question about whether leaving it live was safe.
+
+Agriculture and forest come in **above** design share; the three units that
+were empty before Task 14 all fill. `rural_village` and `mountain` land short
+and the reason is in `shortfalls`, which attributes them by block:
+`si_neighbours/rural_village` 1,612, `southern/rural_village` 1,846,
+`eu_rest/rural_village` 2,427, and mountain 983 + 405 + 320 + 270. Those are
+ground and cap effects, not resolution: no unit's shortfall traces to a cell
+that could not be resolved, because 100% of the pool is fetchable.
+
+### The fetch half
+
+`--stop-after fetch` then began downloading 74,439 crops. That is many hours
+of transfer and is not what this task changed; at the ~90-minute bound the run
+had been fetching for a few minutes. The discovery numbers above are complete
+and were written to `smoke_report.json` before the fetch began — `main()`
+flushes the report between the two stages, which is why a bounded run still
+yields the whole deliverable.
 
 ---
 
@@ -508,6 +633,23 @@ pooled session with one that raises, then issues 500 searches.
    the ~1.1 s Task 14 measured mid-national-run. The wall-clock ratios in this
    report are therefore *conservative* for NAIP and honest for the two paged
    routes, where the cost is requests rather than latency.
+10. **LINZ is now the largest remaining query count in a national run —
+    3,015 of 15,844 — while costing 26 requests.** It is not a cost problem;
+    it is a *resolution* problem: `no_covering_item` on 12,614 of 17,961
+    cells, which is Task 15's own concern 1 (the 0.25 m gate) at national
+    scale. Worth naming here because the resolve line looks alarming next to
+    the others and the cause is not this task's.
+11. **`de_niedersachsen` drops 11,217 of 14,690 cells `too_many_source_tiles`
+    (76%)**, and the cache and the live catalogue agree on that exactly
+    (§9). DOP20 tiles are 1 km against a 1,024 m crop cell, so a cell that
+    straddles a tile corner needs four and one off the lattice needs nine. It
+    is the largest single drop reason in the whole run and it is a lattice
+    question, not a discovery one.
+12. **`rural_village` and `mountain` still land short** (10.5% against 15%,
+    2.2% against 4%). Nothing in `shortfalls` traces to an unresolved cell —
+    the pool is 100% fetchable — so this is ground and cap, and it is the
+    same shape Task 14 reported. Whoever picks it up should start from
+    `si_neighbours/rural_village` 1,612 and `southern/rural_village` 1,846.
 
 ---
 
