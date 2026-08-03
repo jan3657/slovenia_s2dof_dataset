@@ -927,6 +927,7 @@ def refine_unit(proportions) -> str | None:
 def worldcover_refiner(report: dict, *, version: str | None = None,
                        timeout_s: float | None = None,
                        stall_limit: int | None = None,
+                       workers: int | None = None,
                        read_window=None):
     """A `cover_refiner` for `discover_pool`: one bounded WorldCover window per
     undecided cell, turned into one of the three refinable units.
@@ -940,6 +941,25 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
     `discover_pool` takes this as an injected callable, so no test reaches the
     network through it; `read_window` is injectable for the same reason one
     level down, so the shedding above can be driven by a test without a bucket.
+
+    PARALLEL, on threads (Task 13). This pass is the only reason `--national`
+    can fill agriculture, forest and mountain at all - the two GHSL rasters
+    return None over every acre of them - so its cost IS the cost of 44% of
+    the corpus. Measured on this host, 2026-08-02: a warm window is ~0.15 s,
+    essentially all of it waiting on one ~60 kB range request through the
+    site proxy. Serial, that is one cell every 0.15 s and nothing else
+    happening; the wait releases the GIL, so threads recover almost all of it.
+    `ordered_map_threads` is used rather than a private pool so that worker
+    policy stays in `corpus.parallel` - and it preserves INPUT order, which
+    matters because `discover_pool` matches labels to cells by position.
+
+    The parallelism is deliberately SLOW-STARTED. Until the endpoint has
+    answered a full chunk, no more reads are in flight than `stall_limit` -
+    the number of consecutive failures that would shed the pass anyway. A
+    dead bucket therefore still costs exactly `stall_limit` reads and not
+    `workers` of them, each of which would be a 120 s deadline paid to learn
+    what the first three already said. After one clean chunk it opens up to
+    `workers` and stays there.
     """
     import rasterio
     from data.aerial.corpus.label_cover import (
@@ -947,52 +967,128 @@ def worldcover_refiner(report: dict, *, version: str | None = None,
         WORLDCOVER_BUCKET, CoverReadTimeout, cover_label, read_cover_window,
         worldcover_gdal_env,
     )
+    from data.aerial.corpus.parallel import default_workers, ordered_map_threads
 
     read_window = read_cover_window if read_window is None else read_window
     version = DEFAULT_WORLDCOVER_VERSION if version is None else version
     timeout_s = COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s
     stall_limit = COVER_STALL_LIMIT if stall_limit is None else stall_limit
-    stats = {"reads": 0, "labelled": 0, "undecided": 0, "failed": 0,
-             "timeouts": 0, "abandoned": 0, "version": version}
+    workers = max(1, cover_refine_workers() if workers is None else workers)
+    stats = {"reads": 0, "labelled": 0, "undecided": 0, "spanning": 0,
+             "failed": 0, "timeouts": 0, "abandoned": 0, "version": version,
+             "workers": workers}
     report["cover_refine"] = stats
     state = {"stalls": 0, "stopped": False}
 
     def opener(key: str):
         return rasterio.open(f"/vsis3/{WORLDCOVER_BUCKET}/{key}")
 
+    def read_one(ref):
+        """One cell, on a worker thread, returning an OUTCOME rather than
+        raising. Classification happens here because it is per-cell; the
+        stall bookkeeping does not, because `state["stalls"]` counts
+        CONSECUTIVE failures in input order and threads finish in whatever
+        order the network hands them back."""
+        try:
+            codes, transform, keys = read_window(
+                ref.bbox, ref.crs, version=version,
+                open_dataset=opener, timeout_s=timeout_s)
+        except CoverReadTimeout:
+            return ("timeout", None)
+        except NotImplementedError:
+            # A crop straddling two WorldCover tiles. Decided from the crop's
+            # own envelope against a 3 degree grid, before any byte moves, so
+            # it says nothing whatever about the endpoint - see `spanning`
+            # below.
+            return ("spanning", None)
+        except Exception:                                         # noqa: BLE001
+            return ("failed", None)
+        try:
+            label = cover_label(f"{ref.crs}:{ref.col}:{ref.row}", codes,
+                                transform, crop_crs=ref.crs,
+                                crop_bbox=ref.bbox, version=version,
+                                keys=keys)
+        except Exception:                                         # noqa: BLE001
+            return ("failed", None)
+        return ("ok", refine_unit(label.as_dict()) if label.usable else None)
+
     def refine(refs):
+        refs = list(refs)
         labels: list[str | None] = []
+        # Slow start; see the docstring. `width` is how many cells go out at
+        # once, and it stays at the stall limit until a chunk comes back
+        # without shedding the pass.
+        width = min(workers, stall_limit)
         with rasterio.Env(**worldcover_gdal_env()):
-            for ref in refs:
+            index = 0
+            while index < len(refs):
                 if state["stopped"]:
-                    stats["abandoned"] += 1
+                    break
+                chunk = refs[index:index + width]
+                index += len(chunk)
+                stats["reads"] += len(chunk)
+                outcomes = ordered_map_threads(read_one, chunk,
+                                               workers=min(workers, len(chunk)))
+                for kind, unit in outcomes:
+                    if kind == "ok":
+                        state["stalls"] = 0
+                        stats["labelled" if unit else "undecided"] += 1
+                        labels.append(unit)
+                        continue
+                    if kind == "spanning":
+                        # NOT a stall, and the streak is not reset either: a
+                        # cell that never reached the network is no evidence
+                        # in either direction about whether the bucket is up.
+                        stats["spanning"] += 1
+                    else:
+                        stats["timeouts"] += kind == "timeout"
+                        _stalled(stats, state, stall_limit)
                     labels.append(None)
-                    continue
-                stats["reads"] += 1
-                try:
-                    codes, transform, keys = read_window(
-                        ref.bbox, ref.crs, version=version,
-                        open_dataset=opener, timeout_s=timeout_s)
-                except CoverReadTimeout:
-                    stats["timeouts"] += 1
-                    _stalled(stats, state, stall_limit)
-                    labels.append(None)
-                    continue
-                except Exception:                                 # noqa: BLE001
-                    _stalled(stats, state, stall_limit)
-                    labels.append(None)
-                    continue
-                state["stalls"] = 0
-                label = cover_label(f"{ref.crs}:{ref.col}:{ref.row}", codes,
-                                    transform, crop_crs=ref.crs,
-                                    crop_bbox=ref.bbox, version=version,
-                                    keys=keys)
-                unit = refine_unit(label.as_dict()) if label.usable else None
-                stats["labelled" if unit else "undecided"] += 1
-                labels.append(unit)
+                if not state["stopped"]:
+                    # The endpoint answered a whole chunk without shedding the
+                    # pass, so the slow start has done its job: read at full
+                    # width from here on. This never widens back down - a
+                    # single failure is not evidence the bucket has died, and
+                    # `stall_limit` consecutive ones stop the pass outright.
+                    width = workers
+        stats["abandoned"] += len(refs) - len(labels)
+        labels.extend([None] * (len(refs) - len(labels)))
         return labels
 
     return refine
+
+
+#: Threads the WorldCover refinement pass reads with, overridable for an
+#: operator who finds the proxy or the bucket unhappy at the default.
+#:
+#: Capped well below `default_workers()` on purpose. The limit here is not
+#: cores - the threads are asleep in libcurl - it is how many concurrent range
+#: requests one public anonymous bucket and one site proxy will answer without
+#: either starting to shed. 16 is what was measured good on this host
+#: (2026-08-02); a bigger number buys nothing once the proxy is the queue.
+COVER_REFINE_WORKERS = 16
+
+
+def cover_refine_workers() -> int:
+    """`COVER_REFINE_WORKERS`, bounded by the host's own CPU budget.
+
+    `AERIAL_COVER_WORKERS` overrides it. An invalid or non-positive value is
+    ignored in favour of the default, the same posture `default_workers()`
+    takes with `AERIAL_WORKERS`: a typo must not stop a national run.
+    """
+    from data.aerial.corpus.parallel import default_workers
+
+    raw = os.environ.get("AERIAL_COVER_WORKERS")
+    if raw:
+        try:
+            override = int(raw)
+            if override > 0:
+                return override
+        except ValueError:
+            pass
+    # Never fewer than the shared budget allows, but also never fewer than 1 on
+    # a two-core box, where `default_workers()` itself bottoms out.
+    return max(1, min(COVER_REFINE_WORKERS, default_workers()))
 
 
 def _stalled(stats: dict, state: dict, stall_limit: int) -> None:
