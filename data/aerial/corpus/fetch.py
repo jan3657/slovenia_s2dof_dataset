@@ -1240,15 +1240,35 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         finished = done.is_set()
         try:
             if not finished:
-                # Hand the permit to the parked thread BEFORE the breaker is
-                # told, and under the same lock the thread uses: if it is
-                # leaving at this exact instant it must find the handover
-                # already done, or its permit would be lost for the run.
+                # Hand the permit over under the same lock the body uses, and
+                # branch on `done` INSIDE it. The body sets `done` and only
+                # then takes this lock, so:
+                #   - `done` set here means the body is either not yet at the
+                #     lock (it will find "released" and do nothing) or already
+                #     through it (it found "supervisor" and did nothing). The
+                #     supervisor still owns the permit and must release it.
+                #   - `done` clear here means the body has not set it, so it
+                #     cannot yet have looked; handing it the permit is safe.
+                # Getting this backwards - handing the permit over without the
+                # re-check - loses it for the rest of the run whenever a group
+                # finishes in the gap between the deadline expiring and this
+                # line, which narrows the host silently and for good.
                 with handover:
-                    if permit["owner"] == "supervisor":
+                    if done.is_set():
+                        permit["owner"] = "released"
+                        sem.release()
+                        parked = False
+                    else:
                         permit["owner"] = "body"
+                        parked = True
                 breaker.record_timeout(host)
-                breaker.record_retired_permit(host)
+                if parked:
+                    # Only a permit that a thread is actually sitting on is
+                    # width the host has lost. Recording one that was released
+                    # in the same breath would leave `_parked` a count that
+                    # nothing can ever decrement, and the second breaker rule
+                    # is arithmetic on exactly that number.
+                    breaker.record_retired_permit(host)
                 return abandoned(group, "fetch_timeout",
                                  f"group abandoned on host {host!r}: "
                                  f"{timeout_detail}; the read cannot be "
