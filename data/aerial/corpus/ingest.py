@@ -24,8 +24,9 @@ from data.aerial.corpus.dedup import (
 )
 from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
 from data.aerial.corpus.fetch import (
-    DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
-    load_valid_mask, registry_driver_factory,
+    DEFAULT_GROUP_TIMEOUT_S, DEFAULT_HOST_FAILURE_LIMIT, DEFAULT_WORKERS,
+    FetchReport, IngestRecord, fetch_pool, load_rgb, load_valid_mask,
+    registry_driver_factory,
 )
 from data.aerial.corpus.parallel import ordered_map
 from data.aerial.corpus.plan_pool import (
@@ -170,6 +171,9 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
                caps: PoolCaps = DEFAULT_POOL_CAPS,
                boundaries=None, driver_for=None,
                workers: int = DEFAULT_WORKERS,
+               max_in_flight: int | None = None,
+               group_timeout_s: float | None = None,
+               host_failure_limit: int | None = None,
                qc_workers: int | None = None,
                dedup_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES,
@@ -200,6 +204,15 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
 
     A run that BUILDS its pool persists it to `out_root / POOL_FILENAME`; a run
     handed one leaves that file exactly as the fetching machine wrote it.
+
+    THE FETCH'S LIVENESS KNOBS ARE THE CALLER'S. `workers` (per host),
+    `max_in_flight` (global), `group_timeout_s` and `host_failure_limit` all
+    reach `fetch_pool` from here. They used not to: only `workers` did, and
+    the other three were pinned at their module defaults, so the national run
+    that shed 74,269 crops on a 900 s group budget could not be re-run with a
+    different one without editing `corpus.fetch`. Each defaults to `None`,
+    meaning "whatever `fetch_pool` itself defaults to" - the numbers live in
+    one place and are not copied here.
     """
     out_root = Path(out_root)
     if pool is None:
@@ -227,8 +240,21 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
 
     if driver_for is None:
         driver_for = registry_driver_factory(registry)
-    report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
-                        workers=workers)
+    # The four liveness knobs are forwarded, not restated. `None` means "take
+    # `fetch_pool`'s own default", which is why the two that HAVE a scalar
+    # default are substituted here rather than given one in this signature: a
+    # second copy of 900.0 in this module would drift from `fetch`'s the first
+    # time either moved, and every report would then describe a run nobody
+    # made. `max_in_flight=None` is passed straight through because None is
+    # already `fetch_pool`'s own default and means `workers x len(hosts)`.
+    report = fetch_pool(
+        pool.entries, driver_for=driver_for, out_root=out_root,
+        workers=workers, max_in_flight=max_in_flight,
+        group_timeout_s=(DEFAULT_GROUP_TIMEOUT_S if group_timeout_s is None
+                         else group_timeout_s),
+        host_failure_limit=(DEFAULT_HOST_FAILURE_LIMIT
+                            if host_failure_limit is None
+                            else host_failure_limit))
 
     if stop_after_fetch:
         # The network half is done. Everything below is CPU work over crops

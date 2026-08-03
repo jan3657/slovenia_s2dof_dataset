@@ -206,7 +206,7 @@ def main(argv=None) -> int:
     from data.aerial.corpus.fetch import fetch_pool, host_of
     from data.aerial.corpus.plan_pool import read_pool
     from data.aerial.sources.loader import load_registry
-    from scripts.smoke_build import build_plans
+    from scripts.smoke_build import REGISTRY_PATH, build_plans
 
     pool = read_pool(args.pool)
     hosts = {h for h in args.hosts.split(",") if h}
@@ -216,7 +216,7 @@ def main(argv=None) -> int:
     if not entries:
         raise SystemExit(f"no pool entries matched hosts={sorted(hosts)}")
 
-    registry = load_registry()
+    registry = load_registry(REGISTRY_PATH)
     plans = build_plans()
 
     out = Path(args.out)

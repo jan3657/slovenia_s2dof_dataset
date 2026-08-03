@@ -226,6 +226,55 @@ def test_national_defaults_off():
     assert sb.build_parser().parse_args(["--national"]).national is True
 
 
+# --- the fetch's liveness knobs are on the command line ----------------------
+def test_the_fetch_liveness_knobs_are_settable_and_default_to_the_modules():
+    """The national fetch shed 74,269 crops when eight hosts tripped on a
+    900 s group budget at 64-way width. Neither number was reachable: the CLI
+    offered `--workers` and nothing else. All four are now settable, and all
+    but `--workers` default to None, which means "whatever `fetch_pool`
+    defaults to" - so no number is restated on the command line either."""
+    from data.aerial.corpus.fetch import DEFAULT_WORKERS
+
+    d = sb.build_parser().parse_args([])
+    assert d.workers == DEFAULT_WORKERS
+    assert d.max_in_flight is None
+    assert d.group_timeout_s is None
+    assert d.host_failure_limit is None
+
+    a = sb.build_parser().parse_args(
+        ["--workers", "2", "--max-in-flight", "6",
+         "--group-timeout-s", "240", "--host-failure-limit", "5"])
+    assert (a.workers, a.max_in_flight) == (2, 6)
+    assert (a.group_timeout_s, a.host_failure_limit) == (240.0, 5)
+
+
+def test_the_fetch_liveness_knobs_reach_run_ingest(monkeypatch, tmp_path):
+    """A knob that parses but never reaches `fetch_pool` is worse than no
+    knob: the operator believes the run was bounded the way they asked and the
+    report says nothing to the contrary."""
+    seen: dict = {}
+
+    def spy_run_ingest(**kwargs):
+        seen.update(kwargs)
+        raise SystemExit("stop: the wiring is what is under test")
+
+    import data.aerial.corpus.ingest as ingest_module
+    monkeypatch.setattr(ingest_module, "run_ingest", spy_run_ingest)
+    monkeypatch.setattr(sb, "discover", lambda plans, rep: {})
+    monkeypatch.setattr(sb, "calibrate", lambda *a, **k: {}, raising=False)
+
+    with pytest.raises(SystemExit):
+        sb.main(["--out", str(tmp_path / "o"), "--limit", "1",
+                 "--skip-calibrate", "--stop-after", "fetch",
+                 "--workers", "3", "--max-in-flight", "7",
+                 "--group-timeout-s", "45", "--host-failure-limit", "4"])
+
+    assert seen.get("workers") == 3
+    assert seen.get("max_in_flight") == 7
+    assert seen.get("group_timeout_s") == 45.0
+    assert seen.get("host_failure_limit") == 4
+
+
 def test_the_refiner_sheds_the_pass_once_the_endpoint_has_clearly_died():
     """A dead WorldCover bucket must cost a shorter pool and a line in the
     report, never a wedged run. After `stall_limit` consecutive failures the

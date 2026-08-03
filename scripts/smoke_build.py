@@ -90,6 +90,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from pyproj import Transformer                                    # noqa: E402
 
+from data.aerial.corpus.fetch import DEFAULT_WORKERS              # noqa: E402
 from data.aerial.corpus.lattice import (                          # noqa: E402
     CROP_SIZE_M, cell_bbox, cell_for_point,
 )
@@ -1977,8 +1978,21 @@ def build_parser() -> argparse.ArgumentParser:
                              "against it, exactly as the pilot is")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    parser.add_argument("--workers", type=int, default=8,
-                        help="8 is the measured concurrency knee for OGC routes")
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
+                        help="PER-HOST fetch concurrency")
+    parser.add_argument("--max-in-flight", type=int, default=None,
+                        help="global fetch concurrency across all hosts; "
+                             "default is workers x the number of hosts in the "
+                             "pool. This is the knob that governs how many "
+                             "DISTINCT opens the site proxy sees at once, "
+                             "which is a different limit from how fast it "
+                             "moves range reads")
+    parser.add_argument("--group-timeout-s", type=float, default=None,
+                        help="wall-clock budget for one work item; default is "
+                             "corpus.fetch.DEFAULT_GROUP_TIMEOUT_S")
+    parser.add_argument("--host-failure-limit", type=int, default=None,
+                        help="consecutive timed-out work items after which a "
+                             "host is dropped for the rest of the run")
     parser.add_argument("--skip-calibrate", action="store_true")
     parser.add_argument("--stop-after", default="",
                         choices=["", "discovery", "fetch", "ingest", "label",
@@ -2064,6 +2078,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                                + (" --national" if args.national else ""),
                     "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "limit": args.limit, "seed": args.seed, "workers": args.workers,
+                    # The fetch's liveness settings belong in the report, not
+                    # only in the shell history: a run whose breakers tripped
+                    # is unreadable without knowing the width and the budget
+                    # it tripped at. `None` means "fetch_pool's own default".
+                    "max_in_flight": args.max_in_flight,
+                    "group_timeout_s": args.group_timeout_s,
+                    "host_failure_limit": args.host_failure_limit,
                     # Which ground the pool was drawn from. "resumed" is neither:
                     # the pool is a decision an earlier run already took, and
                     # saying "aoi" for it would attribute a national pool to the
@@ -2169,6 +2190,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         stop_after_fetch=stop_after_fetch,
         out_root=out_root, seed=args.seed,
         targets=targets, workers=args.workers,
+        max_in_flight=args.max_in_flight,
+        group_timeout_s=args.group_timeout_s,
+        host_failure_limit=args.host_failure_limit,
         driver_for=smoke_driver_factory(plans, registry, meter))
     report["timings"]["ingest_s"] = round(time.monotonic() - t_ing, 1)
     report["ingest"] = json.loads((out_root / "ingest_report.json").read_text())
