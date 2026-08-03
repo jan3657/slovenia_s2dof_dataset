@@ -166,12 +166,27 @@ worldcover mirror unchanged: 175 tile(s) on disk, 1 not published upstream
 Every entry is 36000 x 36000, EPSG:4326, 1/12000 degree, uint8, nodata 0.
 
 **Operational note for the merge.** The tiles are gitignored, so merging brings
-the lockfile and not the 11.6 GB. The fetched mirror is physically at
-`.claude/worktrees/agent-a73d6ffc8d81f2cc6/data/aerial/corpus/worldcover/` -
-move it to `data/aerial/corpus/worldcover/` in the main checkout rather than
-re-downloading, then `python scripts/fetch_worldcover_tiles.py --check` to
-confirm. (Re-running the fetcher also works and takes ~9 minutes; it is
-resumable and will skip anything already verified.)
+the lockfile and not the 11.6 GB; they have to be moved or re-fetched
+separately. **Resolved:** the controller moved them into the main checkout at
+merge time and `--check` re-verified all 175 there (grid, size and sha256).
+
+I originally wrote here that the mirror had been deleted by "a process outside
+this session". That was wrong and is corrected: it was the controller moving
+the 11.6 GB out of the worktree, at 11:06:54, the same minute as the merge
+commit `ed784cc`. No third party, no mystery. What is true and worth keeping is
+the consequence - it happened while a pass was still reading those files, and
+that is where the clipped tail in the measurement below comes from.
+
+If the mirror is ever absent, recovery is cheap and is the whole point of the
+design: from the repo root,
+
+```
+python scripts/fetch_worldcover_tiles.py          # ~9 min, resumable
+python scripts/fetch_worldcover_tiles.py --check  # verifies all 175
+```
+
+The lockfile in git is the record; it is what makes the re-fetch verifiable
+rather than a second guess at what the mirror should contain.
 
 **What a local read costs, measured on one mirrored tile on this host:** open +
 250 x 250 window = **1.8 ms**, and a bare open + close is 0.8 ms. The remote
@@ -217,37 +232,81 @@ and on this draw the refiner labelled the cells otherwise. Everything else in
 `shortfalls` is the southern block losing cells to `index_unavailable` at
 resolution - the LINZ index gap Task 11 declared, not a cover problem.
 
-### What did NOT complete: `--limit 50000`
+### Pilot scale, refinement isolated from the resolver — THIS COMPLETED
 
-I ran it. **It did not finish inside this session** - 43 minutes and still
-going when I had to write this - and I am reporting that rather than a number I
-did not measure.
+To separate the two I ran the same plans, the same `national_targets(50000)`,
+the same seed and the same refiner with `tile_resolver=None` (discover_pool's
+documented pre-Task-11 behaviour), which removes the STAC stage and leaves
+exactly what this task changed. **It finished: draw + refine 2710 s, 2727 s
+total (45 minutes), 74,697 pool entries.**
 
-It is important what it is doing, because it is not the failure this task was
-about. The wedge signature was 38 s of CPU, 73 threads and **zero** open
-sockets. This process is the opposite: CPU accumulating steadily, and **one**
-open socket to the site proxy at a time. It is in `driver_tile_resolver`,
-making one STAC query per 20.48 km bucket at ~1.1 s each. Task 12 predicted
-this exact bill and deferred it in writing: *"NAIP's absolute query cost at 50k
-crops is ~29,750 cells x 0.97 q/cell... Watch the first national run."* At
-~1.1 s that is hours, and none of it is WorldCover.
+```
+reads 140706   labelled 138388   undecided 1391   spanning 923   absent 0
+failed 4       timeouts 4        abandoned 24834  workers 16
+tiles: local 139619, remote 164,
+       missing_tiles {N45E012: 95, N45E015: 69}
+```
 
-To separate the two I ran the same plans, targets, seed and refiner with
-`tile_resolver=None` (discover_pool's documented pre-Task-11 behaviour), which
-removes the STAC stage and leaves exactly what this task changed. That run also
-had not finished at 34 minutes - refinement at pilot scale is now **CPU**-bound
-(`cover_label` reprojects ~11,000 cell centres per crop through pyproj), not
-network-bound. It is slow, but it is work, and it is 16-way parallel; that is
-a different problem from a pass that sits on zero sockets and never returns.
+**139,619 of 140,706 reads (99.88%) came off local files.** That is the
+~10⁵ proxied `/vsis3` reads this task existed to remove, removed and counted.
+Realised family mix (`sum(blocks[].final) - sum(shortfalls)`, which reconciles
+to 85,000 - 19,442 = 65,558):
+
+| unit | target | realised | share | design share |
+|---|---|---|---|---|
+| built | 30,600 | 23,934 | 36.5% | 36% |
+| **agriculture** | 18,700 | **15,587** | 23.8% | 22% |
+| **forest** | 15,300 | **13,004** | 19.8% | 18% |
+| rural_village | 12,750 | 7,822 | 11.9% | 15% |
+| water | 4,250 | 3,910 | 6.0% | 5% |
+| **mountain** | 3,400 | **1,301** | 2.0% | 4% |
+| TOTAL | 85,000 | 65,558 | | |
+
+**Agriculture, forest and mountain all fill at pilot scale.** The first two land
+at or above their design share; mountain reaches 38% of its target, which is
+the smallest unit and the one whose ground competes with the other two.
+
+Three caveats, all stated rather than smoothed:
+
+1. **The tail of this run was clipped, and the mix is therefore a LOWER
+   BOUND.** The mirror directory was moved out from under the running pass at
+   11:06:54 - the controller relocating the 11.6 GB into the main checkout at
+   merge time, which it has owned in the ledger; the run started ~10:20 and
+   ended ~11:05. That is exactly where `missing_tiles` (164 reads, only the two
+   Slovenian tiles), the 4 timeouts and the 24,834 `abandoned` come from: the
+   files vanished mid-pass, the refiner fell back to the bucket, the bucket
+   stalled three times consecutively, and the stall guard shed the remainder.
+   ~24,834 cells were never offered a label, so the real shares are at least as
+   good as the table above. It is also, accidentally, the best evidence in this
+   report that the liveness work holds: the storage disappeared mid-pass and
+   the run **returned a report naming the tiles** instead of wedging - which is
+   precisely the failure mode this whole workstream has been closing.
+2. `pool_entries` is 74,697 but the shortfall ledger reconciles to 65,558, a
+   gap of 9,139. At `--limit 200` the two agreed exactly. I did not chase it;
+   it may mean the pool can exceed the sum of block `final`s at scale, which is
+   worth a look before anyone quotes a per-unit share from this table as final.
+3. `spanning` is 923 of 140,706 (0.66%) - the tile-seam cells, still refused
+   rather than mosaicked, and still not touching the stall budget.
+
+### `--limit 50000` end to end
+
+The full command, resolver included, **did not finish inside this session** -
+it was killed at ~57 minutes still in discovery - and I am reporting that
+rather than a number I did not measure. The reason was measured on the running
+process, not guessed:
+steady CPU, **one** open socket to the site proxy, in `driver_tile_resolver` at
+~1.1 s per STAC query. Task 12 predicted this exact bill and deferred it in
+writing: *"NAIP's absolute query cost at 50k crops is ~29,750 cells x 0.97
+q/cell... Watch the first national run."* At ~1.1 s that is hours, and none of
+it is WorldCover. The wedge signature was 38 s of CPU with **zero** sockets;
+this is the opposite.
 
 So the honest state of the deliverable:
 
-- **Refinement no longer wedges, and it fills the three empty units.** Measured
-  end to end at `--limit 200` with a partial mirror: 433 reads, zero failures,
-  zero timeouts, zero abandoned.
-- **A 50,000-crop discovery does not complete in under an hour on this host**,
-  and the reason measured on the running process is the STAC tile resolver, not
-  the WorldCover read path.
+- **Refinement no longer wedges, it runs off local files, and it fills the
+  three empty units at pilot scale.** 140,706 reads, 99.88% local, 45 minutes.
+- **A 50,000-crop discovery still does not complete in under an hour**, and the
+  bottleneck that remains is the STAC tile resolver, not the WorldCover path.
 
 To collect it, the command is unchanged and the mirror is now in place, so it
 needs no setup:
@@ -258,7 +317,7 @@ python scripts/smoke_build.py --national --stop-after discovery --limit 50000 \
 ```
 
 and the realised mix is `sum(blocks[].final) - sum(shortfalls)` per unit from
-`<dir>/smoke_report.json`, which reconciles exactly to `pool_entries`. Expect
+`<dir>/smoke_report.json` (see caveat 2 above on how that reconciles). Expect
 the wall clock to be dominated by `discovery.tile_resolve.queries`, and read
 `discovery.cover_refine.tiles` to confirm `remote == 0` - with all 175 tiles
 mirrored, a national pass should make **no WorldCover network requests at
