@@ -1074,3 +1074,29 @@ def test_a_product_split_into_zones_still_takes_one_products_share():
     assert two_plans["other_pc"] == one_plan["other_pc"], (
         f"splitting NAIP into zones moved quota between products: "
         f"{dict(one_plan)} -> {dict(two_plans)}")
+
+
+def test_the_parser_can_print_its_own_help():
+    """`--help` crashed with `TypeError: %o format: an integer is required`.
+
+    argparse expands `%` in a help string, so a literal percent - here "45% of
+    the corpus" in `--no-cover-refine` - is read as a format spec. Nothing in
+    the suite invoked the formatter, so the crash shipped. Building the parser
+    is not enough to catch it; the help must actually be FORMATTED.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location(
+        "_smoke_build_help", root / "scripts" / "smoke_build.py")
+    module = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        text = module.build_parser().format_help()
+    finally:
+        sys.modules.pop(spec.name, None)
+    assert "--no-cover-refine" in text
+    assert "45% of the" in text

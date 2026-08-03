@@ -1870,7 +1870,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="--national only: skip the WorldCover refinement "
                              "pass. The two strata rasters decide built, "
                              "rural_village and water on their own; without "
-                             "the refiner the other three units (45% of the "
+                             "the refiner the other three units (45%% of the "
                              "corpus) come back short and SAY so. This is the "
                              "census-only run: `--national --no-cover-refine "
                              "--stop-after discovery` measures supply in "
