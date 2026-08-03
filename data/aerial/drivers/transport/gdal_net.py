@@ -54,8 +54,25 @@ GDAL_HTTP_RETRY_DELAY_S = 2
 
 
 def gdal_network_env() -> dict[str, str]:
-    """GDAL config options that bound a network read. Compose, do not copy."""
+    """GDAL config options that bound a network read. Compose, do not copy.
+
+    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is not a timeout, and it belongs
+    here anyway, for the same reason the timeouts do. Without it every
+    `/vsicurl` or `/vsis3` open goes shopping for the object's neighbours -
+    the directory listing, `.ovr`, `.aux.xml`, `.msk` - so one tile costs
+    several requests instead of one. On a bucket the size of WorldCover's that
+    is a round trip per crop for nothing; on the FETCH path it is several
+    extra chances per tile to meet the fault that stopped a live acquisition
+    dead at 50 crops on 2026-08-03, with sixteen threads parked in
+    `rasterio.open`, no fetch sockets at all and three left in CLOSE-WAIT.
+
+    It was already in this repo - in `corpus.label_cover`, added for the
+    cover-label stage - and the busiest /vsicurl consumer in the pipeline did
+    not have it. That is exactly the failure this module's own docstring warns
+    about, one incident later.
+    """
     return {"GDAL_HTTP_TIMEOUT": str(GDAL_HTTP_TIMEOUT_S),
             "GDAL_HTTP_CONNECTTIMEOUT": str(GDAL_HTTP_CONNECTTIMEOUT_S),
             "GDAL_HTTP_MAX_RETRY": str(GDAL_HTTP_MAX_RETRY),
-            "GDAL_HTTP_RETRY_DELAY": str(GDAL_HTTP_RETRY_DELAY_S)}
+            "GDAL_HTTP_RETRY_DELAY": str(GDAL_HTTP_RETRY_DELAY_S),
+            "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR"}

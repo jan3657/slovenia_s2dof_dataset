@@ -26,6 +26,23 @@ Nothing here is a substitute for the fetch: `fetch_pool` is the real one, the
 drivers are `smoke_build`'s real ones, and the crops it writes are real crops.
 What this owns is the sampling (a bounded, per-host-balanced slice of a pool)
 and the trace.
+
+WHAT IT MEASURED, 2026-08-03, from a compute node behind this site's proxy.
+Numbers, so a later run can tell "the network changed" from "the code
+changed":
+
+    max_in_flight   crops/h   median read   p90 read   timeouts   wedges
+                1     128.8        12.64 s    12.77 s          0    0/16
+                8     712.4        12.41 s    17.58 s          0    0/48
+               16     791.0        13.07 s    18.31 s          0    0/48
+               32     575.2        16.93 s    27.70 s          3    0/48
+               64    1053.4        22.69 s    34.98 s          0    0/48
+
+    slowest healthy read anywhere:  53.9 s  it_fvg/trueorto_1720 (WMS)
+
+A separate run at eight in flight put 2 of 48 work items into a state where
+NOT ONE read ever completed - see `wedges`. That is the fault worth watching
+for: it is not a throughput collapse, and no percentile shows it.
 """
 from __future__ import annotations
 
@@ -153,6 +170,30 @@ def sample_groups(entries, *, groups_per_host: int, hosts: set[str] | None):
     return chosen, taken
 
 
+def wedges(rows: list[dict], groups: dict) -> dict:
+    """Work items that produced NOT ONE completed read.
+
+    The headline number of this script. A group that read some tiles and then
+    stopped is slow or partly served; a group that never completed a single
+    read never got an answer at all, and that - not a collapse in throughput -
+    is what a wedge through this proxy looks like. Reported per host, because
+    the question an operator asks next is which endpoint.
+    """
+    from data.aerial.corpus.fetch import host_of
+
+    seen = {row["group"][len("fetch-group-"):] for row in rows}
+    out: dict = {"groups": len(groups), "with_a_read": 0, "no_read": 0,
+                 "no_read_by_host": {}}
+    for key, group in groups.items():
+        if key in seen:
+            out["with_a_read"] += 1
+            continue
+        out["no_read"] += 1
+        host = host_of(group[0])
+        out["no_read_by_host"][host] = out["no_read_by_host"].get(host, 0) + 1
+    return out
+
+
 def summarise(rows: list[dict]) -> dict:
     """Per host: how many reads finished, how long they took, how big they
     were. Failures are reported separately from successes on purpose - a
@@ -205,6 +246,7 @@ def main(argv=None) -> int:
 
     from data.aerial.corpus.fetch import fetch_pool, host_of
     from data.aerial.corpus.plan_pool import read_pool
+    from data.aerial.corpus.tile_cache import crop_group_key
     from data.aerial.sources.loader import load_registry
     from scripts.smoke_build import REGISTRY_PATH, build_plans
 
@@ -224,6 +266,10 @@ def main(argv=None) -> int:
     t0 = time.monotonic()
     trace = ReadTrace(out / "reads.jsonl", t0)
     driver_for = traced_driver_factory(plans, registry, trace, t0)
+
+    sampled: dict = {}
+    for e in entries:
+        sampled.setdefault(crop_group_key(e), []).append(e)
 
     per_host_crops: dict[str, int] = {}
     for e in entries:
@@ -255,6 +301,7 @@ def main(argv=None) -> int:
         "host_timeouts": report.host_timeouts,
         "host_permits_retired": report.host_permits_retired,
         "read_summary": summarise(trace.rows),
+        "wedges": wedges(trace.rows, sampled),
         "crops_per_hour": round(report.written / wall * 3600, 1) if wall else 0,
     }
     (out / "summary.json").write_text(json.dumps(payload, indent=2,

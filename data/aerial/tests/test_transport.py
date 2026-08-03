@@ -181,10 +181,35 @@ def test_the_gdal_network_timeouts_have_exactly_one_home():
 
     shared = gdal_network_env()
     assert set(shared) == {"GDAL_HTTP_TIMEOUT", "GDAL_HTTP_CONNECTTIMEOUT",
-                           "GDAL_HTTP_MAX_RETRY", "GDAL_HTTP_RETRY_DELAY"}
+                           "GDAL_HTTP_MAX_RETRY", "GDAL_HTTP_RETRY_DELAY",
+                           "GDAL_DISABLE_READDIR_ON_OPEN"}
     for env in (HttpsTransport().gdal_env(), S3Transport(auth="none").gdal_env()):
         for key, value in shared.items():
             assert env[key] == value
+
+
+def test_a_vsicurl_open_does_not_go_shopping_for_sidecars():
+    """`GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`, on the FETCH path.
+
+    Without it GDAL probes the object's neighbours on every open - the
+    directory listing, `.ovr`, `.aux.xml`, `.msk` - so one crop's one tile
+    costs several requests instead of one. Every extra request is another
+    chance to meet the fault that stopped a live acquisition dead at 50 crops
+    on 2026-08-03: sixteen threads all parked in `rasterio.open`, zero fetch
+    sockets, three left over in CLOSE-WAIT, and a second process reading
+    happily through the same proxy at the same moment.
+
+    This setting was already in the repo - in `corpus.label_cover`, added for
+    the cover-label stage - and the busiest /vsicurl consumer in the pipeline
+    did not have it. That is precisely the failure `gdal_net`'s own docstring
+    warns about, so it now lives in the one home with the timeouts.
+    """
+    from data.aerial.corpus.label_cover import worldcover_gdal_env
+
+    assert HttpsTransport().gdal_env()["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
+    assert S3Transport(auth="none").gdal_env()["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
+    # and the stage that had it keeps it, without restating it
+    assert worldcover_gdal_env()["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
 
 
 def test_s3_reads_are_bounded_too():
