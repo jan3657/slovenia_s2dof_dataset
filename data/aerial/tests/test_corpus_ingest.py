@@ -665,3 +665,80 @@ def test_parallel_qc_returns_exactly_what_serial_qc_returns(tmp_path):
 
     assert parallel == serial
     assert [c.crop_id for c in parallel] == [r.crop_id for r in records]
+
+
+# ── the fetch's liveness knobs must be reachable from a run ───────────────────
+# `fetch_pool` is where the group deadline, the per-host width and the global
+# width live, and Task 16's national run tripped every one of the eight hosts'
+# breakers on `fetch_timeout`. An operator who measures that those defaults are
+# wrong for this network had no way to say so: `run_ingest` accepted only
+# `workers` and pinned the other three at their module defaults, so the only
+# way to change a deadline was to edit the module.
+def test_run_ingest_forwards_the_fetch_liveness_knobs(tmp_path, monkeypatch):
+    from data.aerial.corpus import ingest as ingest_module
+
+    seen = {}
+    real_fetch_pool = ingest_module.fetch_pool
+
+    def spy_fetch_pool(*args, **kwargs):
+        seen.update(kwargs)
+        return real_fetch_pool(*args, **kwargs)
+
+    monkeypatch.setattr(ingest_module, "fetch_pool", spy_fetch_pool)
+
+    href = _smooth_tif(tmp_path / "src.tif")
+    run_ingest(
+        registry=_registry(), probe_store=_store(tmp_path),
+        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        targets={"si_neighbours": TARGET}, seed=7, boundaries=_boundaries(),
+        out_root=tmp_path / "corpus",
+        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+        workers=2, max_in_flight=5, group_timeout_s=123.0,
+        host_failure_limit=9, stop_after_fetch=True)
+
+    assert seen.get("workers") == 2
+    assert seen.get("max_in_flight") == 5, (
+        "run_ingest did not forward max_in_flight; the global width of a "
+        "multi-host fetch is unreachable from a run")
+    assert seen.get("group_timeout_s") == 123.0, (
+        "run_ingest did not forward group_timeout_s; the deadline that shed "
+        "74,269 crops cannot be sized by whoever measured it")
+    assert seen.get("host_failure_limit") == 9, (
+        "run_ingest did not forward host_failure_limit")
+
+
+def test_run_ingests_fetch_defaults_are_fetch_pools_own(tmp_path, monkeypatch):
+    """Defaulted, not restated. A second copy of the numbers in `ingest` would
+    drift from `fetch`'s the first time either moved, and the report would then
+    describe a run nobody made."""
+    import inspect
+
+    from data.aerial.corpus import fetch as fetch_module
+    from data.aerial.corpus import ingest as ingest_module
+
+    sig = inspect.signature(ingest_module.run_ingest)
+    for name in ("group_timeout_s", "host_failure_limit", "max_in_flight"):
+        assert sig.parameters[name].default is None, (
+            f"run_ingest restates {name}'s default instead of deferring to "
+            f"fetch_pool's")
+
+    seen = {}
+    real_fetch_pool = ingest_module.fetch_pool
+
+    def spy_fetch_pool(*args, **kwargs):
+        seen.update(kwargs)
+        return real_fetch_pool(*args, **kwargs)
+
+    monkeypatch.setattr(ingest_module, "fetch_pool", spy_fetch_pool)
+    href = _smooth_tif(tmp_path / "src.tif")
+    run_ingest(
+        registry=_registry(), probe_store=_store(tmp_path),
+        tiles_by_product={("si_dof", "dof050"): _tiles(href)},
+        targets={"si_neighbours": TARGET}, seed=7, boundaries=_boundaries(),
+        out_root=tmp_path / "corpus",
+        driver_for=lambda e: (CogRaster(), _LocalTransport()),
+        workers=2, stop_after_fetch=True)
+
+    assert seen.get("group_timeout_s") == fetch_module.DEFAULT_GROUP_TIMEOUT_S
+    assert seen.get("host_failure_limit") == fetch_module.DEFAULT_HOST_FAILURE_LIMIT
+    assert seen.get("max_in_flight") is None
