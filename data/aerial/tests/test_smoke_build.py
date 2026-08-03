@@ -330,16 +330,22 @@ def test_resume_fetched_without_a_persisted_pool_refuses(tmp_path, monkeypatch):
 
 # ── the cover stage must report what it lost ─────────────────────────────────
 
-def test_cover_labels_survives_a_wedged_bucket_and_says_what_it_lost(monkeypatch):
+def test_cover_labels_survives_a_wedged_bucket_and_says_what_it_lost(monkeypatch,
+                                                                    tmp_path):
     """The 2026-08-01 rehearsal sat in this stage for 5 h 24 m, so no `cover`
     entry ever reached `smoke_report.json` at all. A stage that loses cover
     labels must finish and name the loss - `failed` alone cannot tell a dead
-    endpoint from a handful of crops on a tile boundary."""
+    endpoint from a handful of crops on a tile boundary.
+
+    An empty mirror, so this is the BUCKET wedging (Task 14): with tiles on
+    disk the stage would not reach the bucket at all, and the test would be
+    asserting about whichever machine it ran on."""
     import threading
 
     import rasterio
     import scripts.smoke_build as smoke
 
+    monkeypatch.setenv("AERIAL_WORLDCOVER_DIR", str(tmp_path / "no-mirror"))
     release = threading.Event()
 
     def wedged_open(path, *a, **kw):
@@ -367,18 +373,26 @@ def test_cover_labels_survives_a_wedged_bucket_and_says_what_it_lost(monkeypatch
     assert entry["failure_sample"]
 
 
-def test_the_bounded_read_still_sees_the_stages_gdal_configuration(monkeypatch):
+def test_the_bounded_read_still_sees_the_stages_gdal_configuration(monkeypatch,
+                                                                   tmp_path):
     """The deadline runs the read on its own thread, and rasterio's env
     bookkeeping (`rasterio.env.local`) is THREAD-LOCAL. A guard built this way
     could easily leave the stage's AWS and timeout options behind on the main
     thread - which would be this bug again, a fix that never reaches its call
-    site. Assert the wiring where it lands: inside `rasterio.open`."""
+    site. Assert the wiring where it lands: inside `rasterio.open`.
+
+    Pointed at an EMPTY mirror on purpose (Task 14). The stage now prefers a
+    local tile, so on a machine where `scripts/fetch_worldcover_tiles.py` has
+    been run this test would exercise a file open and assert nothing about the
+    /vsis3 wiring at all - passing or failing on whether 11.6 GB happened to be
+    on disk. The remote path is what this test is about, so it is asked for."""
     import threading
 
     import rasterio
     from rasterio.env import get_gdal_config
     import scripts.smoke_build as smoke
 
+    monkeypatch.setenv("AERIAL_WORLDCOVER_DIR", str(tmp_path / "no-mirror"))
     seen: dict = {}
 
     def watching_open(path, *a, **kw):
@@ -401,3 +415,16 @@ def test_the_bounded_read_still_sees_the_stages_gdal_configuration(monkeypatch):
     assert int(seen["timeout"]) > 0
     assert int(seen["connect"]) > 0
     assert report["cover"]["failure_reasons"] == {"OSError": 1}
+
+
+def test_help_renders():
+    """`--help` is how an operator finds `--national` and `--stop-after`, and
+    it crashed: argparse runs every help string through `%`-formatting, so a
+    literal per-cent sign in one of them (`45%` in `--no-cover-refine`) raised
+    `TypeError: %o format: an integer is required, not dict` and the tool had
+    no usable help at all. Cheap to pin, and the next `%` will be caught here
+    rather than by whoever next reaches for the flag."""
+    import data.aerial.corpus  # noqa: F401 - keeps the import style of the file
+    from scripts import smoke_build as smoke_mod
+
+    assert "--national" in smoke_mod.build_parser().format_help()
