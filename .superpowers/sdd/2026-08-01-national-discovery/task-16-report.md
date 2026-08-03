@@ -1,8 +1,11 @@
 # Task 16 — stop querying the STAC catalogues per cell
 
-**Status: DONE.** A `--limit 50000` national discovery now **completes in 67
-minutes** and produces **74,439 pool entries, 74,439 of them fetchable —
-100%**. The catalogue requests it costs went from **~18,269 to 137**, and the
+**Status: DONE.** `--national --stop-after fetch --limit 50000` **ran to
+completion in 84.5 minutes**, inside the bound. Its discovery stage took 67
+minutes and produced **74,439 pool entries, 74,439 of them fetchable — 100%**.
+(Its fetch stage then shed 74,269 crops when all eight provider hosts tripped
+their circuit breakers on proxy timeouts — a transport problem downstream of
+this task, reported in full in §7 and concern 12, not smoothed over.) The catalogue requests it costs went from **~18,269 to 137**, and the
 137 are entirely the two routes deliberately left querying live. The three
 item indexes that replaced them cost **1,614 requests, once**, so the first
 run paid for them an order of magnitude over.
@@ -419,14 +422,50 @@ and the reason is in `shortfalls`, which attributes them by block:
 ground and cap effects, not resolution: no unit's shortfall traces to a cell
 that could not be resolved, because 100% of the pool is fetchable.
 
-### The fetch half
+### The fetch half — the command completed, and it did not fetch 74,439 crops
 
-`--stop-after fetch` then began downloading 74,439 crops. That is many hours
-of transfer and is not what this task changed; at the ~90-minute bound the run
-had been fetching for a few minutes. The discovery numbers above are complete
-and were written to `smoke_report.json` before the fetch began — `main()`
-flushes the report between the two stages, which is why a bounded run still
-yields the whole deliverable.
+**The whole command ran to completion in 84.5 minutes** (discovery 4,026.5 s +
+ingest 1,045.9 s), inside the bound, and exited on its own:
+
+```
+  pool 74439 -> written 117, rejected 74322, skipped 0
+  stopped after fetch; resume with --resume-fetched --out <dir>
+```
+
+**117 crops written and 74,322 rejected** — and the reason is neither
+discovery nor the pool:
+
+```
+fetch_rejections   {"host_circuit_open": 74269, "fetch_timeout": 34,
+                    "resolve_timeout": 17, "valid_fraction_below_minimum": 2}
+fetch_breaker_trips {8 hosts, every one "consecutive_timeouts"}
+fetch_host_timeouts {data.geo.admin.ch: 8, dop20-rgb...: 8, naipeuwest...: 8,
+                     nz-imagery...: 8, irdat-ortofoto...: 5, ipi.eprostor: 4,
+                     service.pdok.nl: 4, www.ign.es: 4}
+```
+
+**All eight hosts tripped their circuit breakers on consecutive timeouts,
+within a few minutes of each other.** Eight independent providers on four
+continents do not fail simultaneously; the site proxy saturated under 16
+workers pulling from all of them at once. What the run then did is exactly
+what the liveness work of Tasks 13-14 built it to do: it shed the remaining
+74,269 crops under a **named** reason, listed every host and its timeout
+count, wrote both reports, told the operator how to resume, and exited — at
+zero real crops lost, since `--resume-fetched` re-offers them.
+
+So the honest state of the deliverable:
+
+* **Discovery — the thing Task 16 exists to fix — completes, in 67 minutes,
+  and produces a 74,439-entry pool that is 100% fetchable.** That is the first
+  time this pipeline has done it.
+* **Fetching those 74,439 crops is the next bottleneck and it is a transport
+  problem, not a discovery one.** It is the same proxy this workstream has
+  been working around since Task 13, and it is now the only thing between this
+  pool and a pilot-scale corpus on disk.
+
+`main()` flushes `smoke_report.json` between the two stages, so the discovery
+numbers above were on disk before the fetch began and would have survived a
+kill at the bound.
 
 ---
 
@@ -556,6 +595,31 @@ pooled session with one that raises, then issues 500 searches.
 
 ---
 
+## 9a. Operational note for the merge
+
+The three indexes are gitignored (34.7 MB), so merging brings the lockfile and
+not the data. They currently sit in this worktree at
+`data/aerial/corpus/item_index/`. Either move them into the main checkout or
+re-fetch — the re-fetch is 1,614 requests and **881 s**, and it is verifiable
+against the lockfile that IS merged:
+
+```
+python scripts/fetch_item_indexes.py          # ~15 min, resumable, skips what verifies
+python scripts/fetch_item_indexes.py --check  # offline: bytes, sha256, vintage, age
+```
+
+Task 14's lesson applies and was respected here: **do not move them while a
+run is reading them.** The gitignored strata rasters, WorldCover tiles and
+boundary layers were symlinked in from the main checkout for the live work and
+**removed before the final suite run and before every commit**; the main
+checkout was never written to. `git status` is clean apart from this report,
+and the 1667/1595 collection counts are identical with the symlinks present
+and absent, so the suite figure does not depend on them.
+
+**The indexes expire on 2026-09-02** (30 days from `fetched_at`). After that a
+national run drops every cell on those three products under `index_stale`,
+loudly, and one command fixes it. That is the design, not an oversight.
+
 ## 10. Self-review
 
 * **The item walk and the live drivers are untouched and still the default
@@ -645,7 +709,17 @@ pooled session with one that raises, then issues 500 searches.
     straddles a tile corner needs four and one off the lattice needs nine. It
     is the largest single drop reason in the whole run and it is a lattice
     question, not a discovery one.
-12. **`rural_village` and `mountain` still land short** (10.5% against 15%,
+12. **THE NEXT BOTTLENECK IS THE FETCH, AND IT IS THE PROXY.** All eight
+    provider hosts tripped their circuit breakers on consecutive timeouts
+    within minutes of each other, and 74,269 of 74,439 crops were shed
+    `host_circuit_open`. Eight providers on four continents do not fail
+    together; 16 workers pulling from all of them through one institutional
+    proxy do. The guard worked - named hosts, named reason, both reports
+    written, a resume path, no crop permanently lost - but nobody should read
+    "117 written" as a statement about the pool. Worth its own task, and the
+    obvious first knob is per-host concurrency rather than a global worker
+    count.
+13. **`rural_village` and `mountain` still land short** (10.5% against 15%,
     2.2% against 4%). Nothing in `shortfalls` traces to an unresolved cell —
     the pool is 100% fetchable — so this is ground and cap, and it is the
     same shape Task 14 reported. Whoever picks it up should start from
