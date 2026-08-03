@@ -245,6 +245,19 @@ def test_the_stale_policy_is_reported_whether_or_not_it_bites(tmp_path):
     assert report["tile_resolve"]["allow_stale_index"] is False
 
 
+def test_every_discovery_driver_the_harness_builds_counts_its_own_requests():
+    """`report['tile_resolve']['http_requests']` is THE number this task
+    claims, and it is a sum over whatever drivers the run happened to build. A
+    driver that answered 30,000 buckets while reporting nothing would make the
+    claim unfalsifiable, so every one of them carries the counter - including
+    the routes that were deliberately left querying live."""
+    built = [p.discovery() for p in sb.build_plans() if p.discovery is not None]
+    assert len(built) >= 5
+    for driver in built:
+        assert getattr(driver, "http_requests", None) == 0, type(driver).__name__
+    assert ii.LocalItemIndex.http_requests == 0
+
+
 # --- the command line ---------------------------------------------------------
 def test_the_national_run_takes_an_explicit_stale_index_flag():
     args = sb.build_parser().parse_args(["--out", "x", "--national",
