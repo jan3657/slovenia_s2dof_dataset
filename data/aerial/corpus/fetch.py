@@ -31,6 +31,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
@@ -472,12 +473,19 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
 # PER-HOST limit; `max_in_flight` bounds the total.
 DEFAULT_WORKERS = 8
 
-# Wall-clock budget for ONE work item (one tile set, all its crops). Deliberately
-# generous: the slowest healthy route measured on this pipeline is nz_linz at
-# ~43 s per read, and a group may read up to `MAX_TILES_PER_CROP` tiles, so a
-# healthy group finishes two orders of magnitude inside this. It is a hang
-# detector, not a latency target - the fault it exists for consumed 3m50s of CPU
-# in 10h31m of wall clock.
+# How long a work item may go WITHOUT FINISHING A READ before it is treated as
+# wedged. NOT the time the whole item may take - see `_group_deadline_s`.
+#
+# It is a hang detector, not a latency target, and it is sized against measured
+# healthy reads rather than guessed. Serially over the real national pool, with
+# no contention anywhere (`scripts/measure_fetch_concurrency.py --workers 1
+# --max-in-flight 1`), the slowest healthy read on any of the eight routes is
+# it_fvg's WMS GetMap at 53.9 s; the next slowest are nl_pdok at 25.7 s, nz_linz
+# at 24.6 s and si_dof's 113 MB whole sheet at 11.6 s. 900 s is ~17x the worst
+# of those, which is the headroom a hang detector wants: a read may be an order
+# of magnitude slower than its healthy self and still be believed.
+#
+# The fault it exists for consumed 3m50s of CPU in 10h31m of wall clock.
 DEFAULT_GROUP_TIMEOUT_S = 900.0
 
 # Consecutive timed-out groups after which a host is dropped from the schedule
@@ -492,6 +500,75 @@ DEFAULT_HOST_FAILURE_LIMIT = 3
 # A successful acquire is not delayed by it: `Semaphore.acquire` returns the
 # moment a permit is released, poll interval or no poll interval.
 _SLOT_POLL_S = 1.0
+
+
+def _group_deadline_s(group: Sequence[PoolEntry], group_timeout_s: float) -> float:
+    """The most wall clock a work item can earn, derived from the item itself.
+
+    The progress budget alone would let a group that keeps ticking run
+    forever, and a pool of those would never return - the exact fault the
+    guard exists to prevent, reintroduced through its own cure. So there is
+    also a total cap, and it is COMPUTED rather than guessed: a group can
+    report progress once per read it is entitled to make (one per contributing
+    tile) plus once per crop it finishes, so `group_timeout_s` times that
+    count is the most honest progress it could ever account for. A crop over
+    nine tiles earns nine times what a crop over one earns, which is the whole
+    point - a single flat number meant something different for each of them,
+    and charged the nine-tile crop to the breaker first for doing nine times
+    the work.
+    """
+    ticks = sum(len(entry.tiles) + 1 for entry in group)
+    return float(group_timeout_s) * max(1, ticks)
+
+
+class _GroupProgress:
+    """When this work item last finished something.
+
+    A read that RETURNS is progress whether it succeeded or failed: both mean
+    the host answered, which is the only question the deadline asks. A read
+    that never returns is the fault, and it ticks nothing.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._at = time.monotonic()
+        self._ticks = 0
+
+    def tick(self) -> None:
+        with self._lock:
+            self._at = time.monotonic()
+            self._ticks += 1
+
+    def idle_s(self) -> float:
+        with self._lock:
+            return time.monotonic() - self._at
+
+    @property
+    def ticks(self) -> int:
+        with self._lock:
+            return self._ticks
+
+
+class _ProgressRaster:
+    """The group's raster driver, wrapped so the supervisor can tell a group
+    that is READING from one that has gone quiet.
+
+    `name` is forwarded, and that is load-bearing rather than tidy:
+    `_read_crop` keys the one-fetch-per-tile whole-file path on `raster.name`,
+    so a wrapper that hid it would turn si_dof's 113 MB sheet into one download
+    PER CROP - ~19 GB into ~1 TB for the si_neighbours block.
+    """
+
+    def __init__(self, inner, progress: _GroupProgress) -> None:
+        self._inner = inner
+        self._progress = progress
+        self.name = getattr(inner, "name", "")
+
+    def read_native(self, req, *, transport):
+        try:
+            return self._inner.read_native(req, transport=transport)
+        finally:
+            self._progress.tick()
 
 
 def host_of(entry) -> str:
@@ -772,14 +849,27 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     try to interrupt them; it bounds what it can and finishes anyway, in three
     parts.
 
-    A group gets `group_timeout_s` of wall clock. It runs on its own DAEMON
-    thread and the pool worker waits on that thread rather than doing the work
-    inline; when the budget expires the worker records the group's crops as
+    A group gets `group_timeout_s` OF SILENCE, not of wall clock. It runs on
+    its own DAEMON thread and the pool worker waits on that thread rather than
+    doing the work inline; the group ticks a `_GroupProgress` every time a read
+    RETURNS (success or failure - both mean the host answered) and every time a
+    crop finishes, and the worker abandons it only when nothing has ticked for
+    the budget. When it does, the worker records the group's crops as
     `fetch_timeout` and returns, so `pool.map` keeps draining and the run
     finishes. The deadline is therefore on the RESULT side, which is the only
     side that can hold one - and it covers all three hang paths at once,
-    because all three are below `run_group`. Be exact about what that is and is
-    not: the read is NOT cancelled, and nothing here pretends otherwise. The
+    because all three are below `run_group`.
+
+    A silence budget rather than a total one, because a total one meant a
+    different thing for every work item and charged the biggest honest item to
+    the breaker first. A work item is one crop over one to nine tiles; measured
+    serially over the national pool, de_niedersachsen's groups read eight tiles
+    apiece and it_fvg's single reads take 53.9 s each. `_group_deadline_s` is
+    the backstop that keeps progress from buying unlimited time, and it too is
+    derived from the item rather than guessed.
+
+    Be exact about what this is and is not: the read is NOT cancelled, and
+    nothing here pretends otherwise. The
     abandoned thread is left holding its host semaphore permit ON PURPOSE - the
     permit is retired along with the thread, so the pool stops SCHEDULING
     behind a wedge even though it cannot unwedge it. Daemon, because a
@@ -903,16 +993,26 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         return [FetchOutcome(entry.crop_id, "rejected", reason, detail)
                 for entry in group]
 
-    def run_group(group: list[PoolEntry]) -> list[FetchOutcome]:
+    def run_group(group: list[PoolEntry],
+                  progress: _GroupProgress) -> list[FetchOutcome]:
         # One driver pair per group, not per crop: a rasterio handle and an
         # HTTP session are not safe to share across threads, but a group runs
         # entirely in one thread. This runs INSIDE the host's semaphore, driver
         # construction included - opening the HTTP session is already contact
         # with the host, not just the reads that follow it.
         raster, transport = driver_for(group[0])
-        return [fetch_crop(entry, raster=raster, transport=transport,
-                           out_root=out_root, tile_cache=tile_cache)
-                for entry in group]
+        raster = _ProgressRaster(raster, progress)
+        outcomes = []
+        for entry in group:
+            outcomes.append(fetch_crop(entry, raster=raster, transport=transport,
+                                       out_root=out_root, tile_cache=tile_cache))
+            # A finished CROP is progress too, and it has to be, because a
+            # crop assembled entirely from cache hits makes no `read_native`
+            # call at all - the whole-file path serves it out of
+            # `NativeReadCache` - and a group of those would otherwise look
+            # silent while doing exactly what it was asked to do.
+            progress.tick()
+        return outcomes
 
     def one_group(item) -> list[FetchOutcome]:
         key, group = item
@@ -957,10 +1057,11 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
 
         box: dict = {}
         done = threading.Event()
+        progress = _GroupProgress()
 
         def body():
             try:
-                box["outcomes"] = run_group(group)
+                box["outcomes"] = run_group(group, progress)
             except BaseException as exc:      # noqa: BLE001 - re-raised below
                 box["error"] = exc
             finally:
@@ -970,15 +1071,46 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         # and a non-daemon one would hold the interpreter open at exit.
         threading.Thread(target=body, name=f"fetch-group-{key}",
                          daemon=True).start()
-        finished = done.wait(group_timeout_s)
+
+        # THE BUDGET IS FOR SILENCE, NOT FOR WORK. A group that keeps finishing
+        # reads is doing what it was asked to do however long it legitimately
+        # takes; a group that has finished nothing for `group_timeout_s` is
+        # wedged. The old single wall-clock budget could not tell those apart,
+        # and it meant something different for each work item, because a work
+        # item is one crop over one to nine tiles and the nine-tile crop is
+        # nine times the honest work. Measured, that is not a theoretical
+        # difference: it_fvg's healthy reads are 53.9 s each and
+        # de_niedersachsen's national groups read eight tiles apiece.
+        #
+        # `_group_deadline_s` is the backstop, derived from the item rather
+        # than guessed: progress must not be able to buy unlimited time, or a
+        # group that ticks forever would never return and the pool with it.
+        cap = _group_deadline_s(group, group_timeout_s)
+        started = time.monotonic()
+        poll = max(0.01, min(_SLOT_POLL_S, group_timeout_s / 4.0))
+        timeout_detail = ""
+        while not done.wait(poll):
+            if progress.idle_s() >= group_timeout_s:
+                timeout_detail = (
+                    f"no read finished for {group_timeout_s}s after "
+                    f"{progress.ticks} of them had")
+                break
+            if time.monotonic() - started >= cap:
+                timeout_detail = (
+                    f"still running at {cap}s, the whole budget its "
+                    f"{len(group)} crop(s) over "
+                    f"{len(entry_tile_keys(group[0]))} tile(s) earn")
+                break
+        finished = done.is_set()
         try:
             if not finished:
                 breaker.record_timeout(host)
                 breaker.record_retired_permit(host)
                 return abandoned(group, "fetch_timeout",
-                                 f"group exceeded its {group_timeout_s}s budget on "
-                                 f"host {host!r}; the read cannot be cancelled, so "
-                                 f"its host slot is retired with the thread")
+                                 f"group abandoned on host {host!r}: "
+                                 f"{timeout_detail}; the read cannot be "
+                                 f"cancelled, so its host slot is retired with "
+                                 f"the thread")
             if "error" in box:
                 # `driver_for` raising is a configuration fault, not a host
                 # fault: it has always aborted the run and still does.

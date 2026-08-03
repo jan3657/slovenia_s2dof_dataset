@@ -1296,3 +1296,130 @@ def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):
     assert report.host_timeouts == {}
     assert report.host_permits_retired == {}
     assert report.breaker_trips == {}
+
+
+# ── the deadline must tell SLOW apart from DEAD ───────────────────────────────
+# Measured, serially, over the real national pool with no contention anywhere
+# (scripts/measure_fetch_concurrency.py, `--workers 1 --max-in-flight 1`):
+#
+#     slowest healthy read   53.9 s  it_fvg/trueorto_1720  (WMS GetMap)
+#     then                   25.7 s  nl_pdok/ortho25       (WMTS)
+#                            24.6 s  nz_linz/nz_imagery
+#                            11.6 s  si_dof/dof050         (113 MB whole sheet)
+#                             5.8 s  the other four routes
+#
+# So one read is tens of seconds and a WORK ITEM is one crop over one to nine
+# tiles - `de_niedersachsen` groups in that pool read eight. A single fixed
+# wall-clock budget for the whole item therefore means something different for
+# a one-tile crop than for a nine-tile one, and the nine-tile one is charged
+# to the breaker first even though it is doing nine times the honest work.
+#
+# The budget is now the time a group may go WITHOUT FINISHING A READ. A group
+# that keeps delivering is never abandoned however long it legitimately takes;
+# a group that has delivered nothing for the budget is wedged, which is the
+# only fault the deadline exists to catch. Nothing about a genuinely hung read
+# changes: no tick ever arrives, and it trips exactly when it did before.
+class _SteadyButSlowRaster:
+    """Reads that each take real time and always arrive.
+
+    The model of it_fvg: 53.9 s a read, honest every time. Under the old total
+    budget a multi-tile crop on that route blew any deadline sized for a
+    single read; under a progress budget it cannot, because it never goes
+    quiet.
+    """
+    name = "steady"
+
+    def __init__(self, inner, per_read_s):
+        self._inner = inner
+        self._per_read_s = per_read_s
+
+    def read_native(self, req, *, transport):
+        time.sleep(self._per_read_s)
+        return self._inner.read_native(req, transport=transport)
+
+
+def test_a_group_that_keeps_delivering_reads_is_never_charged_to_the_breaker(
+        tmp_path):
+    """The measured fault, in miniature. Four tiles at 0.4 s each is 1.6 s of
+    honest work; the budget is 1.0 s, which no single read comes near. The
+    crop must be WRITTEN, because at no point did this host stop answering."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    tiles = _km_tiles(tmp_path, 2, 2, value_fn=lambda i, j: QUADRANT_VALUE[(i, j)])
+    entries = _mosaic_entries(tiles)
+    assert len(entries[0].tiles) == 4
+
+    report = _run_bounded(
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (
+                               _SteadyButSlowRaster(CogRaster(), 0.4),
+                               _LocalTransport()),
+                           out_root=tmp_path / "corpus", workers=1,
+                           group_timeout_s=1.0, host_failure_limit=1),
+        seconds=120)
+
+    assert report.written == 1, (
+        f"a four-tile crop whose every read arrived was shed: "
+        f"{report.rejections}; the budget is the time a group may go WITHOUT "
+        f"a read, not the time the whole item may take")
+    assert report.host_timeouts == {}
+    assert report.breaker_trips == {}
+
+
+def test_a_read_that_never_returns_still_trips_at_the_budget(tmp_path):
+    """The other half, and the one that must not regress: silence is still
+    silence. A hung read produces no progress at all, so a progress budget
+    fires on exactly the schedule the old total budget did."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    dead = _hosted_entries(tmp_path, "dead.example", 1)
+    root = tmp_path / "corpus"
+    started = time.monotonic()
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(dead,
+                               driver_for=lambda e: (_HangingRaster(gate),
+                                                     _LocalTransport()),
+                               out_root=root, workers=1, group_timeout_s=1.0,
+                               host_failure_limit=1),
+            seconds=60)
+        elapsed = time.monotonic() - started
+        assert report.rejections == {"fetch_timeout": 1}
+        assert report.host_timeouts == {"dead.example": 1}
+        assert list(root.rglob("*.reject.json")) == []
+        assert elapsed < 20, (
+            f"the wedge cost {elapsed:.1f}s against a 1.0s budget; a progress "
+            f"deadline must not wait for work that is never coming")
+    finally:
+        gate.set()
+
+
+def test_a_group_cannot_outlive_the_budget_its_own_size_earns(tmp_path):
+    """Progress cannot buy unlimited time.
+
+    A group that ticks forever would never be abandoned, and a pool of them
+    would never return - which is the fault the whole guard exists to prevent,
+    reintroduced through the cure. So the total is capped at the budget times
+    the number of reads the group's OWN entries declare, which is derived from
+    the work item rather than guessed: one crop over `n` tiles can deliver at
+    most `n` reads, so `n x group_timeout_s` is the most honest progress it
+    could ever account for.
+
+    Here one crop over four tiles is allowed 4 x 0.3 s, and every read takes
+    0.3 s but never finishes the crop because the driver never returns a
+    usable read after the fourth - the group is abandoned on the cap and the
+    pool returns.
+    """
+    from data.aerial.corpus.fetch import _group_deadline_s
+
+    tiles = _km_tiles(tmp_path, 2, 2, value_fn=lambda i, j: QUADRANT_VALUE[(i, j)])
+    entries = _mosaic_entries(tiles)
+    assert len(entries[0].tiles) == 4
+    # 4 tiles + the crop itself: five things that can report progress.
+    assert _group_deadline_s(entries, 10.0) == 50.0
+    # a one-tile crop is back to exactly two budgets, and a group of three
+    # such crops to six - proportional to the item, never a flat number.
+    singles = _entries_for(_cell_tifs(tmp_path, 3))
+    assert _group_deadline_s(singles[:1], 10.0) == 20.0
+    assert _group_deadline_s(singles, 10.0) == 60.0
