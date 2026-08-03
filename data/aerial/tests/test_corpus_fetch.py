@@ -1423,3 +1423,156 @@ def test_a_group_cannot_outlive_the_budget_its_own_size_earns(tmp_path):
     singles = _entries_for(_cell_tifs(tmp_path, 3))
     assert _group_deadline_s(singles[:1], 10.0) == 20.0
     assert _group_deadline_s(singles, 10.0) == 60.0
+
+
+# ── a wedge that ENDS must give the host its width back ───────────────────────
+# Measured on this cluster, at eight work items in flight - one per host, the
+# narrowest the pool ever runs - 2 of 48 groups produced NOT ONE completed read
+# in 24 minutes while every other group on the same eight hosts finished
+# normally. So a wedge is not a dead host here; it is a per-open event with a
+# low but non-zero rate, on hosts that are otherwise answering.
+#
+# That is fatal under the old accounting. An abandoned group's permit was
+# retired for the whole run, so a host lost width every time one of its opens
+# wedged and, at any non-zero rate, ran out after `workers` of them however
+# healthy it was. A national run gives each host thousands of work items; the
+# 50k fetch shed 74,269 crops with every host reporting exactly `workers`
+# timeouts, which is that arithmetic and not a coincidence.
+#
+# The permit is now retired only while the thread is still parked. A body
+# thread that eventually returns releases it on the way out, so the width comes
+# back. Nothing about the politeness bound moves: at most `workers` LIVE
+# requests to a host at any moment, exactly as before, because the permit is
+# released by the departing thread rather than handed out beside it.
+def test_a_wedge_that_finally_clears_gives_the_host_its_permit_back(tmp_path):
+    """One permit, three groups, and a first group that is abandoned and then
+    unblocks. Under the old accounting that host was finished - its only
+    permit had gone with the thread and every later group was shed untried.
+    It must instead run all three."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    entries = _hosted_entries(tmp_path, "slow.example", 3)
+    first, rest = entries[:1], entries[1:]
+
+    def driver_for(entry):
+        if entry.crop_id == first[0].crop_id:
+            return _HangingRaster(gate), _LocalTransport()
+        return CogRaster(), _LocalTransport()
+
+    def release_after_the_supervisor_gives_up():
+        # Between the supervisor giving up (~1.0 s) and the breaker's
+        # all-permits-parked grace expiring (~2.0 s): the wedge clears while
+        # the host is still worth scheduling, which is the case under test.
+        time.sleep(1.3)
+        gate.set()
+
+    releaser = threading.Thread(target=release_after_the_supervisor_gives_up,
+                                daemon=True)
+    releaser.start()
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(first + rest, driver_for=driver_for,
+                               out_root=tmp_path / "corpus", workers=1,
+                               max_in_flight=1, group_timeout_s=1.0,
+                               host_failure_limit=99),
+            seconds=120)
+    finally:
+        gate.set()
+
+    assert report.rejections.get("host_circuit_open", 0) == 0, (
+        f"the host was dropped although its only wedge cleared: "
+        f"{report.rejections}; a permit is retired while a thread is PARKED, "
+        f"not for the rest of the run")
+    assert report.written == 2, report.rejections
+    assert report.rejections.get("fetch_timeout") == 1
+    assert report.breaker_trips == {}
+
+
+def test_a_host_whose_threads_never_come_back_still_runs_out_of_width(tmp_path):
+    """The rule the reclamation must not weaken. `workers` threads parked AT
+    ONCE means the host's live concurrency is zero and no arithmetic can bring
+    it back, so the breaker still opens on it - which is what stops a dead
+    host costing every one of its remaining groups a whole budget."""
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    entries = _hosted_entries(tmp_path, "dead.example", 6)
+    try:
+        report = _run_bounded(
+            lambda: fetch_pool(entries,
+                               driver_for=lambda e: (_HangingRaster(gate),
+                                                     _LocalTransport()),
+                               out_root=tmp_path / "corpus", workers=2,
+                               max_in_flight=2, group_timeout_s=0.3,
+                               host_failure_limit=99),
+            seconds=120)
+    finally:
+        gate.set()
+
+    assert report.breaker_trips == {"dead.example": "permits_exhausted"}, (
+        f"a host with every permit parked was still being scheduled: "
+        f"{report.breaker_trips}")
+    assert report.rejections.get("fetch_timeout") == 2
+    assert report.rejections.get("host_circuit_open") == 4
+
+
+def test_the_live_width_of_a_host_never_exceeds_workers_even_across_a_wedge(
+        tmp_path):
+    """The politeness invariant, restated against the reclamation.
+
+    A parked thread's permit is released BY THAT THREAD when it leaves, never
+    handed out beside it, so the number of bodies actually running against one
+    host is still capped at `workers`. Counted here on the read path, which is
+    the only place contact with the host happens.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    gate = threading.Event()
+    live = {"now": 0, "peak": 0}
+    lock = threading.Lock()
+
+    class _Counting:
+        name = "counting"
+
+        def __init__(self, hang):
+            self._hang = hang
+
+        def read_native(self, req, *, transport):
+            with lock:
+                live["now"] += 1
+                live["peak"] = max(live["peak"], live["now"])
+            try:
+                if self._hang:
+                    gate.wait()
+                    raise RuntimeError("released by the test")
+                time.sleep(0.05)
+                return CogRaster().read_native(req, transport=transport)
+            finally:
+                with lock:
+                    live["now"] -= 1
+
+    entries = _hosted_entries(tmp_path, "one.example", 8)
+    hangers = {entries[0].crop_id, entries[1].crop_id}
+
+    def release():
+        time.sleep(1.2)
+        gate.set()
+
+    threading.Thread(target=release, daemon=True).start()
+    try:
+        _run_bounded(
+            lambda: fetch_pool(entries,
+                               driver_for=lambda e: (
+                                   _Counting(e.crop_id in hangers),
+                                   _LocalTransport()),
+                               out_root=tmp_path / "corpus", workers=2,
+                               max_in_flight=2, group_timeout_s=0.4,
+                               host_failure_limit=99),
+            seconds=120)
+    finally:
+        gate.set()
+
+    assert live["peak"] <= 2, (
+        f"{live['peak']} reads were in flight against one host at once, over "
+        f"the limit of 2; permit reclamation must never widen a host")

@@ -621,39 +621,75 @@ class _HostBreaker:
       * `limit` CONSECUTIVE timeouts - a judgement. Consecutive is counted per
         host and reset by any group that completes, so a merely slow host that
         still delivers is never tripped, only one that has stopped answering.
-      * ALL `permits` of its semaphore retired - arithmetic, not judgement. A
-        timed-out group never returns its permit (the thread holding it cannot
-        be cancelled), so once `permits` of them have gone the host's
-        concurrency is zero and nothing can ever run there again. Waiting on
-        it would be waiting on a number that cannot change.
+      * ALL `permits` of its semaphore held by threads that are PARKED, and
+        still all parked `stall_grace_s` later - arithmetic plus a clock, not
+        judgement. An abandoned group cannot be cancelled, so while its thread
+        is parked its permit is unavailable; once every permit is in that
+        state the host's live concurrency is zero. The grace is there because
+        a parked thread may still leave, and a host whose width comes back is
+        not a host to stop scheduling. `stall_grace_s` is `group_timeout_s`,
+        the run's own definition of "quiet long enough to be wedged" - no
+        second number is invented for it.
 
     The second rule is what lets a waiting group wait honestly: it never has
     to guess whether a slot is coming back, because the breaker knows.
 
-    Once open a host stays open for the rest of the run. Measured, the fault
-    does not recover on its own - dumps 200 s apart show every stuck thread in
-    the byte-identical frame, and one run stayed that way for 10h31m - so
-    re-probing would just spend another `group_timeout_s` of a thread each
-    time.
+    RIGHT NOW, not cumulatively, and that distinction is the whole difference
+    between a run that finishes and one that sheds 74,269 crops. Measured on
+    this cluster at eight work items in flight - one per host, the narrowest
+    the pool ever runs - 2 of 48 groups produced not one completed read in 24
+    minutes while every other group on the same eight hosts finished normally.
+    A wedge here is a PER-OPEN event at a low but non-zero rate on hosts that
+    are otherwise answering, not a dead endpoint. Counted cumulatively, any
+    non-zero rate retires a host's whole width after `workers` wedges however
+    healthy it is, and a national run hands each host thousands of work items;
+    the 50k fetch shed 74,269 crops with every host reporting exactly
+    `workers` timeouts, which is that arithmetic and not a coincidence.
+
+    So a parked thread's permit is given back BY THAT THREAD when it finally
+    leaves. The politeness bound does not move a millimetre: at most `workers`
+    live requests to a host at any instant, because the permit is released by
+    the departing thread rather than handed out beside it. A thread that never
+    leaves never gives it back, which is exactly the dead-host case the second
+    rule is for.
+
+    Once open a host stays open for the rest of the run. Measured, a host that
+    is genuinely gone does not recover on its own - dumps 200 s apart show
+    every stuck thread in the byte-identical frame, and one run stayed that way
+    for 10h31m - so re-probing would just spend another `group_timeout_s` of a
+    thread each time.
     """
 
-    def __init__(self, limit: int, permits: int) -> None:
+    def __init__(self, limit: int, permits: int,
+                 stall_grace_s: float) -> None:
         self._limit = max(1, int(limit))
         self._permits = max(1, int(permits))
+        self._stall_grace_s = max(0.0, float(stall_grace_s))
+        self._all_parked_since: dict[str, float] = {}
         self._lock = threading.Lock()
         self._consecutive: Counter = Counter()
         self._timeouts: Counter = Counter()
-        self._retired: Counter = Counter()
+        # Permits currently held by a parked thread. It goes DOWN again when
+        # such a thread finally leaves - see `record_returned_permit`.
+        self._parked: Counter = Counter()
+        # The high-water mark of the above, kept for the report: a host that
+        # spent the run one permit from the floor is badly degraded and this
+        # is the only number that would say so.
+        self._parked_peak: Counter = Counter()
         # host -> which rule dropped it, in trip order. The reason is kept, not
         # just the name: the two rules describe different situations and an
         # operator's response to them differs. "consecutive_timeouts" is an
         # endpoint that stopped answering. "permits_exhausted" is a host that
-        # may still work perfectly but has no width left, because earlier
-        # groups were abandoned on it and their slots went with them.
+        # may still work perfectly but has no width left right now, because
+        # every one of its slots is held by a thread that has not come back.
         self._open: dict[str, str] = {}
 
     def is_open(self, host: str) -> bool:
+        # Re-evaluated on every ask, not only on an event: the second rule has
+        # a clock in it, and the thing that would otherwise notice its expiry
+        # is a group that can no longer start.
         with self._lock:
+            self._maybe_open(host)
             return host in self._open
 
     def record_timeout(self, host: str) -> None:
@@ -664,19 +700,47 @@ class _HostBreaker:
             self._maybe_open(host)
 
     def record_retired_permit(self, host: str) -> None:
-        """A slot on this host that is never coming back, because the thread
-        holding it is never coming back."""
+        """A slot on this host that is unavailable for as long as the thread
+        holding it stays parked."""
         with self._lock:
-            self._retired[host] += 1
+            self._parked[host] += 1
+            self._parked_peak[host] = max(self._parked_peak[host],
+                                          self._parked[host])
             self._maybe_open(host)
+
+    def record_returned_permit(self, host: str) -> None:
+        """A parked thread finally left and gave its slot back.
+
+        This is what keeps a non-zero wedge RATE from retiring a healthy
+        host's whole width one open at a time. It does not reopen a host the
+        breaker has already dropped: `_open` is still for the rest of the run,
+        because a host that got there did so on three consecutive timeouts or
+        on every slot being parked at once, and neither recovers on its own.
+        """
+        with self._lock:
+            if self._parked[host] > 0:
+                self._parked[host] -= 1
+            if self._parked[host] < self._permits:
+                self._all_parked_since.pop(host, None)
 
     def _maybe_open(self, host: str) -> None:
         if host in self._open:
             return
         if self._consecutive[host] >= self._limit:
             self._open[host] = "consecutive_timeouts"
-        elif self._retired[host] >= self._permits:
-            self._open[host] = "permits_exhausted"
+            return
+        if self._parked[host] >= self._permits:
+            since = self._all_parked_since.get(host)
+            if since is None:
+                # First moment at which this host has no live width. Not a
+                # trip yet: a parked thread may still leave, and dropping a
+                # host whose width is about to come back is how a non-zero
+                # wedge rate turned into 74,269 shed crops.
+                self._all_parked_since[host] = time.monotonic()
+            elif time.monotonic() - since >= self._stall_grace_s:
+                self._open[host] = "permits_exhausted"
+        else:
+            self._all_parked_since.pop(host, None)
 
     def record_success(self, host: str) -> None:
         with self._lock:
@@ -689,11 +753,14 @@ class _HostBreaker:
 
     @property
     def permits_retired(self) -> dict[str, int]:
-        """Width each host has permanently lost to abandoned groups. Reported
-        even for hosts that never tripped: a host down to its last permit is
-        badly degraded, and nothing else in the run would say so."""
+        """The most width each host lost AT ONCE to parked threads. Reported
+        even for hosts that never tripped: a host that spent the run one permit
+        from the floor is badly degraded, and nothing else in the run would say
+        so. It is a peak rather than a running total because a permit given
+        back is width the host got back, and reporting it as lost would
+        describe a fault that had already healed."""
         with self._lock:
-            return dict(self._retired)
+            return {h: n for h, n in self._parked_peak.items() if n}
 
     @property
     def tripped(self) -> dict[str, str]:
@@ -971,7 +1038,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 sem = sems[host] = threading.Semaphore(max(1, workers))
             return sem
 
-    breaker = _HostBreaker(host_failure_limit, max(1, workers))
+    breaker = _HostBreaker(host_failure_limit, max(1, workers),
+                           stall_grace_s=group_timeout_s)
 
     def release_tiles(group: list[PoolEntry]) -> None:
         """Drop this group's claim on its tiles. Run by the SUPERVISOR, not by
@@ -1058,6 +1126,14 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         box: dict = {}
         done = threading.Event()
         progress = _GroupProgress()
+        # Who owes the permit. The supervisor holds it while it is still
+        # waiting; the moment it gives up, the parked body thread inherits it
+        # and hands it back if it ever leaves. Exactly one of the two releases
+        # it, which is what keeps the host's live width at `workers` on both
+        # paths - a double release would silently widen the host by one for the
+        # rest of the run.
+        handover = threading.Lock()
+        permit = {"owner": "supervisor"}
 
         def body():
             try:
@@ -1066,6 +1142,16 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 box["error"] = exc
             finally:
                 done.set()
+                with handover:
+                    if permit["owner"] == "body":
+                        # This group was given up on and its permit retired
+                        # with the thread. The thread has now left, so the
+                        # host gets that width back. Released HERE rather than
+                        # beside the parked thread, so at no instant are there
+                        # more than `workers` live bodies on this host.
+                        permit["owner"] = "released"
+                        sem.release()
+                        breaker.record_returned_permit(host)
 
         # Daemon: if the read is wedged in libcurl this thread never returns,
         # and a non-daemon one would hold the interpreter open at exit.
@@ -1104,13 +1190,20 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         finished = done.is_set()
         try:
             if not finished:
+                # Hand the permit to the parked thread BEFORE the breaker is
+                # told, and under the same lock the thread uses: if it is
+                # leaving at this exact instant it must find the handover
+                # already done, or its permit would be lost for the run.
+                with handover:
+                    if permit["owner"] == "supervisor":
+                        permit["owner"] = "body"
                 breaker.record_timeout(host)
                 breaker.record_retired_permit(host)
                 return abandoned(group, "fetch_timeout",
                                  f"group abandoned on host {host!r}: "
                                  f"{timeout_detail}; the read cannot be "
-                                 f"cancelled, so its host slot is retired with "
-                                 f"the thread")
+                                 f"cancelled, so its host slot is unavailable "
+                                 f"until that thread leaves")
             if "error" in box:
                 # `driver_for` raising is a configuration fault, not a host
                 # fault: it has always aborted the run and still does.
@@ -1129,7 +1222,10 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
             return outcomes
         finally:
             if finished:
-                sem.release()
+                with handover:
+                    if permit["owner"] == "supervisor":
+                        permit["owner"] = "released"
+                        sem.release()
             release_tiles(group)
 
     # Round-robin the SUBMISSION order across hosts so the first `threads`

@@ -170,7 +170,7 @@ def summarise(rows: list[dict]) -> dict:
             e = row.get("error", "?")
             h["errors"][e] = h["errors"].get(e, 0) + 1
 
-    out = {}
+    out: dict = {}
     for host, h in sorted(by_host.items()):
         ok = sorted(h["ok"])
         out[host] = {
