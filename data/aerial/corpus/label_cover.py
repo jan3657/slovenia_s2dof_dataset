@@ -321,6 +321,13 @@ class LocalFirstTileOpener:
             self._remote_reads += 1
             self._missing[tile] = self._missing.get(tile, 0) + 1
         if self._remote is None:
+            # Deliberately the same exception, and the two cases are still
+            # distinguishable: this one has already been counted in
+            # `missing_tiles`, an upstream-absent tile is counted in
+            # `absent_tiles`, and a report shows both. What they share is the
+            # part that decides how the caller must treat them - decided from
+            # DISK, no endpoint involved, therefore no evidence about the
+            # endpoint and no claim on the stall budget.
             raise WorldCoverTileAbsent(
                 f"WorldCover tile {tile} is not in the mirror at {self.root} "
                 f"and this opener has no remote fallback; run `python "
