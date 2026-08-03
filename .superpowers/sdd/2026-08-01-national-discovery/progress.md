@@ -324,3 +324,15 @@ Task 11: minor (deferred): swisstopo loses 21% and Niedersachsen 78% to
 Task 11: minor (deferred): the before/after table predates the GURS fix.
 Task 11: minor (deferred): allocate will bind on REAL tiles for the first time;
   not exercised end to end.
+
+FOURTH session interruption (T12 NAIP per-zone, T13 refiner at scale).
+Recovery, verified before acting:
+  T12 (a67fca5db6c6e4423): TWO COMMITS SURVIVED - 4d5045c RED, f15ad8b the
+    per-zone footprints. Report written but uncommitted. Resumed.
+  T13 (ae096b39b344a03e8): 0 commits but 517 UNCOMMITTED LINES across 5 files
+    survived, including ordered_map_threads in parallel.py. Controller read the
+    diff: it is the right call and its reasoning is sound - ordered_map runs
+    PROCESSES because QC/dedup are CPU-bound numpy, while WorldCover refinement
+    sits in libcurl, so THREADS are correct and worker policy still has one home.
+    Resumed and told to commit before anything else.
+Both resumed with their context intact rather than restarted.
