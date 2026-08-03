@@ -278,6 +278,232 @@ def test_the_refiner_labels_a_cell_from_the_window_it_read():
     assert report["cover_refine"]["failed"] == 0
 
 
+# --- the refiner at pilot scale: parallel, and honest about what it lost ----
+#
+# Task 13. Serially, at the 0.15 s a warm `/vsis3` window costs through this
+# host's proxy, refinement is the whole cost of a national pool. These tests
+# pin the two things that had to change to make it affordable and safe, and
+# the injected `read_window` means none of them reaches the network.
+from data.aerial.corpus.footprint_index import CellRef as _CellRef
+
+
+def _window(bbox, code: int):
+    """What `read_cover_window` returns for `bbox`: a window of one WorldCover
+    class on the product's own 1/12000-degree grid, positioned to cover the
+    crop that asked for it. Built FROM the bbox so that a test is free to give
+    every cell its own patch of ground - `cover_label` reports a window that
+    misses its crop as unusable, which would quietly turn every assertion here
+    into `None == None`."""
+    import numpy as np
+    from affine import Affine
+
+    from data.aerial.corpus.label_cover import WORLDCOVER_DEG_PER_PIXEL
+
+    step = WORLDCOVER_DEG_PER_PIXEL
+    west, _south, _east, north = bbox
+    return (np.full((200, 200), code, dtype="uint8"),
+            Affine(step, 0.0, west - 2 * step, 0.0, -step, north + 2 * step),
+            ("k",))
+
+
+def _cover(code: int):
+    """A `read_window` stand-in that answers every crop with one class."""
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        return _window(bbox, code)
+    return read
+
+
+def _index(bbox) -> int:
+    """Which of `_lonlat_refs`'s cells asked for this window."""
+    return int(round(bbox[0] - 8.0))
+
+
+def _lonlat_refs(n: int):
+    """`n` cells, each on its own degree of longitude so that a fake read can
+    tell them apart from the bbox alone - no call-order bookkeeping, which
+    under a thread pool would not be well defined."""
+    return [_CellRef(crs="EPSG:4326", col=i, row=0,
+                     bbox=(8.0 + i, 51.995, 8.010 + i, 52.000))
+            for i in range(n)]
+
+
+def test_the_refiner_reads_in_parallel_and_keeps_labels_on_their_own_cells():
+    """The reads are network-bound, so they run on threads - but a label is
+    matched to a cell BY POSITION, so a completion-ordered collect would put
+    the wrong unit on the wrong ground. Descending sleeps make the first cell
+    finish last, which is what a completion-ordered implementation fails on."""
+    import time
+
+    # cropland -> agriculture, tree_cover -> forest, bare -> mountain
+    codes = [40, 10, 60, 40, 10, 60, 40, 10]
+    want = ["agriculture", "forest", "mountain"] * 2 + ["agriculture", "forest"]
+
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        i = _index(bbox)
+        # Descending sleep: cell 0 finishes LAST.
+        time.sleep((len(codes) - i) * 0.02)
+        return _window(bbox, codes[i])
+
+    refs = _lonlat_refs(len(codes))
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, read_window=read, workers=8)
+    assert refine(refs) == want
+    assert report["cover_refine"]["labelled"] == len(codes)
+
+
+def test_parallel_refinement_gives_the_same_labels_as_serial_refinement():
+    """Determinism across the worker count. The pool is compared against a
+    serial build, so a refinement that depended on how many threads happened to
+    be free would make the corpus unreproducible."""
+    codes = [40, 10, 60, 50, 40, 10, 80, 60, 40, 10, 30, 60]
+
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        return _window(bbox, codes[_index(bbox)])
+
+    refs = _lonlat_refs(len(codes))
+    serial = sb.worldcover_refiner({}, read_window=read, workers=1)(refs)
+    for workers in (2, 4, 16):
+        assert sb.worldcover_refiner({}, read_window=read,
+                                     workers=workers)(refs) == serial
+
+
+def test_a_cell_whose_window_spans_two_tiles_is_not_evidence_that_the_bucket_died():
+    """THE LOAD-BEARING GUARD. `_read_cover_window` refuses a crop that
+    straddles two WorldCover tiles with `NotImplementedError` - and that
+    refusal is pure geometry, decided before a single byte crosses the network.
+
+    It matters because the 15 degree E tile seam runs straight through
+    Slovenia and the 3 degree grid cuts every other footprint too, so ~0.5% of
+    drawn cells hit it. Counting those as endpoint stalls means three that
+    happen to land together shed the ENTIRE national pass - every later cell
+    abandoned, three units short, and the report blaming a bucket that was
+    answering perfectly. That is a fifth silent starvation, so the refusal is
+    counted under its own name and never touches the stall budget.
+    """
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        if _index(bbox) < 4:          # the first four straddle the seam
+            raise NotImplementedError("crop spans 2 WorldCover tiles ('a', 'b')")
+        return _window(bbox, 40)
+
+    refs = _lonlat_refs(8)
+    report: dict = {}
+    # stall_limit=3 and workers=1: serial, so "three in a row" is unambiguous.
+    refine = sb.worldcover_refiner(report, read_window=read, workers=1,
+                                   stall_limit=3)
+    labels = refine(refs)
+
+    stats = report["cover_refine"]
+    assert labels[:4] == [None] * 4, "a straddling cell cannot be decided"
+    assert labels[4:] == ["agriculture"] * 4, (
+        "four consecutive seam cells must not shed the pass - the cells after "
+        "them were readable and are the ones the three natural units need")
+    assert stats["spanning"] == 4
+    assert stats["failed"] == 0, "geometry is not an endpoint failure"
+    assert stats["abandoned"] == 0
+    assert stats["reads"] == 8
+
+
+def test_every_read_lands_in_exactly_one_outcome_counter():
+    """The pool's audit trail. A cell that is neither labelled nor accounted
+    for under some named reason is a cell that vanished, which is how the
+    previous four starvations hid."""
+    from data.aerial.corpus.label_cover import CoverReadTimeout
+
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        i = _index(bbox)
+        if i == 1:
+            raise NotImplementedError("crop spans 2 WorldCover tiles")
+        if i == 2:
+            raise CoverReadTimeout("too slow")
+        if i == 3:
+            raise OSError("connection reset")
+        # 80 = permanent water, which is a real read that decides nothing.
+        return _window(bbox, 40 if i % 2 == 0 else 80)
+
+    refs = _lonlat_refs(8)
+    report: dict = {}
+    sb.worldcover_refiner(report, read_window=read, workers=1,
+                          stall_limit=99)(refs)
+    s = report["cover_refine"]
+    assert s["reads"] == (s["labelled"] + s["undecided"] + s["spanning"]
+                          + s["failed"])
+    assert s["reads"] + s["abandoned"] == 8
+    assert s["timeouts"] == 1 and s["spanning"] == 1 and s["failed"] == 2
+
+
+def test_one_cells_failure_leaves_the_others_untouched():
+    """Requirement 3, stated directly: a refiner failure is confined to its own
+    cell. It is never a default into a family, and it never costs a neighbour
+    the label the neighbour's own read earned."""
+    def read(bbox, crs, *, version, open_dataset, timeout_s):
+        if _index(bbox) == 3:
+            raise OSError("this one cell only")
+        return _window(bbox, 10)                             # tree_cover
+
+    refs = _lonlat_refs(8)
+    report: dict = {}
+    labels = sb.worldcover_refiner(report, read_window=read, workers=4,
+                                   stall_limit=3)(refs)
+    assert labels == ["forest"] * 3 + [None] + ["forest"] * 4
+    assert report["cover_refine"]["failed"] == 1
+    assert report["cover_refine"]["labelled"] == 7
+
+
+def test_a_dead_bucket_costs_at_most_stall_limit_reads_however_many_workers():
+    """Shedding survives the thread pool. The reads go out in a chunk, so
+    without a slow start `workers` of them would be in flight before the first
+    failure could be seen - on a dead bucket that is a whole pool's worth of
+    120 s deadlines paid to learn what the first three reads already said."""
+    import threading
+
+    calls = {"n": 0}
+    lock = threading.Lock()
+
+    def dead(bbox, crs, *, version, open_dataset, timeout_s):
+        with lock:
+            calls["n"] += 1
+        raise OSError("bucket is gone")
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, read_window=dead, workers=64,
+                                   stall_limit=3)
+    assert refine(_lonlat_refs(200)) == [None] * 200
+    assert calls["n"] == 3, (
+        f"a dead bucket cost {calls['n']} reads; the stall limit is 3 and "
+        f"nothing should be in flight beyond it until the endpoint answers")
+    assert report["cover_refine"]["abandoned"] == 197
+
+
+def test_the_refiner_opens_up_once_the_endpoint_has_answered():
+    """The other half of the slow start: after a clean chunk the pass reads at
+    full width, which is the whole point of parallelising it."""
+    import threading
+
+    inflight = {"now": 0, "peak": 0}
+    lock = threading.Lock()
+    read_one = _cover(40)
+
+    def read(bbox, crs, **kw):
+        with lock:
+            inflight["now"] += 1
+            inflight["peak"] = max(inflight["peak"], inflight["now"])
+        try:
+            import time
+            time.sleep(0.05)
+            return read_one(bbox, crs, **kw)
+        finally:
+            with lock:
+                inflight["now"] -= 1
+
+    report: dict = {}
+    refine = sb.worldcover_refiner(report, read_window=read, workers=8,
+                                   stall_limit=3)
+    assert refine(_lonlat_refs(60)) == ["agriculture"] * 60
+    assert inflight["peak"] > 3, (
+        f"peak concurrency was {inflight['peak']}; the pass never opened up "
+        f"past its slow start and is still paying serial latency")
+
+
 def test_the_cover_refiner_maps_worldcover_onto_the_three_refinable_units():
     """Design D2: cropland/grassland -> agriculture, tree/shrub -> forest,
     bare/snow -> mountain. A crop that is mostly none of those is None, not a

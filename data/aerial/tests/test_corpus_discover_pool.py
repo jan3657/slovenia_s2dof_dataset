@@ -283,6 +283,63 @@ def test_the_refiner_is_called_only_for_undecidable_cells():
     assert len(result.entries) == 10
 
 
+def test_a_refiner_that_cannot_decide_a_cell_drops_it_rather_than_guessing():
+    """Requirement 3 at the pool boundary, and the fifth silent starvation this
+    project does NOT have. The refiner returns None for the cells whose
+    WorldCover read failed - one raised inside the refiner, one straddled a
+    tile seam - and `discover_pool` must leave that ground UNUSED. A cell
+    defaulted into a family is indistinguishable from a measured one once it
+    is in the pool, and the pool is what the corpus mix is computed from."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    handed = []
+
+    def refiner(cells):
+        # Every third cell is one the refiner could not decide.
+        handed.extend(cells)
+        return [None if i % 3 == 0 else "agriculture"
+                for i in range(len(handed) - len(cells), len(handed))]
+
+    strata = _fake_strata(built_cells=0, undecided_cells=30)
+    result = discover_pool(plans=_one_block_plan(supply=30), strata=strata,
+                           targets={"agriculture": 30}, seed=1,
+                           cover_refiner=refiner, caps=_LOOSE)
+    assert result.entries, "the decidable cells must still make a pool"
+    assert len(result.entries) < len(handed), (
+        "every cell handed to the refiner ended up in the pool, so the ones it "
+        "returned None for were defaulted into agriculture rather than dropped")
+    assert result.shortfalls, (
+        "the undecided cells cost entries, and a shortfall is how the pool says "
+        "so - filling silently is the starvation this asserts against")
+
+
+def test_a_pool_is_reproducible_from_the_seed_and_the_same_refiner():
+    """Determinism, with the refiner in the loop. Refinement is now
+    thread-parallel, so this is the assertion that catches a pool whose
+    contents depend on which read happened to come back first."""
+    from data.aerial.corpus.discover_pool import discover_pool
+
+    def build():
+        calls = {"n": 0}
+
+        def refiner(cells):
+            out = []
+            for _ in cells:
+                calls["n"] += 1
+                out.append(("agriculture", "forest", None)[calls["n"] % 3])
+            return out
+
+        return discover_pool(plans=_one_block_plan(supply=40),
+                             strata=_fake_strata(built_cells=0,
+                                                 undecided_cells=40),
+                             targets={"agriculture": 12, "forest": 12}, seed=7,
+                             cover_refiner=refiner, caps=_LOOSE)
+
+    first, second = build(), build()
+    assert [e.crop_id for e in first.entries] == [e.crop_id for e in second.entries]
+    assert first.shortfalls == second.shortfalls
+
+
 def _centroid_lonlat(ref):
     to_wgs = Transformer.from_crs(ref.crs, "EPSG:4326", always_xy=True)
     xmin, ymin, xmax, ymax = ref.bbox
