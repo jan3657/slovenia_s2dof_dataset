@@ -26,9 +26,59 @@ Three facts measured live 2026-07-30 shape this driver:
 
 Item mapping itself is unchanged: every tile still comes out of
 `stac_item_to_tile`.
+
+THE CATALOGUE INDEX (`catalog_index=True`, measured 2026-08-03)
+---------------------------------------------------------------
+The walk above is bounded, but it is still a WALK, and on this route the walk
+IS the query: an item link carries no bbox, so answering "which item covers
+this cell" costs one GET per item examined - 2,105 of them (~10.7 min) against
+ONE of 823 collections. LINZ therefore resolved nothing at national scale and
+was declared `index_unavailable` in `smoke_build.UNRESOLVABLE_INDEX_ROUTES`.
+
+Fact 1 above said geometric pruning cannot happen at the child link because it
+carries no bbox. That is true and it is not the whole truth: the link's HREF
+carries region, survey slug, survey years, GSD and CRS, and the collection
+document it points at carries the authoritative bbox, the temporal interval,
+the licensor, and - in its item links - the Topo50 grid its tiles sit on. A
+Topo50 id decodes to EPSG:2193 bounds by closed-form arithmetic
+(`linz_tile_grid`), so once the collection is read, every one of its items has
+a geometry for free.
+
+So `catalog_index=True` answers a bbox query in **one GET of catalog.json plus
+one GET per collection surviving the href gate, for the whole run** - and zero
+thereafter, because a static catalogue is immutable while it is being read.
+The count is bounded by COLLECTIONS and can never be bounded by items.
+Measured on the live bucket 2026-08-03: 823 child links, 15 survive the
+0.25 m gate, so 16 GETs answer any number of cells.
+
+The gate is a band and a grid, not just a ceiling (design §4, and
+`crop_cells_covered`'s `MAX_TILES_PER_CROP`):
+
+* `collection_leaf` keeps `/rgb/` and excludes the sibling `/rgbnir/`.
+* `tile_epsg` excludes the one collection published in EPSG:3793 - `fetch`
+  windows a crop by raw bbox arithmetic in one CRS and nothing reprojects.
+* `collection_gsd_min_m`/`_max_m` is the product's OWN declared native GSD
+  range, so a discovered tile can never contradict the registry.
+* `collection_categories` reads `linz:geospatial_category`, which separates
+  the modern rural/urban programmes from 375 historic film scans, 24 ancillary
+  event surveys and 2 satellite mosaics without regexing titles.
+* `min_tile_scale` refuses a survey whose Topo50 tiles are too small to fill a
+  crop cell: 1:500 tiles are 240 x 360 m, so a 1024 m cell needs up to 24 of
+  them against a cap of 9. Such a survey could only lose the cell - and worse,
+  stack on top of a usable one and take the cell down with it.
+
+Overlapping surveys are the trap that costs cells rather than wastes requests.
+A point in New Zealand sits inside a median of 10 modern collections' bboxes
+(measured over 300 samples), and `crop_cells_covered` counts every box it is
+handed, so returning them all refuses the cell `too_many_source_tiles`.
+`search` therefore RANKS the surviving collections and lets a lower-ranked one
+contribute only over ground no better-ranked one already covers.
 """
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
+from datetime import date, datetime
 from urllib.parse import urljoin
 
 import certifi
@@ -36,6 +86,7 @@ import requests
 
 from data.aerial.drivers import http_session
 
+from data.aerial.drivers.discovery import linz_tile_grid as grid
 from data.aerial.drivers.discovery.stac import promote_declared_epsg, stac_item_to_tile
 from data.aerial.types import SourceTile
 
@@ -52,6 +103,26 @@ def bbox_intersects(a: tuple[float, float, float, float],
 
 def resolve_href(base_url: str, href: str) -> str:
     return urljoin(base_url, href)
+
+
+def _overlaps(a: tuple[float, float, float, float],
+              b: tuple[float, float, float, float]) -> bool:
+    """Open-interval overlap: shared ground, not a shared edge.
+
+    The opposite convention to `bbox_intersects` on purpose. There, touching
+    edges must count, because an AOI abutting a survey edge does contain that
+    survey's boundary pixels. Here, two Topo50 tiles that share an edge share
+    no pixels, and treating that as a clash would refuse every tile after the
+    first.
+    """
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
+def _interval_matches(coll, vintage: tuple[int, int]) -> bool:
+    """Does the collection's own interval reach into the requested years?"""
+    start_year = coll.start.year if coll.start else vintage[0]
+    end_year = coll.end.year if coll.end else vintage[1]
+    return not (end_year < vintage[0] or start_year > vintage[1])
 
 
 def collection_bboxes(collection: dict) -> list[tuple[float, float, float, float]]:
@@ -81,6 +152,126 @@ def licensor_names(collection: dict) -> tuple[str, ...]:
     return tuple(out)
 
 
+@dataclass(frozen=True)
+class CollectionHref:
+    """What a child link's href says before anything is fetched.
+
+    Every field here is a CLAIM, not a fact: it is what the catalogue's own
+    path naming asserts, and it is used only to decide which collections are
+    worth one GET each. The collection document is what settles region, GSD,
+    bbox and dates, and where the two disagree the file wins and the
+    disagreement is recorded - see `StacStaticDiscovery.last_walk_stats`
+    ['href_disagreements'].
+    """
+    region: str
+    slug: str
+    leaf: str
+    epsg: int
+    years: tuple[int, ...]
+    gsd_m: float
+
+
+def parse_collection_href(href: str) -> CollectionHref | None:
+    """`{region}/{slug}/{leaf}/{epsg}/collection.json` -> `CollectionHref`.
+
+    None, not an exception, for a path this shape does not fit: measured
+    2026-08-03, 823 of 823 child links fit it, and the two that carry
+    something other than a year in the years slot are 10 m satellite mosaics
+    the gate would drop anyway. A future child in an unknown shape must be
+    COUNTED as unparsed, not crash a national run.
+
+    The slug's last two `_`-separated tokens are the survey window and the
+    GSD, e.g. `southland_2023_0.25m`, `auckland-coast_2022-2023_0.05m`,
+    `bay-of-plenty_sn8925_19880220_0.15m` (a scanned survey carrying a full
+    date where a year is expected).
+    """
+    parts = (href or "").lstrip("./").split("/")
+    if len(parts) != 5 or parts[4] != "collection.json":
+        return None
+    region, slug, leaf, epsg = parts[0], parts[1], parts[2], parts[3]
+    if not epsg.isdigit():
+        return None
+    bits = slug.rsplit("_", 2)
+    if len(bits) != 3 or not bits[2].endswith("m"):
+        return None
+    try:
+        gsd_m = float(bits[2][:-1])
+    except ValueError:
+        return None
+    years = tuple(int(y[:4]) for y in bits[1].split("-") if y[:4].isdigit())
+    if not years:
+        return None
+    return CollectionHref(region=region, slug=slug, leaf=leaf, epsg=int(epsg),
+                          years=years, gsd_m=gsd_m)
+
+
+def collection_interval(collection: dict) -> tuple[date | None, date | None]:
+    """`(start, end)` of the collection's temporal extent, as dates.
+
+    The AUTHORITATIVE dates for every item in the collection: measured over
+    two independent surveys 2026-07-30, an item's `properties.datetime` is
+    null and its `start_datetime`/`end_datetime` repeat this interval
+    verbatim, so reading it here decides what an item fetch would have.
+    """
+    interval = ((collection.get("extent") or {}).get("temporal") or {}).get("interval")
+    if not interval or not interval[0]:
+        return (None, None)
+    out: list[date | None] = []
+    for value in (interval[0] + [None, None])[:2]:
+        if not value:
+            out.append(None)
+            continue
+        out.append(datetime.fromisoformat(str(value).replace("Z", "+00:00")).date())
+    return (out[0], out[1])
+
+
+def interval_precision(start: date | None, end: date | None,
+                       href_years: tuple[int, ...] = ()) -> str:
+    """What precision this interval honestly supports: `day` or `range`.
+
+    The blanket `range` this route carried is pessimistic. Measured live
+    2026-08-03 over the 284 modern RGB collections at 1.0 m or finer, 45 open
+    and close on the SAME CALENDAR DAY - a real day-precision claim, which §8
+    season quotas can be filled from and `range` cannot.
+
+    It is genuinely mixed, though, so this is derived per collection and never
+    declared for the product: 163 of the 284 span more than a month and 33
+    span more than a year.
+
+    Two guards, both of which cost precision rather than buy it:
+
+    * a two-day window is not a day. Only `start.date() == end.date()`
+      qualifies; the tightest non-same-day interval seen is 2 days.
+    * a same-day interval its own href CONTRADICTS stays `range`. Four
+      collections declare a single instant while their slug says the survey
+      ran across two years (`auckland_2010-2011_0.125m` claims one moment on
+      2011-09-05). A date claim is never strengthened over a disagreement.
+    """
+    if start is None or end is None or start != end:
+        return "range"
+    if href_years and set(href_years) != {start.year}:
+        return "range"
+    return "day"
+
+
+def collection_item_ids(collection: dict) -> tuple[str, ...]:
+    """The ids of every item the collection lists, from its `rel: item` links.
+
+    The link href is `./{item_id}.json` and the item's own visual asset is
+    `./{item_id}.tiff` beside it - measured over every collection read on
+    2026-08-03 - so this is the whole item inventory for zero further
+    requests. It is the CATALOGUE's statement of which tiles exist, which is
+    what the Topo50 arithmetic cannot know: a survey has edges and holes.
+    """
+    out = []
+    for link in collection.get("links", []) or []:
+        if link.get("rel") != "item" or not link.get("href"):
+            continue
+        name = link["href"].rsplit("/", 1)[-1]
+        out.append(name[:-5] if name.endswith(".json") else name)
+    return tuple(out)
+
+
 def promote_collection_gsd(item: dict, gsd_m: float) -> dict:
     """Copy the collection's declared ``gsd`` into a shallow copy of the
     item's ``properties``. The input item is never mutated."""
@@ -105,6 +296,68 @@ def absolutize_asset_href(item: dict, item_url: str, asset_key: str) -> dict:
     return out
 
 
+#: Why a child link never became a candidate. Every one is COUNTED in
+#: `last_walk_stats['rejected']`; this project has closed six silent-starvation
+#: bugs and a collection that vanishes without a reason is the seventh.
+COLLECTION_REJECT_REASONS: dict[str, str] = {
+    "href_unparsed": (
+        "the child link's href is not "
+        "`{region}/{slug}/{leaf}/{epsg}/collection.json` with a "
+        "`{name}_{years}_{gsd}m` slug, so nothing can be claimed about it "
+        "before it is fetched"),
+    "leaf_not_selected": (
+        "the href's leaf is not the one this product reads - `/rgbnir/` is a "
+        "genuinely 4-colour-band product, not this RGB one"),
+    "crs_not_native": (
+        "the href declares a CRS other than the product's native one, and "
+        "`fetch` windows a crop out of its tile by raw bbox arithmetic in ONE "
+        "CRS (design D1, nothing reprojects)"),
+    "gsd_out_of_band": (
+        "the href's GSD is outside the native range the registry declares for "
+        "this product; admitting it would ship crops whose `native_gsd_m` "
+        "contradicts the manifest"),
+    "category_excluded": (
+        "`linz:geospatial_category` names a programme this product does not "
+        "read - historic film scans, event-response ancillary flights and "
+        "satellite mosaics all live in this catalogue"),
+    "tile_grid_too_fine": (
+        "the collection's Topo50 tiles are too small for a crop cell to be "
+        "assembled from `MAX_TILES_PER_CROP` of them, so it could only ever "
+        "lose the cell - and stack on a usable survey and lose it too"),
+    "no_bbox": "the collection declares no spatial extent to test",
+    "no_gsd": (
+        "the collection declares no `gsd`; `native_gsd_m` must not be "
+        "invented (design §9)"),
+    "no_items": "the collection lists no items",
+    "no_licensor": (
+        "no provider carries the `licensor` role. Toitū Te Whenua does not "
+        "own the copyright in all of this imagery and the licence's own "
+        "attribution condition requires the per-survey licensor, so this is a "
+        "compliance finding - not something to fill in with the host's name"),
+}
+
+
+@dataclass(frozen=True)
+class _IndexedCollection:
+    """One collection, distilled to what a bbox query needs.
+
+    The whole document is NOT kept: 685 of them hold 620,000 item links and
+    the driver lives for a whole national run.
+    """
+    url: str
+    href: CollectionHref
+    slug: str
+    region: str
+    gsd_m: float
+    scale: int
+    bboxes: tuple[tuple[float, float, float, float], ...]
+    start: date | None
+    end: date | None
+    precision: str
+    licensors: tuple[str, ...]
+    item_ids: frozenset
+
+
 class StacStaticDiscovery:
     name = "stac_static"
 
@@ -112,7 +365,23 @@ class StacStaticDiscovery:
                  asset_key: str = "visual", href_prefixes: tuple[str, ...] = (),
                  collection_gsd_max_m: float | None = None,
                  tile_epsg: int | None = None,
-                 max_collections: int = 40, max_items: int = 500) -> None:
+                 max_collections: int = 40, max_items: int = 500,
+                 catalog_index: bool = False,
+                 collection_leaf: str | None = None,
+                 collection_gsd_min_m: float | None = None,
+                 collection_categories: tuple[str, ...] = (),
+                 min_tile_scale: int | None = None,
+                 tile_asset_suffix: str = ".tiff") -> None:
+        # --- the catalogue index (see the module header) -------------------
+        # Off by default: the item walk is what the probe harness measures and
+        # what every other caller of this driver has always had.
+        self.catalog_index = bool(catalog_index)
+        self.collection_leaf = collection_leaf
+        self.collection_gsd_min_m = collection_gsd_min_m
+        self.collection_categories = tuple(collection_categories)
+        self.min_tile_scale = min_tile_scale
+        self.tile_asset_suffix = tile_asset_suffix
+        self._index: list[_IndexedCollection] | None = None
         self.endpoint = endpoint
         self.source_id = source_id
         self.product_id = product_id
@@ -172,6 +441,215 @@ class StacStaticDiscovery:
         self._child_url_cache = urls
         return urls
 
+    # --- the catalogue index -----------------------------------------------
+
+    def _href_candidates(self) -> tuple[list[tuple[str, CollectionHref]], dict]:
+        """Which child links are worth one GET each, and why the rest are not.
+
+        The ONLY place the walk is bounded, and it is bounded before any
+        collection document is read. Measured live 2026-08-03 on nz-imagery:
+        823 child links in, 15 candidates out under the 0.25 m gate.
+        """
+        catalog = self._get_json(self.endpoint)
+        children = [l for l in catalog.get("links", [])
+                    if l.get("rel") == "child" and l.get("href")]
+        rejected: dict[str, int] = {}
+
+        def reject(reason: str) -> None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+
+        out: list[tuple[str, CollectionHref]] = []
+        for link in children:
+            ref = parse_collection_href(link["href"])
+            if ref is None:
+                reject("href_unparsed")
+                continue
+            if self.collection_leaf is not None and ref.leaf != self.collection_leaf:
+                reject("leaf_not_selected")
+                continue
+            if self.tile_epsg is not None and ref.epsg != int(self.tile_epsg):
+                reject("crs_not_native")
+                continue
+            if ((self.collection_gsd_min_m is not None
+                 and ref.gsd_m < self.collection_gsd_min_m)
+                    or (self.collection_gsd_max_m is not None
+                        and ref.gsd_m > self.collection_gsd_max_m)):
+                reject("gsd_out_of_band")
+                continue
+            out.append((resolve_href(self.endpoint, link["href"]), ref))
+        return out, {"children_total": len(children), "rejected": rejected}
+
+    def _build_index(self) -> list[_IndexedCollection]:
+        """Fetch every candidate collection ONCE and keep what a query needs.
+
+        This is the whole HTTP cost of the route: `1 + len(candidates)` GETs
+        for the life of the driver, whatever the pool's size. A static
+        catalogue does not change while it is being read, so the memo is not
+        an optimisation - it is the property that makes the count bounded by
+        collections rather than by queries.
+        """
+        candidates, stats = self._href_candidates()
+        rejected = stats["rejected"]
+        disagreements: dict[str, str] = {}
+        index: list[_IndexedCollection] = []
+        gets = 0
+
+        def reject(reason: str) -> None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+
+        for url, ref in candidates:
+            coll = self._get_json(url)
+            gets += 1
+            category = coll.get("linz:geospatial_category")
+            if self.collection_categories and category not in self.collection_categories:
+                reject("category_excluded")
+                continue
+            gsd = coll.get("gsd")
+            if gsd is None:
+                reject("no_gsd")
+                continue
+            gsd = float(gsd)
+            # The file wins over the href, so the BAND is re-applied to the
+            # authoritative value. A slug that understated its own GSD would
+            # otherwise smuggle a coarser survey past the gate.
+            if ((self.collection_gsd_min_m is not None and gsd < self.collection_gsd_min_m)
+                    or (self.collection_gsd_max_m is not None
+                        and gsd > self.collection_gsd_max_m)):
+                reject("gsd_out_of_band")
+                continue
+            item_ids = collection_item_ids(coll)
+            if not item_ids:
+                reject("no_items")
+                continue
+            try:
+                scale = grid.parse_tile_id(item_ids[0])[1]
+            except grid.LinzTileIdError:
+                reject("href_unparsed")
+                continue
+            if self.min_tile_scale is not None and scale < self.min_tile_scale:
+                reject("tile_grid_too_fine")
+                continue
+            boxes = collection_bboxes(coll)
+            if not boxes:
+                reject("no_bbox")
+                continue
+            names = licensor_names(coll)
+            if not names:
+                reject("no_licensor")
+                continue
+            slug = coll.get("linz:slug") or ref.slug
+            region = coll.get("linz:region") or ref.region
+            start, end = collection_interval(coll)
+            # Where the href and the file disagree the file wins - and the
+            # disagreement is worth reporting, not swallowing. Measured
+            # 2026-08-03: 57 of 685 RGB collections' href years contradict
+            # their own interval, and 0 of 685 contradict on gsd or region.
+            for field, said, is_ in (("gsd", ref.gsd_m, gsd),
+                                     ("region", ref.region, region),
+                                     ("slug", ref.slug, slug)):
+                if said != is_:
+                    disagreements[ref.slug] = (
+                        f"href {field} {said!r} vs collection {is_!r}")
+            years = tuple(y for y in (start.year if start else None,
+                                      end.year if end else None) if y)
+            if years and set(ref.years) != set(years):
+                disagreements[ref.slug] = (
+                    f"href years {ref.years} vs collection interval "
+                    f"{min(years)}-{max(years)}")
+            index.append(_IndexedCollection(
+                url=url, href=ref, slug=slug, region=region, gsd_m=gsd, scale=scale,
+                bboxes=tuple(boxes), start=start, end=end,
+                precision=interval_precision(start, end, ref.years),
+                licensors=names, item_ids=frozenset(item_ids)))
+        self.last_walk_stats = {
+            "children_total": stats["children_total"],
+            "candidates": len(candidates),
+            "collection_gets": gets,
+            "selected": len(index),
+            "rejected": rejected,
+            "href_disagreements": disagreements,
+            "http_gets_total": 1 + gets,
+            "items_indexed": sum(len(c.item_ids) for c in index),
+        }
+        return index
+
+    def index(self) -> list[_IndexedCollection]:
+        if self._index is None:
+            self._index = self._build_index()
+        return self._index
+
+    def licensors_for(self, slug: str) -> tuple[str, ...]:
+        """The per-survey licensors the attribution condition requires.
+
+        Public for the same reason `selected_collections` is: attribution is a
+        property of the SURVEY, not of any one tile, and naming LINZ instead
+        would be wrong for 157 of the 436 surveys in this GSD band.
+        """
+        for coll in self.index():
+            if coll.slug == slug:
+                return coll.licensors
+        return ()
+
+    def _rank(self, coll: _IndexedCollection) -> tuple:
+        """Which survey wins ground two surveys both cover.
+
+        Finest native GSD first - design §4 is explicit that finer imagery
+        downsamples to the 1 m grid carrying more information, not less - then
+        the most recent flight, then the coarsest Topo50 grid (fewest tiles
+        per crop), then the slug so the answer is the same on every run.
+        """
+        return (coll.gsd_m,
+                -(coll.start.toordinal() if coll.start else 0),
+                -coll.scale, coll.slug)
+
+    def _search_index(self, aoi_wgs84, *, vintage=None, limit: int = 50
+                      ) -> list[SourceTile]:
+        """Answer a bbox query from the catalogue index. NO ITEM IS FETCHED.
+
+        The AOI arrives in WGS84 (STAC's spec-mandated frame, and what the
+        resolver hands every driver) and the Topo50 grid is metric, so the box
+        is reprojected once into EPSG:2193 and every subsequent decision is
+        local arithmetic.
+        """
+        from rasterio.warp import transform_bounds
+
+        selected = [c for c in self.index()
+                    if any(bbox_intersects(tuple(aoi_wgs84), b) for b in c.bboxes)
+                    and (not vintage or _interval_matches(c, vintage))]
+        if not selected:
+            return []
+        box = tuple(transform_bounds("EPSG:4326", grid.TILE_CRS, *aoi_wgs84))
+        tiles: list[SourceTile] = []
+        taken: list[tuple[float, float, float, float]] = []
+        for coll in sorted(selected, key=self._rank):
+            for tile_id in grid.tile_ids_in(box, coll.scale):
+                if len(tiles) >= limit:
+                    return tiles
+                if tile_id not in coll.item_ids:
+                    continue
+                bounds = grid.tile_bounds(tile_id)
+                # A lower-ranked survey contributes only over ground no
+                # better-ranked one already covers. Same-scale surveys tile
+                # identically so this is exact de-duplication; across scales
+                # it is conservative, which costs a tile and never stacks one.
+                if any(_overlaps(bounds, t) for t in taken):
+                    continue
+                taken.append(bounds)
+                tiles.append(SourceTile(
+                    source_id=self.source_id, product_id=self.product_id,
+                    # `<region>|<id>`, the convention `attribution.py` already
+                    # documents: the §7.2 survey cap is (product x region x
+                    # year) and the region is the collection's `linz:region`,
+                    # NOT the survey name - `waimakariri_2024_0.25m` is a
+                    # district inside canterbury, and decoding the name would
+                    # split one region's cap across several keys.
+                    tile_id=f"{coll.region}|{coll.slug}/{tile_id}",
+                    bbox=bounds, tile_crs=grid.TILE_CRS, native_gsd_m=coll.gsd_m,
+                    acquired_start=coll.start, acquired_end=coll.end,
+                    acquired_precision=coll.precision,
+                    href=resolve_href(coll.url, f"./{tile_id}{self.tile_asset_suffix}")))
+        return tiles
+
     def selected_collections(self, aoi_wgs84) -> list[tuple[str, dict]]:
         """Collections surviving all three bounds, as (url, document) pairs.
 
@@ -224,7 +702,12 @@ class StacStaticDiscovery:
         collections. Hitting that bound returns fewer tiles than `limit`, and
         says so in `last_walk_stats["items_cap_reached"]` - a short answer
         from a truncated walk must not read as an exhausted catalogue.
+
+        With `catalog_index=True` no item document is fetched at all; see
+        `_search_index`.
         """
+        if self.catalog_index:
+            return self._search_index(aoi_wgs84, vintage=vintage, limit=limit)
         tiles: list[SourceTile] = []
         fetched = 0
         truncated = False

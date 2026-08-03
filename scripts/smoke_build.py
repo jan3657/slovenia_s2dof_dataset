@@ -394,12 +394,36 @@ def _wms_reader(module):
 
 
 def _nz_driver(module):
-    d = module._driver()
-    # No nz-imagery item or asset declares proj:epsg, although every
-    # collection href encodes it (.../rgb/2193/collection.json). Without a
-    # declared CRS every LINZ tile stays in EPSG:4326 and pools zero crops.
-    d.tile_epsg = int(module.TILE_CRS.split(":")[1])
-    return d
+    """LINZ's discovery driver, reading the ROOT CATALOGUE rather than walking
+    items.
+
+    `s3://nz-imagery` publishes no STAC API. Walking is what the probe does -
+    it pins two named surveys and reads a handful of real item documents,
+    which is the right check for a probe - but a drawn cell cannot be resolved
+    that way: an item link carries no bbox, so deciding whether ONE 20 km
+    bucket is covered cost 2,105 item GETs (~10.7 min) against ONE of 823
+    collections, and LINZ resolved nothing nationally.
+
+    `catalog_index=True` answers the same question from `catalog.json` plus
+    one GET per collection surviving the href gate - 16 requests for the whole
+    run, measured live 2026-08-03 - and takes per-tile geometry from the
+    Topo50 id itself. See `drivers.discovery.stac_static`'s module header.
+    """
+    from data.aerial.drivers.discovery.stac_static import StacStaticDiscovery
+
+    return StacStaticDiscovery(
+        endpoint=module.ENDPOINT, source_id=module.SOURCE_ID,
+        product_id=module.PRODUCT_ID, asset_key=module.ASSET_KEY,
+        catalog_index=True, collection_leaf="rgb",
+        collection_gsd_min_m=module.COLLECTION_GSD_MIN_M,
+        collection_gsd_max_m=module.COLLECTION_GSD_MAX_M,
+        collection_categories=module.COLLECTION_CATEGORIES,
+        min_tile_scale=module.MIN_TILE_SCALE,
+        # No nz-imagery item or asset declares proj:epsg, although every
+        # collection href encodes it (.../rgb/2193/collection.json). On the
+        # catalogue path this is also the gate that keeps the one EPSG:3793
+        # Chatham Islands survey out of an EPSG:2193 lattice.
+        tile_epsg=int(module.TILE_CRS.split(":")[1]))
 
 
 def _es_tiles(plan: SourcePlan) -> list[SourceTile]:
@@ -1148,18 +1172,22 @@ RESOLUTION_QUERY_LIMITS: dict[str, int] = {
 #: away cells the catalogue can answer for. What proves it is gone is the drop
 #: counter, not this comment: NAIP's `dropped_by_reason` no longer carries
 #: `tile_crs_mismatch` at all.
-UNRESOLVABLE_INDEX_ROUTES: dict[str, tuple[str, str]] = {
-    "nz_linz/nz_imagery": ("index_unavailable", (
-        "measured 2026-08-02: `s3://nz-imagery` publishes no STAC API and no "
-        "spatial index. The root catalog's 823 child links carry no bbox, an "
-        "item link carries no bbox either, and one collection.json holds 2,105 "
-        "of them - so deciding whether ONE bucket is covered costs 2,105 item "
-        "GETs at 0.31 s each, about 10.7 min, against ONE of 823 collections. "
-        "A 1,000-cell NZ pool spans 515 buckets and the whole catalogue is "
-        "1,409,008 objects. There is no query here to batch: the walk is the "
-        "query. The fix is an index LINZ publishes (or one built once and "
-        "cached), not a resolver that pays this per pool.")),
-}
+#: `nz_linz/nz_imagery` was here and is not any more. Its note said the fix
+#: was "an index LINZ publishes, or one built once and cached" - and the index
+#: turned out to be published already, in the root `catalog.json` nobody was
+#: reading: 823 collections as `rel: child` links whose href carries region,
+#: survey years, GSD and CRS, each collection carrying the authoritative bbox
+#: and temporal interval, and each item id carrying its own EPSG:2193 geometry
+#: on the Topo50 grid. Discovery is now 16 GETs for a whole national run
+#: instead of 2,105 per bucket. What proves it is gone is the drop counter,
+#: not this comment: LINZ's `dropped_by_reason` no longer carries
+#: `index_unavailable` at all.
+#:
+#: The dict is deliberately left empty rather than deleted. It is the one
+#: place a route may be switched off, and it is guarded by a test that every
+#: key names a real product and carries a measurement, so an empty table is a
+#: statement that every release-ready route can now answer for its own ground.
+UNRESOLVABLE_INDEX_ROUTES: dict[str, tuple[str, str]] = {}
 
 
 def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,

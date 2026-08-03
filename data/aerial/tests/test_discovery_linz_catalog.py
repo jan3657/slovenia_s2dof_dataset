@@ -130,6 +130,7 @@ CATALOG = {
                "Chatham Islands 0.4m Rural Aerial Photos (2014)"),
         _child("./north-island/north-island_20230220_10m/rgb/2193/collection.json",
                "North Island 10m Satellite Imagery (2023)"),
+        _child("./LICENSE", "not a collection at all"),
     ],
 }
 
@@ -179,7 +180,7 @@ COLLECTIONS = {
         slug="auckland-central_2023_0.06m", region="auckland", gsd=0.06,
         start="2023-01-30T11:00:00Z", end="2023-02-01T12:00:00Z",
         licensor="Auckland Council", category="urban-aerial-photos",
-        items=["AZ31_500_010001"], bbox=(174.6, -37.0, 175.0, -36.7)),
+        items=["AZ31_500_010001"], bbox=(174.0, -37.5, 176.0, -36.0)),
 }
 
 # The bbox of southland's four items, in EPSG:2193, plus a metre of slack.
@@ -316,10 +317,11 @@ def test_a_collection_outside_the_gsd_band_is_dropped_with_a_counted_reason(sess
     d = _driver()
     d.search(_wgs84(CANTERBURY_BOX_2193), limit=50)
     rej = d.last_walk_stats["rejected"]
-    assert rej["gsd_out_of_band"] == 2, rej      # the 0.3 m and the 0.06 m surveys
+    # the 0.3 m and 0.06 m aerial surveys, and the 10 m satellite mosaic
+    assert rej["gsd_out_of_band"] == 3, rej
     assert rej["leaf_not_selected"] == 1         # rgbnir
     assert rej["crs_not_native"] == 1            # the EPSG:3793 Chathams survey
-    assert rej["href_unparsed"] == 1             # the 10 m satellite mosaic
+    assert rej["href_unparsed"] == 1             # ./LICENSE, not a collection
 
 
 def test_a_collection_whose_tiles_cannot_fill_a_crop_cell_is_dropped_counted(monkeypatch):
@@ -411,8 +413,10 @@ def test_a_same_day_collection_carries_day_precision_and_a_season_long_one_does_
         date(2023, 1, 6), date(2024, 4, 13), "range")
     # auckland-central_2023 opens and closes inside 2 days but crosses
     # midnight, so it is still a range - a 2-day claim is not a day claim.
-    auck = d.search((174.7, -36.9, 174.8, -36.8), limit=50)[0]
+    b = tile_bounds("AZ31_500_010001")
+    auck = d.search(_wgs84((b[0] + 1, b[1] + 1, b[2] - 1, b[3] - 1)), limit=50)[0]
     assert auck.acquired_precision == "range"
+    assert auck.tile_id.endswith("/AZ31_500_010001")
 
 
 def test_a_collection_flown_inside_one_day_is_allowed_to_say_so(monkeypatch):
