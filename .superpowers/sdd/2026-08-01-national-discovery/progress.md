@@ -325,8 +325,14 @@ Task 11: minor (deferred): the before/after table predates the GURS fix.
 Task 11: minor (deferred): allocate will bind on REAL tiles for the first time;
   not exercised end to end.
 
-Task 12: complete (2 commits: 4d5045c red, f15ad8b green). Suite 1512 passed,
-  3 skipped, from a 1498+3 baseline; 14 tests added, none touched.
+Task 12: complete (4 commits: 4d5045c red, f15ad8b green, 39c1c9d + c06e03c
+  report). Suite 1512 passed, 3 skipped, from a 1498+3 baseline measured on
+  3397fd5; 14 tests added, none touched.
+  REPRODUCTION CAVEAT: symlinking the gitignored strata/boundary layers in for
+  the live check un-skips 3 layer-gated tests in test_corpus_boundaries (skipif
+  is evaluated at COLLECTION) - more coverage, but the skip count stops matching
+  the baseline's and the two runs are not comparable. The figure above is with
+  the symlinks removed. Anyone re-measuring must do the same.
   NAIP RESOLVED 0/195 (0.0%) -> 190/195 (97.4%), all 190 fetchable, live
   against the Planetary Computer; 5 of 5 crops written for real. The only
   drops are 5 no_covering_item; tile_crs_mismatch is gone from the counter and

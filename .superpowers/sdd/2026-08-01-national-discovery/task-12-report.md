@@ -1,20 +1,40 @@
 # Task 12 — NAIP resolvable: one discovery plan per UTM zone
 
 **Status: DONE.** NAIP went from **0 of 195 cells resolved** to **190 of 195
-(97.4%)**, all 190 fetchable, measured live against the Planetary Computer,
-with five real crops written to disk. The `tile_crs_mismatch` declaration for
-`us_naip/naip_pc` is gone from `UNRESOLVABLE_INDEX_ROUTES` and the drop counter
-no longer records that reason at all.
+(97.4%)**, all 190 fetchable, across **all ten UTM zones**, measured live
+against the Planetary Computer, with eight real crops written to disk. The
+`tile_crs_mismatch` declaration for `us_naip/naip_pc` is gone from
+`UNRESOLVABLE_INDEX_ROUTES` and the drop counter no longer records that reason
+at all.
 
-Branch `design/aerial-source-registry`, on top of `3397fd5`:
+Branch `worktree-agent-a67fca5db6c6e4423`, on top of `design/aerial-source-registry`
+at `3397fd5` (base unchanged):
 
 ```
 4d5045c naip: the failing tests for one discovery plan per UTM zone
 f15ad8b naip: plan one footprint per UTM zone, so 35% of the corpus can resolve
+39c1c9d report: task 12, NAIP from 0% to 97.4% resolved on its own index
+c06e03c report: measure NAIP per zone, not just per product
 ```
 
-Full suite: **1512 passed, 3 skipped** against a baseline of **1498 passed, 3
-skipped**. Fourteen tests added, none weakened, skipped or deleted.
+Full suite: **1512 passed, 3 skipped** against a measured baseline of **1498
+passed, 3 skipped** on `3397fd5`. Fourteen tests added, none weakened, skipped
+or deleted.
+
+One caveat on how to reproduce that number, because it bit this run. The live
+check needs the gitignored strata and boundary layers, and they were symlinked
+in from the main checkout for it. `test_corpus_boundaries` gates three tests on
+`_layers_present()`, and that `skipif` is evaluated at COLLECTION — so a suite
+run started while those symlinks are in place runs the three instead of
+skipping them, and spends real time reading the 23 MB Kreise layer. That is
+strictly more coverage, not less, but the skip count then no longer lines up
+with the baseline's, so the two runs are not comparable. (I did not let such a
+run finish, so there is no measured figure for it here — only the observation
+that the three stop being skipped.)
+
+**The figures above are from runs with the symlinks removed**, i.e. the
+worktree in the state the repo ships in, which is the state the 1498 baseline
+was measured in. The symlinks are gone and `git status` is clean.
 
 ---
 
