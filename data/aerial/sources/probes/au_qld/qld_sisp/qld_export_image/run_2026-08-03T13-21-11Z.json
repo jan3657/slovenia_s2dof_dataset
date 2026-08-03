@@ -1,0 +1,348 @@
+{
+  "checks": [
+    {
+      "detail": "anonymous, no credential. capabilities='Catalog,Mensuration,Image,Metadata', bandCount=3, pixelType=U8, maxImageWidth=7680, maxImageHeight=4100. CKAN license_id='CC-BY-4.0', isopen=True. This service ALSO publishes an OGC WMS 1.3.0 endpoint at /arcgis/services/Basemaps/LatestStateProgram_AllUsers/ImageServer/WMSServer, which answers GetCapabilities 200 anonymously. It is deliberately not registered: a WMS GetMap has no way to carry a mosaic rule, so it would compose the whole mosaic INCLUDING the all-rights-reserved Planet scene. exportImage is the only anonymous route on this service that can express the filter, which is why it is the only one this project may use. That is a route property and is recorded here rather than left as a preference.",
+      "metrics": {
+        "capabilities": "Catalog,Mensuration,Image,Metadata",
+        "ckan_isopen": true,
+        "ckan_license_id": "CC-BY-4.0",
+        "ckan_license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "copyright_text": "Includes material \u00a9 State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development); \u00a9 Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved, 2026.",
+        "max_image_height": 4100,
+        "max_image_width": 7680,
+        "service_pixel_size_x": 0.005031649999999998
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "481 of 483 scenes admitted by `acq_platform = 1 AND lowps <= 1.0`; excluded ['QSat_2017_240cm_Planet_Q3_v2', 'Raine_Island_2019_0411_0p5cm_Island']. Every admitted row is acq_platform 1 at lowps in [0.05, 0.4]. Over Planet-only ground the filtered export is blank and the unfiltered one is not: {'boulia': {'filtered_mean': 0.0, 'filtered_std': 0.0, 'unfiltered_mean': 130.8802286783854, 'unfiltered_std': 33.81843945321207}, 'winton': {'filtered_mean': 0.0, 'filtered_std': 0.0, 'unfiltered_mean': 135.2914276123047, 'unfiltered_std': 40.01456205880941}}. This mosaic carries TWO rights regimes. The service's own copyrightText, read live: \"Includes material (c) State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development); (c) Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved, 2026.\" The CKAN record licenses the SERVICE as CC-BY-4.0, isopen true (ev_au_qld_ccby_01). Both are true at once and a pixel response distinguishes neither, so every request this route issues carries the mosaic rule `acq_platform = 1 AND lowps <= 1.0` and every returned catalogue row is re-checked against the same two numbers. See data/aerial/drivers/arcgis_mosaic.py.",
+      "metrics": {
+        "excluded_names": [
+          "QSat_2017_240cm_Planet_Q3_v2",
+          "Raine_Island_2019_0411_0p5cm_Island"
+        ],
+        "lowps_admitted": [
+          0.05,
+          0.4
+        ],
+        "pixel_proof": {
+          "boulia": {
+            "filtered_mean": 0.0,
+            "filtered_std": 0.0,
+            "unfiltered_mean": 130.8802286783854,
+            "unfiltered_std": 33.81843945321207
+          },
+          "winton": {
+            "filtered_mean": 0.0,
+            "filtered_std": 0.0,
+            "unfiltered_mean": 135.2914276123047,
+            "unfiltered_std": 40.01456205880941
+          }
+        },
+        "planet_names": [
+          "QSat_2017_240cm_Planet_Q3_v2"
+        ],
+        "platforms_admitted": [
+          1
+        ],
+        "scenes_admitted": 481,
+        "scenes_excluded": 2,
+        "scenes_total": 483,
+        "where": "acq_platform = 1 AND lowps <= 1.0"
+      },
+      "name": "licence_filter",
+      "status": "pass"
+    },
+    {
+      "detail": "ImageServer Catalog /query answered for every AOI. Sample tile Brisbane_LGA_2022_10cm_SISP__z56 in EPSG:7856 at 0.1 m, captured 2022-07-24..2022-09-12 (day). The service-level pixelSizeX is 0.00503165 m, which is below any plausible product GSD and is what an automated survey flagged this record on. It is explained, not ignored: it is the cell size of the ONE drone capture in the mosaic (acq_platform 3), which the open-aerial filter excludes. The product's real range is `lowps` across the scenes the filter admits - measured 0.05 m to 0.4 m over the whole catalogue - and that is what native_gsd_m declares.",
+      "metrics": {
+        "crs_seen": [
+          "EPSG:7855",
+          "EPSG:7856"
+        ],
+        "http_requests": 4,
+        "per_aoi_counts": {
+          "brisbane_cbd": 2,
+          "cairns": 2,
+          "gold_coast": 1,
+          "townsville": 2
+        },
+        "sample_crs": "EPSG:7856",
+        "sample_gsd_m": 0.1,
+        "sample_tile_id": "Brisbane_LGA_2022_10cm_SISP__z56"
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "brisbane_cbd: ",
+      "metrics": {
+        "aoi": "brisbane_cbd",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1280,
+          1280,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "brisbane_cbd: [38.168765492552154, 37.004333180281655, 35.68271417386004]",
+      "metrics": {
+        "aoi": "brisbane_cbd",
+        "band_std": [
+          38.168765492552154,
+          37.004333180281655,
+          35.68271417386004
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "brisbane_cbd: 78.51308939615886",
+      "metrics": {
+        "aoi": "brisbane_cbd",
+        "dark_fraction": 1.4851888020833334e-05,
+        "mean": 78.51308939615886,
+        "saturated_fraction": 0.0,
+        "std": 37.78730801939461
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "brisbane_cbd: ",
+      "metrics": {
+        "aoi": "brisbane_cbd",
+        "max_corner_delta_m": 3.9173755794763565e-07,
+        "response_crs": "EPSG:7856"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "cairns: ",
+      "metrics": {
+        "aoi": "cairns",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1280,
+          1280,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "cairns: [18.276746635201476, 15.025978130404, 16.098078406071505]",
+      "metrics": {
+        "aoi": "cairns",
+        "band_std": [
+          18.276746635201476,
+          15.025978130404,
+          16.098078406071505
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "cairns: 121.81139811197917",
+      "metrics": {
+        "aoi": "cairns",
+        "dark_fraction": 1.89208984375e-05,
+        "mean": 121.81139811197917,
+        "saturated_fraction": 0.0,
+        "std": 22.27625865884232
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "cairns: ",
+      "metrics": {
+        "aoi": "cairns",
+        "max_corner_delta_m": 3.9674341678619385e-07,
+        "response_crs": "EPSG:7855"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "gold_coast: ",
+      "metrics": {
+        "aoi": "gold_coast",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1280,
+          1280,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "gold_coast: [53.550706921956426, 52.25709382170205, 53.89519644617341]",
+      "metrics": {
+        "aoi": "gold_coast",
+        "band_std": [
+          53.550706921956426,
+          52.25709382170205,
+          53.89519644617341
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "gold_coast: 105.95363159179688",
+      "metrics": {
+        "aoi": "gold_coast",
+        "dark_fraction": 4.8828125e-06,
+        "mean": 105.95363159179688,
+        "saturated_fraction": 0.00017659505208333335,
+        "std": 53.66660763093423
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "gold_coast: ",
+      "metrics": {
+        "aoi": "gold_coast",
+        "max_corner_delta_m": 4.945322871208191e-07,
+        "response_crs": "EPSG:7856"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "townsville: ",
+      "metrics": {
+        "aoi": "townsville",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1280,
+          1280,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "townsville: [24.877401555835068, 22.388233592320276, 19.63642310067248]",
+      "metrics": {
+        "aoi": "townsville",
+        "band_std": [
+          24.877401555835068,
+          22.388233592320276,
+          19.63642310067248
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "townsville: 119.86306518554687",
+      "metrics": {
+        "aoi": "townsville",
+        "dark_fraction": 7.32421875e-06,
+        "mean": 119.86306518554687,
+        "saturated_fraction": 0.0,
+        "std": 31.453886105977247
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "townsville: ",
+      "metrics": {
+        "aoi": "townsville",
+        "max_corner_delta_m": 4.7497451305389404e-07,
+        "response_crs": "EPSG:7855"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "one filtered 512x512 exportImage over brisbane_cbd: 786432 decoded bytes in 0.852 s over 0.262144 km^2 of ground - one probe window, not a bulk ingest rate.",
+      "metrics": {
+        "aoi": "brisbane_cbd",
+        "bytes": 786432,
+        "km2_per_hour": 1107.2809855293444,
+        "mb_per_s": 0.9227341546077871,
+        "seconds": 0.8522844809340313
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "7b2737ceae3f4f526ad937c852c46122aab17230b93e607b968aae74dbcd3446"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "Per-scene capture window comes from the catalogue's own capturestart/captureend, epoch milliseconds read as UTC. This is the southern block's only day-precision product.",
+      "metrics": {
+        "precision": "day"
+      },
+      "name": "metadata_completeness",
+      "status": "pass"
+    },
+    {
+      "detail": "This mosaic carries TWO rights regimes. The service's own copyrightText, read live: \"Includes material (c) State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development); (c) Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved, 2026.\" The CKAN record licenses the SERVICE as CC-BY-4.0, isopen true (ev_au_qld_ccby_01). Both are true at once and a pixel response distinguishes neither, so every request this route issues carries the mosaic rule `acq_platform = 1 AND lowps <= 1.0` and every returned catalogue row is re-checked against the same two numbers. See data/aerial/drivers/arcgis_mosaic.py.",
+      "metrics": {
+        "where": "acq_platform = 1 AND lowps <= 1.0"
+      },
+      "name": "mixed_rights_note",
+      "status": "skip"
+    },
+    {
+      "detail": "This service ALSO publishes an OGC WMS 1.3.0 endpoint at /arcgis/services/Basemaps/LatestStateProgram_AllUsers/ImageServer/WMSServer, which answers GetCapabilities 200 anonymously. It is deliberately not registered: a WMS GetMap has no way to carry a mosaic rule, so it would compose the whole mosaic INCLUDING the all-rights-reserved Planet scene. exportImage is the only anonymous route on this service that can express the filter, which is why it is the only one this project may use. That is a route property and is recorded here rather than left as a preference.",
+      "metrics": {},
+      "name": "wms_refused_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The service-level pixelSizeX is 0.00503165 m, which is below any plausible product GSD and is what an automated survey flagged this record on. It is explained, not ignored: it is the cell size of the ONE drone capture in the mosaic (acq_platform 3), which the open-aerial filter excludes. The product's real range is `lowps` across the scenes the filter admits - measured 0.05 m to 0.4 m over the whole catalogue - and that is what native_gsd_m declares.",
+      "metrics": {
+        "native_gsd_m": [
+          0.05,
+          0.4
+        ]
+      },
+      "name": "gsd_flag_note",
+      "status": "skip"
+    },
+    {
+      "detail": "delivered_gsd_m is pinned to 0.4 m, the COARSEST admitted native, for the same reason es_pnoa pins 0.5: a crop must not advertise a sharpness some of its ground does not have. A 1024 m crop is then 2560 px, inside the asymmetric per-axis ceiling the service publishes (maxImageWidth 7680, maxImageHeight 4100); the route declares the smaller of the two so nothing above it can ever be sent unsplit.",
+      "metrics": {
+        "delivered_gsd_m": 0.4,
+        "max_request_px": 4100
+      },
+      "name": "delivered_gsd_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "qld_sisp",
+  "route_id": "qld_export_image",
+  "route_probed": true,
+  "run_id": "run_2026-08-03T13-21-11Z",
+  "source_id": "au_qld",
+  "started_utc": "2026-08-03T13:21:44Z"
+}

@@ -321,6 +321,107 @@ licences:
       redistribute_examples:      {decision: allow, evidence: [ev_nz_linz_ccby_01], reviewed_on: "2026-07-30"}
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
+  au_qld_ccby40:
+    id: au_qld_ccby40
+    instrument: Creative Commons Attribution 4.0 International
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: au_qld_ccby40@2026-08-03
+    source_url: https://creativecommons.org/licenses/by/4.0/
+    text_sha256: 9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411
+    attribution:
+      required: true
+      # The Queensland half of the service's own copyrightText, reproduced
+      # exactly, plus the licence identification CC BY 4.0 section 3(a)(1)(A)
+      # requires. [year] is the scene's own capture year, which this route
+      # HAS per crop - `capturestart` is epoch-ms on the catalogue row - so a
+      # blanket year would be less accurate than what the source supplies.
+      string: "Includes material © State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development) [year], licensed under CC BY 4.0"
+      condition: >
+        The service's full copyrightText also names "© Planet Labs Netherlands
+        B.V. reproduced under licence from Planet and Geoplex, all rights
+        reserved" (ev_au_qld_planet_01). That clause is DROPPED from this
+        attribution string only because the route excludes every Planet scene
+        by mosaic rule - `acq_platform = 1 AND lowps <= 1.0`, applied to both
+        the catalogue query and the exportImage request
+        (data/aerial/drivers/arcgis_mosaic.py). That exclusion is a ROUTE
+        property, not a licence property: any future route on this service
+        that cannot carry the mosaic rule - its OGC WMS sibling, for one -
+        composes the whole mosaic and this attribution would then be false as
+        well as the licence being violated. The openness of the Queensland
+        half is itself conditional and the service states the condition:
+        "Aerial imagery that is three years or older captured under SISP is
+        made available for public use openly by the Department of Natural
+        Resources, Mines and Energy, Queensland." Every admitted scene is 2022
+        or earlier, measured 2026-08-03.
+    rights:
+      # Cites the INSTRUMENT - CC BY 4.0 section 2(a)(1), the clause that
+      # actually grants reproduction, adaptation and commercial use, quoted
+      # from this licence's own archived legal code. NOT the CKAN record: a
+      # license_id field says who APPLIED the licence and grants nothing, and
+      # citing it here would repeat the mistake the de_bkg_dlde_by20 entry
+      # records having made. The CKAN binding is real and necessary and is
+      # cited on the TRANSPORT (ev_au_qld_ccby_01), exactly where BKG's is.
+      train_research:             {decision: allow, evidence: [ev_au_qld_ccby_grant_01], reviewed_on: "2026-08-03"}
+      train_commercial:           {decision: allow, evidence: [ev_au_qld_ccby_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_au_qld_ccby_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_au_qld_ccby_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_examples:      {decision: allow, evidence: [ev_au_qld_ccby_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+  uy_ideuy_lda:
+    id: uy_ideuy_lda
+    # Recorded verbatim under its own name and NEVER upgraded to CC-BY
+    # (design §6.5). It is a bespoke national instrument published by AGESIC,
+    # not a Creative Commons licence, and no compatibility analysis has been
+    # done - so cc_compatible_claim stays null, exactly as it does for
+    # ch_swisstopo_free_geodata and it_iodl20.
+    instrument: Licencia de Datos Abiertos - Uruguay, Versión 0.1
+    spdx: null
+    cc_compatible_claim: null
+    snapshot_id: uy_ideuy_lda@2026-08-03
+    source_url: https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf
+    # sha256 of the EXTRACTED TEXT, which is what LicenceStore hashes. The PDF
+    # as published is 155,676 B, one page, PDF 1.5, sha256
+    # ee78c585910e1222af58f2c1ccb0a21a1492e01b84cecfaf09b03c4059e54497 -
+    # asserted on every run of scripts/fetch_southern_licences.py, so a
+    # re-issued instrument stops the fetch instead of being re-archived
+    # silently.
+    text_sha256: 2f952ad43c95bf99ba70e25178b5b3afa6ddac5f2ba81e8569368deaa2a71219
+    attribution:
+      required: true
+      # The three items the Nota de Origen lists, in the order it lists them
+      # ("el nombre del proveedor", "la referencia a la 'Licencia de Datos
+      # Abiertos - Uruguay'", "la referencia al conjunto de datos que está
+      # siendo utilizado"), plus the mandatory change note.
+      string: "IDEuy - Infraestructura de Datos Espaciales del Uruguay; Licencia de Datos Abiertos – Uruguay; Ortofotografía de cobertura nacional. Modificado: se recortaron ventanas de 1024 m y se remuestrearon a 1 m."
+      condition: >
+        The Nota de Origen makes the change note MANDATORY, not optional:
+        "Los cambios, las ediciones, los nuevos diseños o modificaciones deben
+        ser mencionados en la nota de origen." We cut and area-downsample, so
+        the note is required exactly as it is for de_bkg_dlde_by20's polygons
+        and eu_jrc_ghsl_ccby40's rasters. All three cited items must be
+        present; naming IDEuy alone does not satisfy the instrument.
+    rights:
+      # The instrument's own Autorización clause is the grant and it is
+      # explicit on every axis this project needs: "para uso comercial y no
+      # comercial podrán ser: enajenados, reproducidos, distribuidos,
+      # publicados, traducidos, adaptados, transformados, comunicados o
+      # puestos a disposición del público ... fusionados con datos propios y
+      # de terceros, pudiendo combinarse para formar conjuntos de datos nuevos
+      # e independientes". ev_uy_ideuy_grant_01 quotes exactly that clause from
+      # this licence's own archived text, so it is the GRANT. The binding -
+      # ev_uy_ideuy_lda_01, the CKAN record attaching this instrument to this
+      # dataset - is cited on the TRANSPORT instead, and it is a stronger
+      # binding than it_fvg's catalogue-level chain because the record's own
+      # license_url IS the archived PDF, not a portal page that mentions it.
+      train_research:             {decision: allow, evidence: [ev_uy_ideuy_grant_01], reviewed_on: "2026-08-03"}
+      train_commercial:           {decision: allow, evidence: [ev_uy_ideuy_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_pixels_source: {decision: allow, evidence: [ev_uy_ideuy_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_pixels_crops:  {decision: allow, evidence: [ev_uy_ideuy_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_examples:      {decision: allow, evidence: [ev_uy_ideuy_grant_01], reviewed_on: "2026-08-03"}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
   # ── admin boundary layers (stratification, not imagery) ────────────────────
   # These two licence the polygons that turn a crop centroid into a SUB-NATIONAL
   # administrative region. Without them six of the nine Wave A sources carry no
@@ -1077,6 +1178,204 @@ sources:
               evidence: [ev_nz_linz_ccby_01, ev_nz_licensor_01, ev_linz_webp_01]
             # Measured, not assumed: LINZ builds overviews with lossy WEBP.
             raster: {driver: cog, overview_fidelity: lossy}
+
+  - id: au_qld
+    name: Queensland Spatial Imagery Services Program - Latest State Program basemap
+    block: southern
+    countries: [AU]
+    notes: >
+      ONE MOSAIC, TWO RIGHTS REGIMES, and this is the whole reason the route
+      looks the way it does.
+      The service's own copyrightText: "Includes material © State of Queensland
+      (Department of Natural Resources and Mines, Manufacturing and Regional
+      and Rural Development); © Planet Labs Netherlands B.V. reproduced under
+      licence from Planet and Geoplex, all rights reserved, 2026." The CKAN
+      record licenses the SERVICE as CC-BY-4.0, isopen true. Both are true at
+      once, and nothing in a pixel response tells the two apart.
+      (1) THE FILTER. Grouped over the whole live catalogue 2026-08-03, 483
+      scenes fall into four (acq_platform, product_type) combinations: 425
+      aerial ortho RGB (lowps 0.05-0.4), 56 aerial ortho multispectral
+      (0.1-0.3), one drone capture at 0.005 m, and ONE satellite scene -
+      QSat_2017_240cm_Planet_Q3_v2, lowps 2.389. That one scene IS the Planet
+      material, is the only acq_platform=2 row, and is also the only row
+      coarser than 1.0 m, so `acq_platform = 1 AND lowps <= 1.0` closes the
+      rights trap and the parent §4 GSD trap in one predicate. It is applied
+      to the catalogue query AND to every exportImage mosaicRule, and re-
+      checked per returned row, by data/aerial/drivers/arcgis_mosaic.py.
+      Measured live: over Winton and Boulia, where only the Planet mosaic
+      covers, the unfiltered export returns real imagery (mean 135.29 / 130.88)
+      and the filtered export returns an all-zero raster; over Brisbane CBD the
+      two are byte-identical. The filter costs nothing where SISP flew.
+      (2) WHY exportImage AND NOT THE WMS. This service also publishes an OGC
+      WMS 1.3.0 endpoint that answers 200 anonymously. It is deliberately NOT
+      registered: a GetMap cannot carry a mosaic rule, so it composes the whole
+      mosaic including the all-rights-reserved scene. exportImage is the only
+      anonymous route here that can express the filter, which makes it the only
+      one this project may use.
+      (3) BLANK IS THE SHAPE OF A REFUSAL. Filtered, over ground SISP has not
+      flown, the service answers HTTP 200 with a well-formed GeoTIFF of zeros -
+      the same class of trap as es_pnoa's reversed-axis white raster, dark
+      instead of white. The raster driver refuses a constant response and folds
+      an all-zero pixel into `valid`; a cell over Planet-only ground never
+      resolves in the first place, because the catalogue filter means no scene
+      covers it, and it drops `no_covering_item` and is counted.
+      (4) ONE PLAN PER MGA ZONE. Pixels arrive through exportImage, which
+      renders into whatever imageSR is asked for, so this route's CRS is a
+      choice. Queensland spans MGA zones 54-56; pinning zone 56 would put
+      Cairns seven degrees off its central meridian (~8 m across a 1024 m crop)
+      and pinning EPSG:3857 would misstate every ground distance by
+      1/cos(latitude), 1.13x at Brisbane. The footprint is split per zone
+      instead, EPSG:7854-7856 (GDA2020 / MGA), the same machinery NAIP uses.
+      (5) §7.2 CAP. Queensland is a SINGLE Natural Earth admin-1 unit, so the
+      administrative-region cap holds it to at most 20% of the southern block
+      target however much ground it has. Queensland alone cannot fill the
+      block, and that is by design rather than by shortfall.
+    products:
+      - id: qld_sisp
+        geometry: rendered_mosaic
+        # The range of `lowps` across the 481 scenes the filter admits,
+        # measured 2026-08-03 by groupByFieldsForStatistics over the whole
+        # catalogue: 0.05 m finest, 0.4 m coarsest. The service-level
+        # pixelSizeX of 0.00503165 m is NOT this product's GSD - it is the
+        # single excluded drone capture's cell size, which is exactly the QA
+        # flag the survey record raised and could not explain.
+        native_gsd_m: {min: 0.05, max: 0.4}
+        bands: [R, G, B]
+        bit_depth: 8
+        # exportImage delivers uncompressed TIFF on the wire, but the mosaic
+        # underneath is a stored, re-rendered basemap and neither its codec nor
+        # its quality is declared anywhere this route can read. Recorded as
+        # unknown+lossy rather than guessed - a re-rendered mosaic response is
+        # never lossless. Same reasoning as es_pnoa's pnoa_ma.
+        compression: {codec: unknown, lossy: true}
+        licence: au_qld_ccby40@2026-08-03
+        acquisition:
+          level: asset
+          # `capturestart`/`captureend` are per-scene epoch-milliseconds on the
+          # catalogue row, read as UTC. This is the ONLY southern product with
+          # day precision - LINZ is `range` and swisstopo is `year` - so it is
+          # the only one that can fill parent §8 season-quota cells.
+          precision: day
+          provenance: arcgis_catalog
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0, 0.10 m over the flown LGAs"
+            - "per-scene capture dates at DAY precision, so this is the southern block's only season-quota-capable product"
+            - "mixed-rights mosaic: the all-rights-reserved Planet scene is excluded by a mosaic rule applied on both the catalogue and the export, never by hope"
+            - "rendered mosaic of 0.05-0.4 m sources; delivered pinned to 0.4 m so it never upsamples"
+            - "one admin-1 unit, so design §7.2 caps it at 20% of the block target"
+        access_routes:
+          - id: qld_export_image
+            rendered: true
+            verification: verified_2026-08-03   # measure_au_qld.py
+            # The COARSEST admitted native, for the same reason es_pnoa pins
+            # 0.5: a crop must not advertise a sharpness some of its ground
+            # does not have. 1024 m at 0.4 m is 2560 px, inside the ceiling.
+            delivered_gsd_m: 0.4
+            preference: 1
+            discovery:
+              driver: arcgis_image_catalog
+              endpoint: "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "spatial-img.information.qld.gov.au"
+              # The mixed-rights observation is recorded on the TRANSPORT, not
+              # under rights: a copyrightText naming a third party is a fact
+              # about what the service composes, not the instrument that grants
+              # anything. Same placement as ev_swisstopo_planet_01.
+              evidence: [ev_au_qld_ccby_01, ev_au_qld_planet_01]
+            # max_request_px: the service publishes maxImageWidth 7680 and
+            # maxImageHeight 4100. The cap is ASYMMETRIC, so the smaller is the
+            # only safe per-axis ceiling. A 1024 m crop at 0.4 m is 2560 px and
+            # fits in one request; the ceiling is declared anyway so nothing
+            # above it can ever be sent unsplit.
+            raster: {driver: arcgis_export_image, max_request_px: 4100}
+
+  - id: uy_ideuy
+    name: IDEuy - Infraestructura de Datos Espaciales del Uruguay - Ortofotografía de cobertura nacional
+    block: southern
+    countries: [UY]
+    notes: >
+      The cheapest discovery on the southern shortlist and the block's only
+      non-anglophone morphology: the Pampa grasslands and the Río de la Plata
+      littoral, absent from both New Zealand and Queensland.
+      DISCOVERY is one GET. IDEuy publishes its whole national tiling as a
+      single GeoJSON FeatureCollection - 8,586,739 B, CRS84, 6,597 features
+      measured 2026-08-03 - each feature carrying the sheet footprint and the
+      direct HTTPS URL of every format the sheet is offered in. A bbox query is
+      a local point-in-polygon over a document already on disk.
+      WHY THE 8-BIT ASSET AND NOT THE 16-BIT ONE. The manifest offers
+      RGBI_16bit, RGBI_8bits, RGB_JPG and RGB_JGW. Both RGBI files were opened
+      over /vsicurl on 2026-08-03 and are the same raster twice - EPSG:5383,
+      19014 x 17068, 0.32 m, 4 bands, colorinterp red/green/blue/UNDEFINED,
+      tiled 512, no overviews, no nodata, uncompressed - differing only in
+      dtype. This route registers the 8-bit one because `corpus.fetch` refuses
+      any read whose bit_depth is not 8 and drops the crop under
+      `unsupported_bit_depth`: rescaling 16-bit to 8-bit per crop inside a
+      driver would be dataset-level radiometric harmonisation (parent §5) done
+      silently. So the 16-bit variant is rejected LOUDLY today, which is
+      correct, and which is exactly what would make registering it dishonest -
+      every crop would be dropped. It is recorded here so the choice is a
+      decision rather than an oversight.
+      BAND 4 IS NIR, NOT ALPHA. Checked, because Slovenia's DOF has exactly
+      that trap: colorinterp reports red/green/blue/UNDEFINED, not alpha, and
+      the band carries continuous values rather than {0, 255}. So `bands` is
+      four names, and split_footprint folds nothing away. NIR remains out of V1
+      scope per parent §13; read bands 1-3.
+      NATIVE FRAME. EPSG:5383 (SIRGAS-ROU98 / UTM zone 22S) is the frame the
+      files themselves are written in and the frame crops are cut in, so
+      nothing reprojects at read time. Uruguay fits inside one UTM zone, which
+      is why this product needs no per-zone split.
+      RECORDED HONESTLY: the flight is 2017-2018, nine years old at ingest and
+      the oldest thing admitted to this corpus. The manifest carries no dates
+      at all - the range comes from the catalogue record - so acquisition is
+      `range` and this product cannot fill parent §8 season quota cells.
+    products:
+      - id: ideuy_cn_032
+        geometry: ortho
+        native_gsd_m: {min: 0.32, max: 0.32}
+        bands: [R, G, B, N]
+        bit_depth: 8
+        # Measured with rasterio over /vsicurl on
+        # C17A6_RGBI_8_Remesa_09.tif: the profile carries no `compress` key at
+        # all, i.e. the store is uncompressed. This is the only lossless
+        # multi-band source in the corpus outside NAIP.
+        compression: {codec: none, lossy: false}
+        licence: uy_ideuy_lda@2026-08-03
+        acquisition:
+          level: product
+          precision: range                  # 2017-2018 flight campaign
+          provenance: catalogue_record      # the manifest itself carries no date
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, an open national instrument granting commercial reuse and adaptation"
+            - "native uncompressed 4-band GeoTIFF in native EPSG:5383, range-readable"
+            - "6,597 sheets indexed by ONE 8.6 MB GET - the cheapest discovery of any source in this registry"
+            - "Pampa grassland and Río de la Plata littoral morphology, absent from NZ and AU"
+            - "acquisition is a 2017-2018 range, so season is unknown per design §7.4 and this product cannot fill parent §8 season quota cells"
+            - "the 16-bit RGBI variant of the same photography exists and is deliberately not registered; corpus.fetch rejects it under unsupported_bit_depth rather than rescaling it"
+        access_routes:
+          - id: ideuy_https_cog
+            rendered: false
+            verification: verified_2026-08-03   # measure_uy_ideuy.py
+            delivered_gsd_m: 0.32
+            preference: 1
+            discovery:
+              driver: static_manifest
+              endpoint: "https://catalogodatos.gub.uy/dataset/cd4b81ab-3943-4bc5-8075-bb1fab4bef9c/resource/5b497981-9166-42b1-9947-58e51220f62a/download/grilla_ortoimagen_nacional.geojson"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "visualizador.ide.uy"
+              evidence: [ev_uy_ideuy_lda_01]
+            # The files declare NO overviews at all (measured:
+            # src.overviews(1) == []), so there is nothing to measure and
+            # nothing to optimise; overview_fidelity stays unknown, exactly as
+            # it does for si_dof's native sheets.
+            raster: {driver: cog, overview_fidelity: unknown}
 
 stratification_sources:
   - id: esa_worldcover

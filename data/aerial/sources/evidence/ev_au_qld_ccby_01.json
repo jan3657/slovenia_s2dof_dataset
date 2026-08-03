@@ -1,0 +1,8 @@
+{
+  "archived_path": "data/aerial/sources/evidence/ev_au_qld_ccby_01.txt",
+  "evidence_id": "ev_au_qld_ccby_01",
+  "quote": "\"license_id\": \"CC-BY-4.0\"",
+  "retrieved_on": "2026-08-03",
+  "sha256": "39d73d4d5a12528c6d4531e1944826843b3ba6496ec889b2bd2d156383b1db33",
+  "url": "https://www.data.qld.gov.au/api/3/action/package_show?id=queensland-imagery-latest-state-program-public-basemap-service"
+}

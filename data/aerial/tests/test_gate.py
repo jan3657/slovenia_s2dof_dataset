@@ -280,14 +280,16 @@ def test_real_registry_only_the_verified_and_probed_routes_are_usable(tmp_path):
                     route_probed=True))
 
     got = usable_products(reg, store, DEFAULT_USES)
-    assert sorted((s.id, p.id) for s, p in got) == [("ch_swisstopo", "swissimage_dop10"),
+    assert sorted((s.id, p.id) for s, p in got) == [("au_qld", "qld_sisp"),
+                                                   ("ch_swisstopo", "swissimage_dop10"),
                                                    ("de_niedersachsen", "dop20"),
                                                    ("es_pnoa", "pnoa_ma"),
                                                    ("it_fvg", "trueorto_1720"),
                                                    ("nl_pdok", "ortho25"),
                                                    ("nz_linz", "nz_imagery"),
                                                     ("si_dof", "dof050"),
-                                                    ("us_naip", "naip_pc")]
+                                                    ("us_naip", "naip_pc"),
+                                                    ("uy_ideuy", "ideuy_cn_032")]
 
     # The rule itself, not merely today's enumeration of it.
     pending = [(src, prod, route) for src, prod, route in iter_routes(reg)

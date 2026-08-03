@@ -40,6 +40,7 @@ def test_first_source_set_is_exactly_as_planned(registry):
     that grew by accident - is unchanged."""
     assert {s.id for s in registry.sources} == {
         "at_basemap",
+        "au_qld",
         "ch_swisstopo",
         "de_niedersachsen",
         "es_pnoa",
@@ -47,7 +48,8 @@ def test_first_source_set_is_exactly_as_planned(registry):
         "nl_pdok",
         "nz_linz",
         "si_dof",
-        "us_naip"}
+        "us_naip",
+        "uy_ideuy"}
 
 
 def test_worldcover_is_a_stratification_source_not_an_imagery_source(registry):

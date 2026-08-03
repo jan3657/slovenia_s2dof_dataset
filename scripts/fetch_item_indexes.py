@@ -82,8 +82,9 @@ if str(_REPO_ROOT) not in sys.path:
 
 from data.aerial.drivers.discovery import item_index as ii   # noqa: E402
 from data.aerial.probe import (                              # noqa: E402
-    measure_naip_pc as m_naip, measure_niedersachsen as m_de,
-    measure_swisstopo as m_ch,
+    measure_au_qld as m_au, measure_naip_pc as m_naip,
+    measure_niedersachsen as m_de, measure_swisstopo as m_ch,
+    measure_uy_ideuy as m_uy,
 )
 
 INDEX_DIR = ii.ITEM_INDEX_DIR
@@ -146,6 +147,35 @@ INDEXED_ROUTES: dict[str, IndexSpec] = {
             "is the one route whose index costs MORE requests once than the "
             "queries it removes per run; it repays from the second run and it "
             "removes the wall clock from every run.")),
+    "uy_ideuy/ideuy_cn_032": IndexSpec(
+        product_key="uy_ideuy/ideuy_cn_032", endpoint=m_uy.ENDPOINT,
+        collection=m_uy.ASSET_PROPERTY, vintage=None,
+        measurement=(
+            "The cheapest index in this table by an order of magnitude, and "
+            "the only one whose whole catalogue is a single document: the "
+            "national grid is ONE 8,586,739 B GeoJSON GET holding all 6,597 "
+            "sheets, measured live 2026-08-03. Uruguay is ~176,000 km2, so "
+            "~440 buckets per pass and up to ~1,800 queries per run against a "
+            "manifest that is the same 8.6 MB every time - the driver would "
+            "re-read it per instance, and the cache makes that once, on disk, "
+            "with a lock over it. Indexed because it costs one request, not "
+            "because the query bill is large.")),
+    "au_qld/qld_sisp": IndexSpec(
+        product_key="au_qld/qld_sisp", endpoint=m_au.ENDPOINT,
+        collection="LatestStateProgram_AllUsers", vintage=None,
+        measurement=(
+            "The whole Queensland mosaic is 483 catalogue rows, of which 481 "
+            "pass the open-aerial licence filter, returned in ONE request with "
+            "exceededTransferLimit unset - measured live 2026-08-03. Against "
+            "that: Queensland is ~1.73 M km2, so ~4,300 20 km buckets per pass "
+            "and up to ~17,000 queries per run at ~1.1 s each through this "
+            "proxy. This is the widest ground-to-index ratio of any product "
+            "here and the index is a single page, so it is the clearest case "
+            "in the table. It also matters for a second reason the others do "
+            "not have: every live query is a chance for the licence filter to "
+            "be applied to a catalogue that has changed underneath it, and one "
+            "cached, locked, checksummed answer is one thing to verify rather "
+            "than 17,000.")),
 }
 
 #: Routes with a discovery driver that are deliberately NOT indexed, and the

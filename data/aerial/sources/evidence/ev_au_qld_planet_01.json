@@ -1,0 +1,8 @@
+{
+  "archived_path": "data/aerial/sources/evidence/ev_au_qld_planet_01.txt",
+  "evidence_id": "ev_au_qld_planet_01",
+  "quote": "\u00a9 Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved",
+  "retrieved_on": "2026-08-03",
+  "sha256": "cda5e3abddbf498badb841c243739e4a52ba167d96f1b667dcd3b3f24132253c",
+  "url": "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer?f=json"
+}

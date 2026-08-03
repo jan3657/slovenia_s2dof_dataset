@@ -260,10 +260,11 @@ def build_plans() -> list[SourcePlan]:
     from data.aerial.drivers.discovery.stac import StacDiscovery
     from data.aerial.drivers.discovery.stac_items import StacItemsDiscovery
     from data.aerial.probe import (
-        measure_es_pnoa as m_es, measure_it_fvg as m_it, measure_naip_pc as m_naip,
-        measure_niedersachsen as m_de, measure_nl_pdok as m_nl,
-        measure_nz_linz as m_nz, measure_si_dof_native as m_si,
-        measure_swisstopo as m_ch,
+        measure_au_qld as m_au, measure_es_pnoa as m_es, measure_it_fvg as m_it,
+        measure_naip_pc as m_naip, measure_niedersachsen as m_de,
+        measure_nl_pdok as m_nl, measure_nz_linz as m_nz,
+        measure_si_dof_native as m_si, measure_swisstopo as m_ch,
+        measure_uy_ideuy as m_uy,
     )
 
     return [
@@ -366,6 +367,33 @@ def build_plans() -> list[SourcePlan]:
             notes=("Static STAC catalog: one HTTP request per item and no "
                    "spatial index, so discovery is the dominant cost on this "
                    "route, not the pixels.")),
+        SourcePlan(
+            source_id=m_au.SOURCE_ID, product_id=m_au.PRODUCT_ID,
+            # Four flown Queensland sites across two MGA zones. The §7.2
+            # survey cap is (product x region x year) and Queensland is ONE
+            # Natural Earth admin-1 unit, so spreading the AOIs buys diversity
+            # of ground, not headroom against the cap - au_qld is capped at
+            # 20% of the southern block whatever it discovers.
+            aois={n: _box(lon, lat, 0.004) for n, (lat, lon) in m_au.AOIS.items()},
+            discovery=m_au.discovery_driver, raster=m_au.raster_driver,
+            tiles_per_aoi=6,
+            # NOT a synth_epsg plan even though the route is `rendered`: this
+            # ImageServer publishes a real per-scene footprint table through
+            # its Catalog capability, so a drawn cell resolves to a scene and
+            # ground the programme never flew drops `no_covering_item` instead
+            # of being exported as blank.
+            synth_href=m_au.ENDPOINT,
+            notes=("ArcGIS ImageServer: real per-scene catalogue, pixels via "
+                   "exportImage. Every request carries the open-aerial mosaic "
+                   "rule - this mosaic also holds an all-rights-reserved "
+                   "Planet Labs scene.")),
+        SourcePlan(
+            source_id=m_uy.SOURCE_ID, product_id=m_uy.PRODUCT_ID,
+            aois={n: _box(lon, lat, 0.004) for n, (lat, lon) in m_uy.AOIS.items()},
+            discovery=m_uy.discovery_driver, raster=m_uy.raster_driver,
+            tiles_per_aoi=6,
+            notes=("One 8.6 MB GeoJSON GET indexes all 6,597 national sheets; "
+                   "a bbox query is then a local point-in-polygon.")),
     ]
 
 
@@ -712,6 +740,30 @@ NATIONAL_COVERAGE: dict[str, NationalCoverage] = {
              "and Hawaii are still dropped: they are zones 1-8, three "
              "thousand km of empty draw away from the rest, and the pilot's "
              "US share is CONUS."),
+    "au_qld/qld_sisp": NationalCoverage(
+        # GDA2020 / MGA. Zone z is 7800 + z, so Queensland's ground becomes
+        # EPSG:7854, 7855 and 7856 - one plan each, exactly as NAIP becomes one
+        # plan per NAD83 zone.
+        utm_zone_epsg_base=7800,
+        include_units=frozenset({"Queensland"}),
+        note="Queensland only - one Natural Earth AU admin-1 unit, and design "
+             "§7.2 therefore caps this product at 20% of the southern block "
+             "target however much ground it holds. Without the include the "
+             "product would be discovered over all of Australia, 4.4x its own "
+             "state, and SISP publishes nothing outside it. The zone split is "
+             "not tidiness: pixels arrive through exportImage, which renders "
+             "into whatever imageSR is asked for, so this route's CRS is a "
+             "CHOICE - and pinning zone 56 would put Cairns seven degrees off "
+             "its central meridian (~8 m across a 1024 m crop) while pinning "
+             "EPSG:3857 would misstate every ground distance by 1/cos(lat), "
+             "1.13x at Brisbane."),
+    "uy_ideuy/ideuy_cn_032": NationalCoverage(
+        crs="EPSG:5383",
+        note="All 19 departments. EPSG:5383 (SIRGAS-ROU98 / UTM 22S) is the "
+             "frame the sheets themselves are written in, so nothing "
+             "reprojects at read time; Uruguay fits inside one UTM zone, which "
+             "is why this product needs no per-zone split. No unit is "
+             "excluded - Uruguay has no overseas or antimeridian territory."),
     "nz_linz/nz_imagery": NationalCoverage(
         crs="EPSG:2193",
         exclude_units=frozenset({"Chatham Islands Territory",

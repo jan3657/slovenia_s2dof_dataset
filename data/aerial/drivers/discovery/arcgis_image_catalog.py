@@ -124,6 +124,7 @@ class ArcgisImageCatalogDiscovery:
     def __init__(self, endpoint: str = "", source_id: str = "",
                  product_id: str = "", utm_zone_epsg_base: int | None = None,
                  zones: tuple[int, ...] = (), href: str = "",
+                 collection: str = "",
                  page_size: int = PAGE_SIZE, max_pages: int = MAX_PAGES,
                  timeout: float = 180.0) -> None:
         """`zones` are the MGA/UTM zones the product's ground reaches.
@@ -146,6 +147,10 @@ class ArcgisImageCatalogDiscovery:
                 "for, so a scene's CRS is a choice and somebody has to make it "
                 "the same choice the national plans make.")
         self.endpoint = endpoint.rstrip("/")
+        #: The mosaic this index holds, in the vocabulary `fetch_item_indexes`
+        #: and `item_index.IndexLock` use. An ImageServer serves exactly one
+        #: mosaic, so it defaults to the service name in the endpoint path.
+        self.collection = collection or self.endpoint.rstrip("/").split("/")[-2]
         self.source_id = source_id
         self.product_id = product_id
         self.utm_zone_epsg_base = int(utm_zone_epsg_base)

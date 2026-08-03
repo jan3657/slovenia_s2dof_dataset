@@ -1,0 +1,180 @@
+{
+  "author": "IDE",
+  "author_email": "ideuy@ide.gub.uy",
+  "creator_user_id": "c1ed720a-cdb8-4f9e-8424-dbc53a5fb119",
+  "groups": [
+    {
+      "description": "",
+      "display_name": "Geográficos",
+      "id": "ca616161-97f8-4a12-8370-2fa3fde262a4",
+      "image_display_url": "https://catalogodatos.gub.uy/uploads/group/2019-08-22-233710.601300geograficos.png",
+      "name": "geograficos",
+      "title": "Geográficos"
+    }
+  ],
+  "id": "cd4b81ab-3943-4bc5-8075-bb1fab4bef9c",
+  "isopen": true,
+  "license_id": "odc-uy",
+  "license_title": "Licencia de DAG de Uruguay",
+  "license_url": "https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+  "maintainer": "IDE",
+  "maintainer_email": "ideuy@ide.gub.uy",
+  "metadata_created": "2021-08-11T17:23:07.992649",
+  "metadata_modified": "2026-07-28T16:58:46.058639",
+  "name": "ide-ortoimagen-mdt-de-cobertura-nacional",
+  "notes": "La grilla indica las áreas de cobertura nacional a escala 1:10.000 donde se dispone de manera individual las Ortoimágenes y Modelos Digiltales de Terreno. \r\nImagenes obtenidas a partir del vuelo aerofotogramétrico realizado en el año 2017 y 2018.",
+  "num_resources": 2,
+  "num_tags": 7,
+  "organization": {
+    "approval_status": "approved",
+    "created": "2017-07-25T10:58:50.406537",
+    "description": "Infraestructura de Datos Espaciales",
+    "id": "8364338d-aff3-426b-9e0e-20d6d5340868",
+    "image_url": "2017-07-25-135850.367561logoIde00.png",
+    "is_organization": true,
+    "name": "ide",
+    "state": "active",
+    "title": "IDE",
+    "type": "organization"
+  },
+  "owner_org": "8364338d-aff3-426b-9e0e-20d6d5340868",
+  "private": false,
+  "qa": {
+    "openness_score": 3,
+    "openness_score_reason": "Content of file appeared to be format \"CSV\" which receives openness score: 3.",
+    "updated": "2022-05-31T11:34:26.902879"
+  },
+  "relationships_as_object": [],
+  "relationships_as_subject": [],
+  "resources": [
+    {
+      "cache_last_updated": null,
+      "cache_url": null,
+      "created": "2021-08-11T17:37:23.758794",
+      "datastore_active": false,
+      "datastore_contains_all_records_of_source_file": false,
+      "description": "Los datos contenidos corresponden a la grilla de cobertura nacional con enlaces a fotografías aéreas (ortofotos) de la totalidad del territorio nacional. Cada una de ellas cubre una superficie de aproximadamente 5km x 5km, y se pueden descargar de los enlaces que contiene el archivo. \r\nPuede utilizar la visualización para identificar imágenes correspondientes a una superficie o lugar particular.",
+      "format": "GeoJSON",
+      "hash": "",
+      "id": "5b497981-9166-42b1-9947-58e51220f62a",
+      "last_modified": "2026-07-28T16:57:34.968138",
+      "metadata_modified": "2026-07-28T16:58:46.079708",
+      "mimetype": "application/geo+json",
+      "mimetype_inner": null,
+      "name": "Ortofotos de cobertura nacional",
+      "package_id": "cd4b81ab-3943-4bc5-8075-bb1fab4bef9c",
+      "position": 0,
+      "qa": {
+        "archival_timestamp": "2022-05-31T08:01:51.244844",
+        "created": "2021-11-13T22:05:15.754664",
+        "format": "CSV",
+        "openness_score": 3,
+        "openness_score_reason": "Content of file appeared to be format \"CSV\" which receives openness score: 3.",
+        "resource_timestamp": null,
+        "updated": "2022-05-31T11:34:26.877274"
+      },
+      "resource_type": null,
+      "size": 8586739,
+      "spatial_coverage": "Uruguay",
+      "spatial_ref_system": "EPSG 4326",
+      "state": "active",
+      "temporal_coverage": "2017 - 2018",
+      "update_frequency": "-1",
+      "url": "https://catalogodatos.gub.uy/dataset/cd4b81ab-3943-4bc5-8075-bb1fab4bef9c/resource/5b497981-9166-42b1-9947-58e51220f62a/download/grilla_ortoimagen_nacional.geojson",
+      "url_type": "upload"
+    },
+    {
+      "cache_last_updated": null,
+      "cache_url": null,
+      "created": "2021-08-11T17:46:06.691744",
+      "datastore_active": false,
+      "datastore_contains_all_records_of_source_file": false,
+      "description": "Los datos contenidos corresponden a la grilla de cobertura nacional con enlaces a los Modelos digitales de terreno de la totalidad del territorio nacional. Cada uno cubre una superficie de aproximadamente 5km x 5km, con una resolución espacial (tamaño de pixel) de 2,5 metros. Se pueden descargar de los enlaces que contiene el archivo. \r\nPuede utilizar la visualización para identificar imágenes correspondientes a una superficie o lugar particular.",
+      "format": "GeoJSON",
+      "hash": "",
+      "id": "e33f0906-3b82-4a98-ad83-c9862eb5e86e",
+      "last_modified": "2026-07-28T16:58:46.029779",
+      "metadata_modified": "2026-07-28T16:58:46.079843",
+      "mimetype": "application/geo+json",
+      "mimetype_inner": null,
+      "name": "Modelos digitales de terreno de cobertura nacional",
+      "package_id": "cd4b81ab-3943-4bc5-8075-bb1fab4bef9c",
+      "position": 1,
+      "qa": {
+        "archival_timestamp": "2022-05-31T08:01:52.086893",
+        "created": "2021-11-13T22:05:15.785577",
+        "format": "CSV",
+        "openness_score": 3,
+        "openness_score_reason": "Content of file appeared to be format \"CSV\" which receives openness score: 3.",
+        "resource_timestamp": null,
+        "updated": "2022-05-31T11:34:26.902879"
+      },
+      "resource_type": null,
+      "size": 6930885,
+      "spatial_coverage": "Uruguay",
+      "spatial_ref_system": "EPSG 4326",
+      "state": "active",
+      "temporal_coverage": "2017 - 2018",
+      "update_frequency": "-1",
+      "url": "https://catalogodatos.gub.uy/dataset/cd4b81ab-3943-4bc5-8075-bb1fab4bef9c/resource/e33f0906-3b82-4a98-ad83-c9862eb5e86e/download/grilla_mdt_nacional.geojson",
+      "url_type": "upload"
+    }
+  ],
+  "state": "active",
+  "tags": [
+    {
+      "display_name": "Cuadrícula",
+      "id": "9ca3b68d-9d41-495f-8020-1cb336a6d277",
+      "name": "Cuadrícula",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Cánevas",
+      "id": "b2f41055-9994-4bf6-a5fe-3a4b14deea5e",
+      "name": "Cánevas",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Foto",
+      "id": "50289df7-48a3-40e8-8ca6-a920448e7280",
+      "name": "Foto",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Foto aérea",
+      "id": "ed4b3998-cffd-45c8-982c-d75543955795",
+      "name": "Foto aérea",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Grilla",
+      "id": "6038ad58-3227-4880-ae74-90de63f29022",
+      "name": "Grilla",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Imagen",
+      "id": "5d9feed1-9e1f-4f78-bcdd-d7c4f555e565",
+      "name": "Imagen",
+      "state": "active",
+      "vocabulary_id": null
+    },
+    {
+      "display_name": "Modelo 3D",
+      "id": "25bcbb7a-4fbe-478f-9544-b38c5459314d",
+      "name": "Modelo 3D",
+      "state": "active",
+      "vocabulary_id": null
+    }
+  ],
+  "title": "Ortoimagen y modelo digital del terreno de cobertura nacional",
+  "type": "dataset",
+  "update_frequency": "-1",
+  "url": "https://visualizador.ide.uy/",
+  "version": "1.0"
+}

@@ -58,6 +58,15 @@ NE_UNIT_PROPERTY_BY_COUNTRY: Mapping[str, str] = {
     "NL": "name",     # provincie
     "NZ": "name",     # region
     "SI": "region",   # statistical region (NUTS-3), 12 of them
+    # Added by national discovery Task 18, which promoted the two southern
+    # sources. Both read `name`, verified against v5.1.1 of the layer:
+    "AU": "name",     # state/territory - Queensland is ONE of them, which is
+                      # why design §7.2's 20% administrative-region cap holds
+                      # au_qld to a fifth of the southern block however much
+                      # ground it has.
+    "UY": "name",     # departamento, 19 of them - so Uruguay's own 963 km2 of
+                      # built ground is spread across enough units that the cap
+                      # constrains spread rather than supply.
 }
 
 

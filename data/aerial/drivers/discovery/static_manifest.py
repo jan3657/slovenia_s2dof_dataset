@@ -117,6 +117,12 @@ class StaticManifestDiscovery:
         self.source_id = source_id
         self.product_id = product_id
         self.asset_property = asset_property
+        #: What this index HOLDS, in the vocabulary `fetch_item_indexes` and
+        #: `item_index.IndexLock` use. A manifest has no collections, but it
+        #: does have four assets per feature, and an index built for the 8-bit
+        #: one cannot answer a question about the 16-bit one - which is exactly
+        #: the identity `collection` exists to record.
+        self.collection = asset_property
         self.name_property = name_property or "Nombre"
         self.tile_epsg = int(tile_epsg)
         self.native_gsd_m = float(native_gsd_m)

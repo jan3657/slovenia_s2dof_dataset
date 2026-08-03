@@ -1,0 +1,330 @@
+{
+  "checks": [
+    {
+      "detail": "one GET of the national grid answered every AOI: 6597 features, 1 HTTP request(s) for the whole probe. Sample sheet K29D6 in EPSG:5383 at 0.32 m -> https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif. The flight is 2017-2018 - nine years old at ingest and the oldest thing admitted to this corpus. It is not a historical archive, but it is recorded rather than glossed: the manifest carries no per-sheet dates at all, so acquisition is `range` from the catalogue record and this product cannot fill parent section 8 season quota cells.",
+      "metrics": {
+        "asset_property": "RGBI_8bits",
+        "features": 6597,
+        "http_requests": 1,
+        "per_aoi_counts": {
+          "montevideo": 1,
+          "punta_del_este": 1,
+          "tacuarembo": 2
+        },
+        "sample_href": "https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif",
+        "sample_tile_id": "K29D6"
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "anonymous, no credential; a 4 KiB ranged GET of https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif returned exactly 4096 bytes, so byte-range windowing works and a crop does not cost the whole sheet.",
+      "metrics": {
+        "bytes": 4096,
+        "href": "https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif"
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "colorinterp ['red', 'green', 'blue', 'undefined'], band 4 takes 231 distinct values over 256x256. Band 4 is NIR, not an alpha/coverage channel - measured, because Slovenia's DOF has exactly that trap and it is why split_footprint exists. rasterio reports colorinterp red/green/blue/UNDEFINED (not alpha), no nodata, and the band carries continuous values rather than {0, 255}. So `bands` declares four names and split_footprint folds nothing away. NIR is out of V1 scope per parent section 13; read bands 1-3.",
+      "metrics": {
+        "band4_distinct_values_in_256x256": 231,
+        "band4_max": 255,
+        "band4_min": 16,
+        "colorinterp": [
+          "red",
+          "green",
+          "blue",
+          "undefined"
+        ],
+        "count": 4,
+        "dtypes": [
+          "uint8",
+          "uint8",
+          "uint8",
+          "uint8"
+        ],
+        "nodata": null,
+        "profile": {
+          "blockxsize": 512,
+          "blockysize": 512,
+          "count": 4,
+          "dtype": "uint8",
+          "interleave": "pixel",
+          "tiled": true
+        }
+      },
+      "name": "band_identity",
+      "status": "pass"
+    },
+    {
+      "detail": "RGBI_8bits is 8-bit and RGBI_16bit is 16-bit; every other property is identical. corpus.fetch supports 8-bit only and rejects the rest LOUDLY under `unsupported_bit_depth`, never by truncating. The manifest offers RGBI_16bit, RGBI_8bits, RGB_JPG and RGB_JGW. The two RGBI files are the same raster twice - same CRS, size, GSD, band count, colorinterp, blocking and compression - differing only in dtype. This route reads the 8-bit one because corpus.fetch refuses any read whose bit_depth is not 8 and drops the crop under `unsupported_bit_depth`: rescaling 16-bit to 8-bit per crop inside a driver would be dataset-level radiometric harmonisation (parent section 5) done silently. The 16-bit variant is therefore rejected LOUDLY today, which is correct behaviour and is exactly what would make registering it dishonest - every crop would be dropped. Recorded so the choice is a decision, not an oversight.",
+      "metrics": {
+        "RGBI_16bit": {
+          "bit_depth": 16,
+          "compress": null,
+          "count": 4,
+          "crs": "EPSG:5382",
+          "dtype": "uint16",
+          "height": 16734,
+          "overviews": [],
+          "res": [
+            0.32000000000000023,
+            0.31999999999999335
+          ],
+          "width": 18259
+        },
+        "RGBI_8bits": {
+          "bit_depth": 8,
+          "compress": null,
+          "count": 4,
+          "crs": "EPSG:5382",
+          "dtype": "uint8",
+          "height": 16734,
+          "overviews": [],
+          "res": [
+            0.32000000000000023,
+            0.31999999999999335
+          ],
+          "width": 18259
+        },
+        "supported_bit_depth": 8
+      },
+      "name": "bit_depth_choice",
+      "status": "pass"
+    },
+    {
+      "detail": "montevideo: ",
+      "metrics": {
+        "aoi": "montevideo",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1600,
+          1600,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "montevideo: [64.3447101698702, 52.6286313248533, 48.88862432480624, 44.25428493993915]",
+      "metrics": {
+        "aoi": "montevideo",
+        "band_std": [
+          64.3447101698702,
+          52.6286313248533,
+          48.88862432480624,
+          44.25428493993915
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "montevideo: 92.8715798828125",
+      "metrics": {
+        "aoi": "montevideo",
+        "dark_fraction": 0.0,
+        "mean": 92.8715798828125,
+        "saturated_fraction": 1.357421875e-05,
+        "std": 55.518646282409605
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "montevideo: ",
+      "metrics": {
+        "aoi": "montevideo",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:5382"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "punta_del_este: ",
+      "metrics": {
+        "aoi": "punta_del_este",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1600,
+          1600,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "punta_del_este: [61.27271904139571, 51.04166000206145, 43.86179152486481, 56.21583261373167]",
+      "metrics": {
+        "aoi": "punta_del_este",
+        "band_std": [
+          61.27271904139571,
+          51.04166000206145,
+          43.86179152486481,
+          56.21583261373167
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "punta_del_este: 91.67675263671875",
+      "metrics": {
+        "aoi": "punta_del_este",
+        "dark_fraction": 0.0014109375,
+        "mean": 91.67675263671875,
+        "saturated_fraction": 0.0038375,
+        "std": 55.83668344619904
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "punta_del_este: ",
+      "metrics": {
+        "aoi": "punta_del_este",
+        "max_corner_delta_m": 0.0,
+        "response_crs": "EPSG:5382"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "tacuarembo: ",
+      "metrics": {
+        "aoi": "tacuarembo",
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          1600,
+          1600,
+          4
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "tacuarembo: [31.54336415184566, 26.70731946272451, 20.88142205930368, 31.145086812105884]",
+      "metrics": {
+        "aoi": "tacuarembo",
+        "band_std": [
+          31.54336415184566,
+          26.70731946272451,
+          20.88142205930368,
+          31.145086812105884
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "tacuarembo: 84.5976611328125",
+      "metrics": {
+        "aoi": "tacuarembo",
+        "dark_fraction": 0.0,
+        "mean": 84.5976611328125,
+        "saturated_fraction": 0.00069482421875,
+        "std": 29.436443969885364
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "tacuarembo: ",
+      "metrics": {
+        "aoi": "tacuarembo",
+        "max_corner_delta_m": 9.313225746154785e-10,
+        "response_crs": "EPSG:5382"
+      },
+      "name": "georeferencing",
+      "status": "pass"
+    },
+    {
+      "detail": "single 1 MiB ranged GET of https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif: 1048576 bytes in 4.295 s. km2_per_hour uses ONE probe window's ground area (0.262144 km^2), not a bulk ingest rate.",
+      "metrics": {
+        "bytes": 1048576,
+        "href": "https://visualizador.ide.uy/descargas/datos/CN_Remesa_01/02_Ortoimagenes/02_RGBI_8bits/K29D6_RGBI_8_Remesa_01.tif",
+        "km2_per_hour": 219.7335854863904,
+        "mb_per_s": 0.24414842831821157,
+        "seconds": 4.294830022961833
+      },
+      "name": "throughput",
+      "status": "pass"
+    },
+    {
+      "detail": "first run for this route",
+      "metrics": {
+        "changed_since": null,
+        "current_hash": "e60f47feacb564e5733d7b9f7ddd779db060e43ab57155f2fb7963c4e512adf8"
+      },
+      "name": "reproducibility",
+      "status": "pass"
+    },
+    {
+      "detail": "no asset/tile-level acquisition date and no external date table (parent \u00a76, design \u00a79) The flight is 2017-2018 - nine years old at ingest and the oldest thing admitted to this corpus. It is not a historical archive, but it is recorded rather than glossed: the manifest carries no per-sheet dates at all, so acquisition is `range` from the catalogue record and this product cannot fill parent section 8 season quota cells.",
+      "metrics": {
+        "precision": "range"
+      },
+      "name": "metadata_completeness",
+      "status": "fail"
+    },
+    {
+      "detail": "Band 4 is NIR, not an alpha/coverage channel - measured, because Slovenia's DOF has exactly that trap and it is why split_footprint exists. rasterio reports colorinterp red/green/blue/UNDEFINED (not alpha), no nodata, and the band carries continuous values rather than {0, 255}. So `bands` declares four names and split_footprint folds nothing away. NIR is out of V1 scope per parent section 13; read bands 1-3.",
+      "metrics": {},
+      "name": "band_identity_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The manifest offers RGBI_16bit, RGBI_8bits, RGB_JPG and RGB_JGW. The two RGBI files are the same raster twice - same CRS, size, GSD, band count, colorinterp, blocking and compression - differing only in dtype. This route reads the 8-bit one because corpus.fetch refuses any read whose bit_depth is not 8 and drops the crop under `unsupported_bit_depth`: rescaling 16-bit to 8-bit per crop inside a driver would be dataset-level radiometric harmonisation (parent section 5) done silently. The 16-bit variant is therefore rejected LOUDLY today, which is correct behaviour and is exactly what would make registering it dishonest - every crop would be dropped. Recorded so the choice is a decision, not an oversight.",
+      "metrics": {
+        "asset_property": "RGBI_8bits",
+        "rejected_asset_property": "RGBI_16bit"
+      },
+      "name": "bit_depth_note",
+      "status": "skip"
+    },
+    {
+      "detail": "These files declare NO overviews at all (measured: src.overviews(1) == []), so there is nothing to measure and nothing to optimise; overview_fidelity stays `unknown` and every read is at full resolution, exactly as it is for si_dof's native sheets.",
+      "metrics": {
+        "overviews_by_aoi": {
+          "montevideo": [],
+          "punta_del_este": [],
+          "tacuarembo": []
+        }
+      },
+      "name": "no_overview_note",
+      "status": "skip"
+    },
+    {
+      "detail": "The flight is 2017-2018 - nine years old at ingest and the oldest thing admitted to this corpus. It is not a historical archive, but it is recorded rather than glossed: the manifest carries no per-sheet dates at all, so acquisition is `range` from the catalogue record and this product cannot fill parent section 8 season quota cells.",
+      "metrics": {
+        "campaign_years": [
+          2017,
+          2018
+        ]
+      },
+      "name": "age_note",
+      "status": "skip"
+    },
+    {
+      "detail": "no overviews exist on this route, so there is nothing to compare and nothing to optimise. These files declare NO overviews at all (measured: src.overviews(1) == []), so there is nothing to measure and nothing to optimise; overview_fidelity stays `unknown` and every read is at full resolution, exactly as it is for si_dof's native sheets.",
+      "metrics": {},
+      "name": "overview_fidelity",
+      "status": "skip"
+    }
+  ],
+  "product_id": "ideuy_cn_032",
+  "route_id": "ideuy_https_cog",
+  "route_probed": true,
+  "run_id": "run_2026-08-03T13-24-27Z",
+  "source_id": "uy_ideuy",
+  "started_utc": "2026-08-03T13:27:10Z"
+}

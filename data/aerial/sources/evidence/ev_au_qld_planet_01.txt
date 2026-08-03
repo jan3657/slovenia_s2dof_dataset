@@ -1,0 +1,737 @@
+{
+  "advancedQueryCapabilities": {
+    "supportsDistinct": true,
+    "supportsOrderBy": true,
+    "supportsPagination": true,
+    "supportsStatistics": true,
+    "useStandardizedQueries": true
+  },
+  "allowAnalysis": true,
+  "allowComputeTiePoints": false,
+  "allowCopy": true,
+  "allowRasterFunction": true,
+  "allowedFields": "Name,MinPS,MaxPS,LowPS,HighPS,Tag,GroupName,ProductName,CenterX,CenterY,ZOrder,YEAR,TITLE,CAPTURESTART,CAPTUREEND,METALINK,ACQ_DRIVER,ACQ_DRIVER_NAME,ACQ_PLATFORM,PRODUCT_TYPE,INFO_SEC_CLAS,RES_CLASS,RES_TYPE,RES_VALUE,RES_UNIT",
+  "allowedMosaicMethods": "NorthWest,Center,ByAttribute",
+  "bandCount": 3,
+  "bandNames": [
+    "Band_1",
+    "Band_2",
+    "Band_3"
+  ],
+  "blockHeight": 256,
+  "blockWidth": 2048,
+  "cacheType": "Map",
+  "capabilities": "Catalog,Mensuration,Image,Metadata",
+  "compressionType": "None",
+  "copyrightText": "Includes material © State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development); © Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved, 2026.",
+  "currentVersion": 11.5,
+  "datasetFormat": "AMD",
+  "defaultCompressionQuality": 80,
+  "defaultMosaicMethod": "Northwest",
+  "defaultResamplingMethod": "Bilinear",
+  "description": "This basemap service is designed to provide access to the latest publicly\navailable State Remotely Sensed Image Library collection of aerial imagery\ncapture under the Spatial Imagery Subscription Plan (SISP). Aerial imagery\nthat is three years or older captured under SISP is made available for public\nuse openly by the Department of Natural Resources, Mines and Energy,\nQueensland. Satellite imagery (Planet Q3 2017 mosaic) is visible in areas over\nQueensland where aerial photography is unavailable.Basemap services comprise a\nsingle layer of static imagery optimised for display purposes. This service\nhas a tile cache built down to a scale of 1:564 (Level20). The tile cache can\nbe turned off in client software for viewing at lower scales and printing\npurposes and can be used in dynamic mode to filter and display individual\nproject areas. The projects range from 0.5cm to 240cm resolution. Accuracy is\ndependent on the individual projects. Periodical updates will be made to the\nservice as new projects are captured. Projects are visible at scales 1:50,000,\n1:250,000 and 1:25,000,000.The images comprised in each of the projects are\northorectified which removes the effects of image perspective (tilt) and\nrelief (terrain) effects for the purpose of creating a planimetrically correct\nimage. The resultant orthorectified images have a constant scale wherein\nfeatures are represented in their 'true' positions.This service supports\nprojects captured in both GDA94 and GDA2020 datums. A Seven parameter\nsimilarity transformation has been applied to new projects that have been\ncaptured in GDA2020, this is to ensure that they align and display correctly\nwhen published in the default WGS 1984 Web Mercator (Auxiliary Sphere)\nprojection alongside GDA94 projects.The ISO 19115 standard metadata record for\nthis service and further individual epoch mosaic product metadata information\nis available from the Queensland Spatial Catalogue (QSpatial).If you would\nlike to receive updates for new projects, functionality or planned downtime\nplease subscribe here: http://ems.gs/3qln0iYbIYQ.\n\n",
+  "editFieldsInfo": null,
+  "exportTilesAllowed": true,
+  "extent": {
+    "spatialReference": {
+      "latestWkid": 3857,
+      "wkid": 102100
+    },
+    "xmax": 17116419.9005105,
+    "xmin": 15333392.556974752,
+    "ymax": -1006190.4312100508,
+    "ymin": -3440730.921759101
+  },
+  "fields": [
+    {
+      "alias": "OBJECTID",
+      "domain": null,
+      "name": "objectid",
+      "type": "esriFieldTypeOID"
+    },
+    {
+      "alias": "Name",
+      "domain": null,
+      "length": 200,
+      "name": "name",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "MinPS",
+      "domain": null,
+      "name": "minps",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "MaxPS",
+      "domain": null,
+      "name": "maxps",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "LowPS",
+      "domain": null,
+      "name": "lowps",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "HighPS",
+      "domain": null,
+      "name": "highps",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "Category",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 0,
+            "name": "Unknown"
+          },
+          {
+            "code": 1,
+            "name": "Primary"
+          },
+          {
+            "code": 2,
+            "name": "Overview"
+          },
+          {
+            "code": 3,
+            "name": "Unprocessed Overview"
+          },
+          {
+            "code": 4,
+            "name": "Partial Overview"
+          },
+          {
+            "code": 5,
+            "name": "Inactive"
+          },
+          {
+            "code": 253,
+            "name": "Uploaded"
+          },
+          {
+            "code": 254,
+            "name": "Incomplete"
+          },
+          {
+            "code": 255,
+            "name": "Custom"
+          }
+        ],
+        "description": "Catalog item categories.",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "MosaicCatalogItemCategoryDomain",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "category",
+      "type": "esriFieldTypeInteger"
+    },
+    {
+      "alias": "Tag",
+      "domain": null,
+      "length": 100,
+      "name": "tag",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "GroupName",
+      "domain": null,
+      "length": 100,
+      "name": "groupname",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "ProductName",
+      "domain": null,
+      "length": 100,
+      "name": "productname",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "CenterX",
+      "domain": null,
+      "name": "centerx",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "CenterY",
+      "domain": null,
+      "name": "centery",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "ZOrder",
+      "domain": null,
+      "name": "zorder",
+      "type": "esriFieldTypeInteger"
+    },
+    {
+      "alias": "YEAR",
+      "domain": null,
+      "name": "year",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "TITLE",
+      "domain": null,
+      "length": 100,
+      "name": "title",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "CAPTURE_DATE_START",
+      "domain": null,
+      "length": 8,
+      "name": "capturestart",
+      "type": "esriFieldTypeDate"
+    },
+    {
+      "alias": "CAPTURE_END_DATE",
+      "domain": null,
+      "length": 8,
+      "name": "captureend",
+      "type": "esriFieldTypeDate"
+    },
+    {
+      "alias": "METADATA_LINK",
+      "domain": null,
+      "length": 300,
+      "name": "metalink",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "ACQUISITION_DRIVER",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 1,
+            "name": "Program"
+          },
+          {
+            "code": 2,
+            "name": "Project"
+          },
+          {
+            "code": 3,
+            "name": "Natural Disaster"
+          },
+          {
+            "code": 4,
+            "name": "Event"
+          },
+          {
+            "code": 5,
+            "name": "Incident"
+          },
+          {
+            "code": 6,
+            "name": "Compliance"
+          }
+        ],
+        "description": "Acquisition Driver ",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "ACQ_DRIVER",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "acq_driver",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "ACQUISITION_DRIVER_NAME",
+      "domain": null,
+      "length": 50,
+      "name": "acq_driver_name",
+      "type": "esriFieldTypeString"
+    },
+    {
+      "alias": "ACQ_PLATFORM",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 2,
+            "name": "Satellite"
+          },
+          {
+            "code": 3,
+            "name": "Drone"
+          },
+          {
+            "code": 4,
+            "name": "Terrestrial"
+          },
+          {
+            "code": 5,
+            "name": "Helicopter"
+          },
+          {
+            "code": 1,
+            "name": "Aeroplane"
+          },
+          {
+            "code": 6,
+            "name": "Multiple Platforms"
+          }
+        ],
+        "description": "Acquisition Platform",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "ACQ_PLATFORM",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "acq_platform",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "PRODUCT_TYPE",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 1,
+            "name": "Satellite RGB"
+          },
+          {
+            "code": 2,
+            "name": "Satellite Multispectral"
+          },
+          {
+            "code": 3,
+            "name": "Ortho Aerial Photo RGB"
+          },
+          {
+            "code": 4,
+            "name": "Ortho Aerial Photo Multispectral"
+          },
+          {
+            "code": 5,
+            "name": "Historical Aerial Photo Black and White"
+          },
+          {
+            "code": 6,
+            "name": "Historical Aerial Photo RGB"
+          },
+          {
+            "code": 8,
+            "name": "Digital Elevation Model"
+          },
+          {
+            "code": 9,
+            "name": "Digital Surface Model"
+          },
+          {
+            "code": 7,
+            "name": "Historical Aerial Photo Infrared"
+          },
+          {
+            "code": 11,
+            "name": "3D Point cloud"
+          },
+          {
+            "code": 12,
+            "name": "3D Mesh"
+          },
+          {
+            "code": 14,
+            "name": "SAR"
+          },
+          {
+            "code": 15,
+            "name": "Satellite Composite"
+          },
+          {
+            "code": 16,
+            "name": "Ortho True"
+          },
+          {
+            "code": 17,
+            "name": "Canopy Height Model"
+          },
+          {
+            "code": 18,
+            "name": "3D Vector"
+          },
+          {
+            "code": 19,
+            "name": "Bathymetry"
+          },
+          {
+            "code": 13,
+            "name": "Digital Terrain Model"
+          },
+          {
+            "code": 20,
+            "name": "Hillshade"
+          },
+          {
+            "code": 21,
+            "name": "Difference from Mean Elevation"
+          },
+          {
+            "code": 22,
+            "name": "Slope"
+          },
+          {
+            "code": 23,
+            "name": "Classified Flow Accumulation"
+          },
+          {
+            "code": 24,
+            "name": "Stream and Gully Depth"
+          },
+          {
+            "code": 25,
+            "name": "Building and Settlement"
+          }
+        ],
+        "description": "Type of source data used to produce the end product",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "PRODUCT_TYPE",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "product_type",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "INFORMATION_SECURITY_CLASS",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 1,
+            "name": "Public"
+          },
+          {
+            "code": 2,
+            "name": "Official"
+          },
+          {
+            "code": 3,
+            "name": "Sensitive"
+          },
+          {
+            "code": 4,
+            "name": "Protected"
+          }
+        ],
+        "description": "Information Security Constraints Classificaton Code",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "INFO_SEC_CLAS",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "info_sec_clas",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "RESOLUTION_CLASS",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 1,
+            "name": "High resolution"
+          },
+          {
+            "code": 2,
+            "name": "All other resolutions"
+          }
+        ],
+        "description": "Imagery resolution class in centimeters",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "RES_CLASS",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "res_class",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "RESOLUTION_TYPE",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 2,
+            "name": "Point Density"
+          },
+          {
+            "code": 1,
+            "name": "Ground Surface Distance"
+          },
+          {
+            "code": 3,
+            "name": "Height"
+          },
+          {
+            "code": 4,
+            "name": "Depth"
+          },
+          {
+            "code": 5,
+            "name": "Angle"
+          }
+        ],
+        "description": "Resolution type",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "RES_TYPE",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "res_type",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "RESOLUTION_VALUE",
+      "domain": null,
+      "name": "res_value",
+      "type": "esriFieldTypeDouble"
+    },
+    {
+      "alias": "RES_UNIT",
+      "domain": {
+        "codedValues": [
+          {
+            "code": 1,
+            "name": "mm"
+          },
+          {
+            "code": 2,
+            "name": "cm"
+          },
+          {
+            "code": 3,
+            "name": "m"
+          },
+          {
+            "code": 4,
+            "name": "second"
+          }
+        ],
+        "description": "Resolution unit",
+        "mergePolicy": "esriMPTDefaultValue",
+        "name": "RES_UNIT",
+        "splitPolicy": "esriSPTDefaultValue",
+        "type": "codedValue"
+      },
+      "name": "res_unit",
+      "type": "esriFieldTypeSmallInteger"
+    },
+    {
+      "alias": "Shape",
+      "domain": null,
+      "name": "shape",
+      "type": "esriFieldTypeGeometry"
+    }
+  ],
+  "fullExtent": {
+    "spatialReference": {
+      "latestWkid": 3857,
+      "wkid": 102100
+    },
+    "xmax": 17116419.9005105,
+    "xmin": 15333392.556974752,
+    "ymax": -1006190.4312100508,
+    "ymin": -3440730.921759101
+  },
+  "hasColormap": false,
+  "hasHistograms": false,
+  "hasMultidimensions": false,
+  "hasRasterAttributeTable": false,
+  "initialExtent": {
+    "spatialReference": {
+      "latestWkid": 3857,
+      "wkid": 102100
+    },
+    "xmax": 17116419.9005105,
+    "xmin": 15333392.556974752,
+    "ymax": -1006190.4312100508,
+    "ymin": -3440730.921759101
+  },
+  "inspectionCapabilities": "",
+  "itemAccess": false,
+  "maxDownloadImageCount": 20,
+  "maxDownloadSizeLimit": 2048,
+  "maxExportTilesCount": 100000,
+  "maxImageHeight": 4100,
+  "maxImageWidth": 7680,
+  "maxMosaicImageCount": 20,
+  "maxPixelSize": 9783.93962049996,
+  "maxRecordCount": 1000,
+  "maxScale": 564.248588,
+  "maxValues": [],
+  "meanPixelSize": 0.005031649999999999,
+  "meanValues": [],
+  "mensurationCapabilities": "Basic",
+  "minPixelSize": 0.14929107082380835,
+  "minScale": 36978595.474472,
+  "minValues": [],
+  "mosaicOperator": "First",
+  "name": "Basemaps/LatestStateProgram_AllUsers",
+  "objectIdField": "objectid",
+  "ownershipBasedAccessControlForRasters": null,
+  "pixelSizeX": 0.005031649999999998,
+  "pixelSizeY": 0.00503165,
+  "pixelType": "U8",
+  "rasterFunctionInfos": [
+    {
+      "description": "A No-Op Function.",
+      "help": "",
+      "name": "None"
+    }
+  ],
+  "rasterTypeInfos": [
+    {
+      "description": "Supports all ArcGIS Raster Datasets",
+      "help": "",
+      "name": "Raster Dataset"
+    }
+  ],
+  "resampling": false,
+  "serviceDataType": "esriImageServiceDataTypeRGB",
+  "serviceDescription": "This basemap service is designed to provide access to the latest publicly\navailable State Remotely Sensed Image Library collection of aerial imagery\ncapture under the Spatial Imagery Subscription Plan (SISP). Aerial imagery\nthat is three years or older captured under SISP is made available for public\nuse openly by the Department of Natural Resources, Mines and Energy,\nQueensland. Satellite imagery (Planet Q3 2017 mosaic) is visible in areas over\nQueensland where aerial photography is unavailable.Basemap services comprise a\nsingle layer of static imagery optimised for display purposes. This service\nhas a tile cache built down to a scale of 1:564 (Level20). The tile cache can\nbe turned off in client software for viewing at lower scales and printing\npurposes and can be used in dynamic mode to filter and display individual\nproject areas. The projects range from 0.5cm to 240cm resolution. Accuracy is\ndependent on the individual projects. Periodical updates will be made to the\nservice as new projects are captured. Projects are visible at scales 1:50,000,\n1:250,000 and 1:25,000,000.The images comprised in each of the projects are\northorectified which removes the effects of image perspective (tilt) and\nrelief (terrain) effects for the purpose of creating a planimetrically correct\nimage. The resultant orthorectified images have a constant scale wherein\nfeatures are represented in their 'true' positions.This service supports\nprojects captured in both GDA94 and GDA2020 datums. A Seven parameter\nsimilarity transformation has been applied to new projects that have been\ncaptured in GDA2020, this is to ensure that they align and display correctly\nwhen published in the default WGS 1984 Web Mercator (Auxiliary Sphere)\nprojection alongside GDA94 projects.The ISO 19115 standard metadata record for\nthis service and further individual epoch mosaic product metadata information\nis available from the Queensland Spatial Catalogue (QSpatial).If you would\nlike to receive updates for new projects, functionality or planned downtime\nplease subscribe here: http://ems.gs/3qln0iYbIYQ.\n\n",
+  "serviceItemId": "b259661bc6514d3f93c8f7168dbcada8",
+  "serviceProperties": "<ImageServer><ImageServiceProperties><MosaicMethod>NorthWest</MosaicMethod><MosaicOperator>First</MosaicOperator><SortAscending>true</SortAscending><LockImageID></LockImageID><TileOrderField>ZOrder</TileOrderField><TileOrderBase>0</TileOrderBase><AvgImageSpacingX>600.000000</AvgImageSpacingX><AvgImageSpacingY>300.000000</AvgImageSpacingY><ViewPointX>0.0</ViewPointX><ViewPointY>0.0</ViewPointY><ViewPointDefShiftX>0.0</ViewPointDefShiftX><ViewPointDefShiftY>0.0</ViewPointDefShiftY><CompressionMethod>JPEG</CompressionMethod><CompressionQuality>80</CompressionQuality><CompressionTolerance>0.010000</CompressionTolerance><SamplingMethod>Bilinear</SamplingMethod></ImageServiceProperties></ImageServer>",
+  "serviceSourceType": "esriImageServiceSourceTypeMosaicDataset",
+  "singleFusedMapCache": true,
+  "sortAscending": true,
+  "sortField": "",
+  "sortValue": null,
+  "sortableFields": "",
+  "spatialReference": {
+    "latestWkid": 3857,
+    "wkid": 102100
+  },
+  "stdvValues": [],
+  "storageInfo": {
+    "packetSize": 128,
+    "storageFormat": "esriMapCacheStorageModeCompactV2"
+  },
+  "supportsAdvancedQueries": true,
+  "supportsStatistics": true,
+  "tileInfo": {
+    "cols": 256,
+    "compressionQuality": 75,
+    "dpi": 96,
+    "format": "MIXED",
+    "lods": [
+      {
+        "level": 0,
+        "resolution": 156543.03392800014,
+        "scale": 591657527.591555
+      },
+      {
+        "level": 1,
+        "resolution": 78271.51696399994,
+        "scale": 295828763.795777
+      },
+      {
+        "level": 2,
+        "resolution": 39135.75848200009,
+        "scale": 147914381.897889
+      },
+      {
+        "level": 3,
+        "resolution": 19567.87924099992,
+        "scale": 73957190.948944
+      },
+      {
+        "level": 4,
+        "resolution": 9783.93962049996,
+        "scale": 36978595.474472
+      },
+      {
+        "level": 5,
+        "resolution": 4891.96981024998,
+        "scale": 18489297.737236
+      },
+      {
+        "level": 6,
+        "resolution": 2445.98490512499,
+        "scale": 9244648.868618
+      },
+      {
+        "level": 7,
+        "resolution": 1222.992452562495,
+        "scale": 4622324.434309
+      },
+      {
+        "level": 8,
+        "resolution": 611.4962262813797,
+        "scale": 2311162.217155
+      },
+      {
+        "level": 9,
+        "resolution": 305.74811314055756,
+        "scale": 1155581.108577
+      },
+      {
+        "level": 10,
+        "resolution": 152.87405657041106,
+        "scale": 577790.554289
+      },
+      {
+        "level": 11,
+        "resolution": 76.43702828507324,
+        "scale": 288895.277144
+      },
+      {
+        "level": 12,
+        "resolution": 38.21851414253662,
+        "scale": 144447.638572
+      },
+      {
+        "level": 13,
+        "resolution": 19.10925707126831,
+        "scale": 72223.819286
+      },
+      {
+        "level": 14,
+        "resolution": 9.554628535634155,
+        "scale": 36111.909643
+      },
+      {
+        "level": 15,
+        "resolution": 4.77731426794937,
+        "scale": 18055.954822
+      },
+      {
+        "level": 16,
+        "resolution": 2.388657133974685,
+        "scale": 9027.977411
+      },
+      {
+        "level": 17,
+        "resolution": 1.1943285668550503,
+        "scale": 4513.988705
+      },
+      {
+        "level": 18,
+        "resolution": 0.5971642835598172,
+        "scale": 2256.994353
+      },
+      {
+        "level": 19,
+        "resolution": 0.29858214164761665,
+        "scale": 1128.497176
+      },
+      {
+        "level": 20,
+        "resolution": 0.14929107082380833,
+        "scale": 564.248588
+      }
+    ],
+    "origin": {
+      "x": -20037508.342787,
+      "y": 20037508.342787
+    },
+    "rows": 256,
+    "spatialReference": {
+      "latestWkid": 3857,
+      "wkid": 102100
+    }
+  },
+  "uncompressedSize": 514369740487007205,
+  "useStandardizedQueries": true
+}

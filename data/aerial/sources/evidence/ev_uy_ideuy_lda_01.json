@@ -1,0 +1,8 @@
+{
+  "archived_path": "data/aerial/sources/evidence/ev_uy_ideuy_lda_01.txt",
+  "evidence_id": "ev_uy_ideuy_lda_01",
+  "quote": "\"license_id\": \"odc-uy\"",
+  "retrieved_on": "2026-08-03",
+  "sha256": "49fdf4220f165788daf3ea85cbd6948a42207736cd0a4d7f443179074b014679",
+  "url": "https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-ortoimagen-mdt-de-cobertura-nacional"
+}

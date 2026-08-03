@@ -80,6 +80,25 @@ def test_every_wave_a_country_is_covered_by_one_layer_or_the_other():
     assert countries - set(NE_UNIT_PROPERTY_BY_COUNTRY) == {"DE"}
 
 
+def test_every_registered_country_is_covered_by_one_layer_or_the_other():
+    """The rule the test above encodes, taken from the REGISTRY instead of a
+    hand-kept list.
+
+    `--national` refuses a declared country with no polygons, so a source
+    promoted without its country in one of the two layers fails loudly rather
+    than drawing zero cells - but it fails at run time, on a national pass
+    somebody has already waited for. This catches the same thing at test time.
+    Germany remains the one exception and is named, not excused.
+    """
+    from pathlib import Path
+
+    from data.aerial.sources.loader import load_registry
+
+    registry = load_registry(Path("data/aerial/sources/registry.yaml"))
+    declared = {iso for src in registry.sources for iso in src.countries}
+    assert declared - set(NE_UNIT_PROPERTY_BY_COUNTRY) == {"DE"}
+
+
 # ── dispatch logic, offline ───────────────────────────────────────────────────
 def _synthetic():
     """Two NE-shaped features (one DE, one SI) and one DE Kreis inside the DE
