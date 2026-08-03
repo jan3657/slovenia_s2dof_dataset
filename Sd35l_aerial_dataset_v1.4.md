@@ -149,6 +149,30 @@ Global, open-license only. Shares of final corpus:
 
 Asia: excluded from V1 (no open sub-metre ortho at scale; licensing hygiene over coverage).
 
+> **⚠ Measured 2026-08-03: the southern 15% does not survive Tier 1, and this is
+> a spec decision waiting to be made — not an engineering gap.**
+>
+> The binding unit is built ground at ≥10% built-up surface fraction (GHS-BUILT-S
+> E2020 R2023A, 1 km equal-area). The pilot needs 2,831 km² of it in `southern`;
+> Tier 1 needs **14,156 km²**.
+>
+> | | built km² available | vs Tier 1 need |
+> |---|---:|---:|
+> | NZ LINZ alone (today) | 2,153 | 0.15× |
+> | + Queensland + Uruguay (promotable) | 6,257 | **0.44×** |
+> | + every Australian state, if all were licence-clean | ~16,400 | 1.16× |
+>
+> At **50k the share is reachable** (2.2× with the two promotions). At **250k it
+> is not**: even the optimistic row means sampling 86% of all southern built
+> ground before QC attrition, which no quota system can deliver. The share the
+> open southern-hemisphere imagery actually supports at Tier 1 is **~4%**.
+>
+> Two ways out, both owner decisions: rebalance the block shares for Tier 1, or
+> resolve South Africa's licence — 17,661 km² of built ground that currently has
+> **no licence instrument at all**, which is the single largest open question in
+> the corpus's geography. Full evidence in
+> `.superpowers/sdd/southern-block-sources.md`.
+
 **Neighbour block composition.** The 20% block requires ~52,400 km² of unique ground.
 Croatia (DGU DOF5 is cost-recovery purchase) and Hungary (imagery under 10 years old
 restricted to 12.5 m downloads) are **excluded on licence grounds**. The block is drawn
