@@ -384,3 +384,28 @@ Task 12: minor (deferred): NAIP's absolute query cost at 50k crops is ~29,750
 Task 12: minor (deferred): Alaska and Hawaii are still excluded, but the reason
   changed - it was "5070 is undefined there", it is now "the pilot is CONUS".
   Re-adding them is three more zone plans.
+Task 12: complete (5 commits, merged at 3437518). Suite 1515 passed.
+  NAIP RESOLVED 0/195 (0.0%) -> 190/195 (97.4%), all fetchable, 8 real crops
+  written, ZERO tile_crs_mismatch. The 5 drops are honest no_covering_item.
+  All ten zones resolve (26910-26919, 18-21 cells each, seven at 100%); no zone
+  carries the product and none starved.
+  COST: 971 queries for a 1,000-cell pool vs 964 for the single plan replaced =
+  1.007x for 10x the plans, and the hard ceiling FALLS (25,638 buckets vs
+  32,092). Live: 185 queries / 195 cells.
+  SURVEY CAP KEY UNCHANGED: 16 of 44 states drawn by more than one zone plan
+  (Texas by three), each still ONE admin_region and one survey per year. Pinned
+  by a test on the cap's BEHAVIOUR: two zone plans of Kansas admit
+  floor(0.15*24)==3 BETWEEN them, not 3 each.
+  THE SKEW I WARNED ABOUT DID HAPPEN and was caught before shipping: the first
+  implementation gave EPSG:26914 everything and 26915 nothing, caught by the
+  survey-cap test on its first run. Fixed by visit_order/plan_share - a product
+  split into ten plans is still one product and shares its own quota.
+  CONTROLLER VERIFIED the bit-for-bit claim independently: plan_share returns
+  `remaining` unchanged when plans_left==1, so every single-plan product is
+  provably untouched. Mechanism matches the claim.
+Task 12: minor (deferred): plan_share is shared discover_pool machinery. The
+  INTER-product rule is untouched, so nl_pdok's 74% loss remains; closing it
+  collides with test_the_provider_cap_is_not_applied_to_the_exempt_blocks.
+Task 12: minor (deferred): at 50k, NAIP is ~29,750 cells x 0.97 q/cell - bounded,
+  but watch the first run.
+Task 12: minor (deferred): Alaska/Hawaii still excluded, for a new reason.
