@@ -409,3 +409,34 @@ Task 12: minor (deferred): plan_share is shared discover_pool machinery. The
 Task 12: minor (deferred): at 50k, NAIP is ~29,750 cells x 0.97 q/cell - bounded,
   but watch the first run.
 Task 12: minor (deferred): Alaska/Hawaii still excluded, for a new reason.
+Task 13: complete (commits 68b0b4f..e00f7b5, merged at 61f3314). Suite 1530.
+  THE THREE NATURAL UNITS FILLED FOR THE FIRST TIME: forest 47, agriculture 44,
+  mountain 1 from 102 answered reads, against 0/0/0 in every prior pool.
+  ordered_map_threads beside ordered_map - threads because these workers sit in
+  libcurl, processes because QC/dedup are numpy. 5.4x at 16 workers.
+  Also fixed a tile-seam NotImplementedError (pure geometry, zero network) that
+  was feeding the STALL counter - three consecutive seams would have shed an
+  entire national pass. Real at 2 of 15 probe points.
+  CONTROLLER ERROR, recorded: I briefed --cover-refine as default OFF. It was
+  already ON (set_defaults(cover_refine=True) predates the task). My error.
+
+THE SCALE BLOCKER, and how the controller's first reading of it was WRONG:
+  Task 13 reported "the proxy answers 32 requests then collapses". I tried to
+  verify and could NOT reproduce it: 150 scattered reads from ONE open /vsis3
+  handle ran at 21.3 reads/s with ZERO failures. I nearly concluded the blocker
+  was transient.
+  Then I ran the real thing - --national --stop-after discovery --limit 50000 -
+  and it WEDGED: 38 s CPU, 73 threads, ZERO open sockets, no progress for seven
+  minutes. Killed.
+  So the agent was right and my verification was measuring the wrong thing. The
+  variable is not requests-per-tile, it is the NUMBER OF DISTINCT TILES: 3-degree
+  WorldCover tiles, ~180 for CONUS alone, each a separate /vsis3 open through the
+  proxy. One tile is healthy; hundreds of opens are not.
+  LESSON: a reproduction that does not reproduce the SHAPE of the workload proves
+  nothing. My single-tile test was not the national pass in miniature.
+  -> TASK 14: fetch the needed tiles once, locally, exactly as GHSL already is.
+     One tile is 85,040,674 bytes measured; a few hundred is ~25 GB against a
+     2 TB budget, replacing ~10^5 remote reads.
+NOTE: Task 13 killed the controller's pilot run believing it orphaned. It was
+  mine, launched deliberately. Right instinct, wrong facts - no harm done, but
+  worth recording so it is not read later as a mystery process.
