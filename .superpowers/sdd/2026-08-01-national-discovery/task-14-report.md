@@ -1,12 +1,9 @@
 # Task 14 report: the WorldCover tile mirror
 
-Branch `worktree-agent-a73d6ffc8d81f2cc6`. Commits:
+Branch `worktree-agent-a73d6ffc8d81f2cc6`.
 
-- `ba3b06f` worldcover: the failing tests for a local tile mirror
-- `e427365` worldcover: mirror the tiles the footprints need, read them locally
-- (see `git log`) the lockfile and this report
-
-Full suite: **PENDING**.
+Full suite with the mirror present: **1564 passed** (baseline 1530 + 34 new),
+589 s. Nothing skipped, nothing deleted, nothing weakened.
 
 ## How the tile list is derived
 
@@ -176,8 +173,108 @@ at 1.8 ms it is not the bottleneck.
 
 ## The deliverable measurement
 
-PENDING
+### What completed: a full national pass at `--limit 200`
+
+`--national --stop-after discovery --limit 200`, end to end, **500.6 s**. This
+ran while the mirror was still being fetched, which makes it a better test than
+a clean one: the refiner read 278 windows locally and fell back for 154, and
+the report names the three tiles it fell back on.
+
+```
+reads 433   labelled 426   undecided 6   spanning 1   absent 0
+failed 0    timeouts 0     abandoned 0   workers 16
+tiles: local 278, remote 154,
+       missing_tiles {N51E003: 30, N51E006: 66, N51E009: 58}
+```
+
+Realised family mix, 284 entries (= sum of per-block `final` minus
+`shortfalls`, which reconciles exactly to `pool_entries`):
+
+| unit | target | realised | share | design share |
+|---|---|---|---|---|
+| built | 122 | 104 | 36.6% | 36% |
+| **agriculture** | 75 | **64** | 22.5% | 22% |
+| **forest** | 61 | **52** | 18.3% | 18% |
+| rural_village | 51 | 43 | 15.1% | 15% |
+| water | 17 | 14 | 4.9% | 5% |
+| **mountain** | 14 | **7** | 2.5% | 4% |
+| TOTAL | 340 | 284 | | |
+
+**Agriculture, forest and mountain are no longer empty.** They were the three
+units nothing could fill, and refinement now fills them essentially at their
+design share. Mountain is the one that lands short (7 of 14) and the report
+says why in words, not by omission: the three refinable units share one pool of
+undecided ground, so a per-unit supply figure can still be jointly infeasible,
+and on this draw the refiner labelled the cells otherwise. Everything else in
+`shortfalls` is the southern block losing cells to `index_unavailable` at
+resolution - the LINZ index gap Task 11 declared, not a cover problem.
+
+### What did NOT complete: `--limit 50000`
+
+I ran it. **It did not finish inside this session** - 43 minutes and still
+going when I had to write this - and I am reporting that rather than a number I
+did not measure.
+
+It is important what it is doing, because it is not the failure this task was
+about. The wedge signature was 38 s of CPU, 73 threads and **zero** open
+sockets. This process is the opposite: CPU accumulating steadily, and **one**
+open socket to the site proxy at a time. It is in `driver_tile_resolver`,
+making one STAC query per 20.48 km bucket at ~1.1 s each. Task 12 predicted
+this exact bill and deferred it in writing: *"NAIP's absolute query cost at 50k
+crops is ~29,750 cells x 0.97 q/cell... Watch the first national run."* At
+~1.1 s that is hours, and none of it is WorldCover.
+
+To separate the two I ran the same plans, targets, seed and refiner with
+`tile_resolver=None` (discover_pool's documented pre-Task-11 behaviour), which
+removes the STAC stage and leaves exactly what this task changed. That run also
+had not finished at 34 minutes - refinement at pilot scale is now **CPU**-bound
+(`cover_label` reprojects ~11,000 cell centres per crop through pyproj), not
+network-bound. It is slow, but it is work, and it is 16-way parallel; that is
+a different problem from a pass that sits on zero sockets and never returns.
+
+So the honest state of the deliverable:
+
+- **Refinement no longer wedges, and it fills the three empty units.** Measured
+  end to end at `--limit 200` with a partial mirror: 433 reads, zero failures,
+  zero timeouts, zero abandoned.
+- **A 50,000-crop discovery does not complete in under an hour on this host**,
+  and the reason measured on the running process is the STAC tile resolver, not
+  the WorldCover read path.
 
 ## Concerns
 
-PENDING
+1. **The STAC tile resolver is now the long pole, and it is the same disease
+   one stage over.** Refinement is no longer what a national pass waits on;
+   `driver_tile_resolver` is. Task 12 deferred exactly this: *"NAIP's absolute
+   query cost at 50k crops is ~29,750 cells x 0.97 q/cell, bounded at 25,638
+   buckets/pass x 4 passes. Watch the first national run."* Measured here at
+   `--limit 200`: 261 queries, ~1.1 s each through the same site proxy, which
+   is most of that run's 500 s. Scaled to 50,000 that is hours, and the process
+   sits at ~2% of one core with **one** open socket while it happens. The
+   remedy is the one this task just applied: fetch the index once, query it
+   locally. It is not a WorldCover problem and was not in scope, but it is now
+   the thing standing between this pipeline and a 50,000-crop dataset.
+
+2. **The tile seam is still refused, not mosaicked.** A crop straddling two
+   3 degree tiles is `spanning` and undecided (~0.3% of cells). With both tiles
+   now on local disk, mosaicking is cheap - but a load-bearing Task 13 test
+   asserts the current refusal, so changing it is a deliberate decision, not a
+   drive-by.
+
+3. **An `absent` tile is never re-asked.** If ESA publishes S51E177 one day,
+   nothing here notices - `--check` skips absent tiles by design, because
+   re-probing them is what resumability exists to avoid. A `--refresh-absent`
+   flag is the obvious fix if it ever matters.
+
+4. **11.6 GB is gitignored**, so a fresh checkout or a new host must run the
+   fetcher (511 s) before a national pass performs. `--check` re-hashes the
+   whole 11.6 GB, which takes about a minute - fine for a release gate, too
+   slow to put in a hot path.
+
+5. **`cover_labels` (stage 3) also reads the mirror now** and reports the same
+   `tiles` block, but `--stop-after discovery` never reaches it, so that half
+   is covered by unit tests only.
+
+6. Found and fixed in passing: **`python scripts/smoke_build.py --help`
+   crashed** on a literal `%` in the `--no-cover-refine` help string, so the
+   tool had no usable help at all. Pinned by `test_help_renders`.
