@@ -440,3 +440,94 @@ THE SCALE BLOCKER, and how the controller's first reading of it was WRONG:
 NOTE: Task 13 killed the controller's pilot run believing it orphaned. It was
   mine, launched deliberately. Right instinct, wrong facts - no harm done, but
   worth recording so it is not read later as a mystery process.
+
+### Southern-block source research (complete, report at .superpowers/sdd/southern-block-sources.md)
+
+*** A SPEC-LEVEL FINDING, needs an owner decision eventually ***
+southern CAN reach its 15% share at the 50k pilot (2.21x with two promotions,
+vs 0.76x today) but CANNOT at 250k Tier 1: 0.44x, 6,257 km^2 against 14,156
+needed. Even if EVERY Australian state were licence-clean it is 1.16x - i.e.
+sampling 86% of all built ground before QC attrition. The share the open
+southern imagery actually supports at Tier 1 is ~4%. Only resolving South
+Africa's licence (17,661 km^2, currently NO instrument at all) keeps 15% honest.
+So the 250k plan needs either a licence breakthrough or a share rebalance.
+
+TWO SOURCES CLEAR THE BAR:
+  Queensland SISP (AU) 0.10 m, license_id CC-BY-4.0 read LIVE from data.qld.gov.au,
+    +3,145 km^2 built. TRAP CAUGHT: the mosaic silently mixes
+    "(c) Planet Labs, all rights reserved" satellite AND 2.40 m material. Both
+    closed by ONE clause: acq_platform=1 AND lowps<=1.0. Do not promote without it.
+  IDEuy Uruguay 0.32 m national / 0.10 m urban, 16-bit RGBI, licence fetched and
+    hashed, grants commercial use + redistribution + adaptation with attribution
+    and a change note. +959 km^2. BEST fetch route on the list: a GeoJSON manifest,
+    6,597 features with direct file URLs.
+
+LINZ HAS A DECISIVELY BETTER ROUTE - controller verified independently:
+  ONE GET of https://nz-imagery.s3.ap-southeast-2.amazonaws.com/catalog.json
+  returns 246,971 bytes in 2.1 s and lists ALL 823 collections as rel:child.
+  The href alone carries region, years, GSD and CRS
+  (./auckland/auckland-central_2023_0.06m/rgb/2193/collection.json); each
+  collection.json then carries bbox, temporal interval and the licensor role.
+  So: one GET to enumerate, one per CANDIDATE COLLECTION - never per item.
+  Replaces the measured 2,105 item GETs (~10.7 min) for ONE bucket.
+  Same shape as this project's TTN5 decode: structure already in the identifier.
+  -> TASK 15 dispatched. Cheaper than either promotion and fixes the source we
+     already have.
+  Bonus to check: one collection's temporal interval is a 2-DAY window, so the
+  blanket precision:range on LINZ may be pessimistic and some LINZ ground could
+  enter the section 8 season quotas.
+
+FULL CHAIN PROVEN END TO END (controller, --national --no-cover-refine
+--limit 200): pool 161 entries, 161 FETCHABLE, 160 crops on disk. National
+discovery -> resolution -> fetch works. 15 units short, which is exactly the
+refiner being off.
+
+Task 15: complete (commits 7ad60db..502422e, merged at 1b4f5ad).
+  LINZ 0/300 resolved (declared index_unavailable, never queried; the walk cost
+  2,105 item GETs per bucket) -> 92/300 on TWENTY-SIX GETs total: 1 catalog.json
+  + 25 candidate collections, indexing 24,990 items across 15 surveys and 10
+  regions in 11.8 s. 5 real crops from 5 different surveys. The count is bounded
+  by COLLECTIONS and can never be bounded by items.
+  Load-bearing proof on ordinary NZ ground (taranaki, which the old driver's
+  hardcoded prefixes never named): 8/8 with the catalogue, 0/8 with the walk.
+  DATE PRECISION handled with integrity: genuinely mixed (45 of 284 collections
+  open and close same-day, 163 span over a month), so derived PER COLLECTION and
+  never declared for the product. 4 collections declaring a single instant while
+  their slug says two years were REFUSED. Nothing weakened to gain quota.
+Task 15: minor (deferred): the 0.25 m gate costs LINZ coverage - 208 of 300 cells
+  dropped no_covering_item. Widening to the rural 0.25-1.0 m band is 2.7x the
+  ground and 16 regions, but needs a registry native_gsd_m change AND a per-tile
+  delivered_gsd_m (a fixed 0.25 would be a 4x UPSAMPLE from a 1 m survey).
+  Deliberately not smuggled in.
+Task 15: minor (deferred): no_covering_item does not distinguish a survey gap
+  from a bbox over-select; LINZ publishes capture-area.geojson per collection
+  which would fix it at one extra GET each.
+
+Task 14: complete (12 commits, merged at ed784cc). Suite 1595 passed.
+  *** THE GOAL MEASUREMENT ***  Pilot scale, targets national_targets(50000),
+  74,697 entries:
+    built 36.5% (design 36)   agriculture 23.8% (22)   forest 19.8% (18)
+    rural_village 11.9% (15)  water 6.0% (5)           mountain 2.0% (4)
+  ALL THREE PREVIOUSLY-EMPTY UNITS FILL, agriculture and forest at or above
+  design share. 140,706 refiner reads, 139,619 (99.88%) off local files, 0
+  absent, 4 failed.
+  Mirror: 175 of 176 derived tiles, 11,579,666,716 bytes, 511 s. The 176th
+  (S51E177) is open ocean ESA does not publish - recorded as `absent` with its
+  404 rather than silently dropped. Local window read 1.8 ms vs ~150 ms remote.
+
+CONTROLLER ERROR, owned: Task 14 reported "something outside this session
+  emptied the mirror at 11:06, including the tracked lockfile". That was ME - I
+  `mv`d the 11.6 GB from its worktree into the main checkout to avoid
+  re-downloading, without checking whether a run was still reading them. It
+  clipped that run's tail (164 remote reads, 4 timeouts, 24,834 shed), so the
+  reported mix is a LOWER BOUND and the real figures are at least that good.
+  Lesson: check for readers before moving data out from under a live process.
+  Silver lining the agent noted: storage vanished mid-pass and the run returned
+  a NAMED REPORT instead of wedging - the guards did their job.
+  Tiles verified in the main checkout afterwards: `--check` says 175 on disk,
+  1 not published upstream, grid + size + sha256 all re-verified.
+
+THE LAST BOTTLENECK: driver_tile_resolver, ~1.1 s per STAC query, ~29,750
+  queries at 50k - the bill Task 12 deferred. It is the SAME DISEASE one stage
+  over: fetch the index once instead of querying per cell, exactly as WorldCover
+  and GHSL now do. -> Task 16.
