@@ -217,6 +217,19 @@ def test_a_vintage_the_snapshot_does_not_cover_is_refused_not_answered(tmp_path)
         index.search((9.0, 52.0, 9.01, 52.01), vintage=(2015, 2024))
 
 
+def test_asking_a_dated_index_for_EVERY_year_is_refused_in_words(tmp_path):
+    """`vintage=None` means 'whatever the catalogue has', and a snapshot cut to
+    2021-2024 does not have it. Found by running the real NAIP index: the
+    refusal was right and the message formatting raised a TypeError over it,
+    which would have reached the report as an unrelated crash."""
+    root = _build(tmp_path, [_item("t", bbox4326=(9.0, 52.0, 9.02, 52.02))],
+                  vintage=(2021, 2024))
+    index = ii.open_index("de_niedersachsen/dop20", root=root, now=NOW)
+    with pytest.raises(ii.ItemIndexVintageMismatch) as excinfo:
+        index.search((9.0, 52.0, 9.01, 52.01), vintage=None)
+    assert "every year" in str(excinfo.value)
+
+
 def test_an_index_built_with_no_vintage_answers_any_vintage(tmp_path):
     root = _build(tmp_path, [
         _item("y2019", start=date(2019, 6, 1), end=date(2019, 6, 1),

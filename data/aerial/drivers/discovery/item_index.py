@@ -480,7 +480,8 @@ class LocalItemIndex:
         if not self.lock.covers_vintage(vintage):
             raise ItemIndexVintageMismatch(
                 f"{self.lock.product_key} index was fetched for vintage "
-                f"{self.lock.vintage} and was asked for {tuple(vintage)}; "
+                f"{self.lock.vintage} and was asked for "
+                f"{'every year' if vintage is None else tuple(vintage)}; "
                 f"answering would report the years it never fetched as ground "
                 f"nobody flew. Re-run scripts/fetch_item_indexes.py.")
         self._ensure_loaded()
