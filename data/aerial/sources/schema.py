@@ -13,17 +13,30 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 DISCOVERY_DRIVERS = ("stac", "tile_index", "s3_prefix_listing", "static_manifest",
                      "http_catalogue", "ogc_wms_caps", "ogc_wmts_caps",
-                     "stac_items", "stac_static", "wfs_feature")
+                     "stac_items", "stac_static", "wfs_feature",
+                     "arcgis_image_catalog")
 TRANSPORT_DRIVERS = ("https", "s3")
-RASTER_DRIVERS = ("cog", "geotiff", "mrf", "jpeg2000", "ecw", "wms_getmap", "wmts_tile")
+RASTER_DRIVERS = ("cog", "geotiff", "mrf", "jpeg2000", "ecw", "wms_getmap",
+                  "wmts_tile", "arcgis_export_image")
 AUTH_MODES = ("none", "requester_pays", "sigv4", "token")
 
 # Phase 0 scope (design §11 + plan ambiguity resolution 1).
+#
+# `static_manifest` and `arcgis_image_catalog` were added by national discovery
+# Task 18, which promoted the two southern-hemisphere sources: IDEuy publishes
+# its whole national tiling as one GeoJSON document, and Queensland's SISP
+# basemap publishes its mosaic footprint table through an ImageServer's Catalog
+# capability. `arcgis_export_image` came with the second of them - and it is
+# the ONLY route on that service that can express the open-aerial mosaic
+# filter, which is why its OGC WMS sibling is deliberately not registered (see
+# drivers/raster/arcgis_export_image.py).
 IMPLEMENTED_DRIVERS = {
     "discovery": {"stac", "s3_prefix_listing", "ogc_wms_caps", "ogc_wmts_caps",
-                  "stac_items", "stac_static", "wfs_feature"},
+                  "stac_items", "stac_static", "wfs_feature", "static_manifest",
+                  "arcgis_image_catalog"},
     "transport": {"https", "s3"},
-    "raster": {"cog", "wms_getmap", "wmts_tile", "geotiff"},
+    "raster": {"cog", "wms_getmap", "wmts_tile", "geotiff",
+               "arcgis_export_image"},
 }
 
 RIGHTS = ("train_research", "train_commercial", "redistribute_pixels_source",
@@ -261,7 +274,10 @@ class Transport(_Strict):
 # Raster drivers that consume `max_request_px`. Declaring a ceiling on any
 # other driver is refused rather than ignored: a value that does nothing is
 # indistinguishable from a value that works until a crop is lost to it.
-MAX_REQUEST_PX_DRIVERS = ("wms_getmap",)
+# `arcgis_export_image` consumes it through the same `tile_request_grid` the
+# WMS driver uses; Queensland's ImageServer publishes an ASYMMETRIC ceiling
+# (maxImageWidth 7680, maxImageHeight 4100) and the route pins the smaller.
+MAX_REQUEST_PX_DRIVERS = ("wms_getmap", "arcgis_export_image")
 
 
 class Raster(_Strict):

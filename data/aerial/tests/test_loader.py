@@ -148,11 +148,18 @@ def test_declared_but_unimplemented_driver_is_a_warning_not_an_error(env):
     """Design §4: declaring a pending route must stay schema_valid."""
     tmp_path, lic, ev = env
     d = _registry_dict()
+    # `tile_index` and `mrf` are schema-legal names with no implementation.
+    # This route used to be spelled with `static_manifest`/`geotiff`; both are
+    # implemented now (geotiff since Slovenia's native route, static_manifest
+    # since national discovery Task 18 registered IDEuy), so the pair was
+    # swapped for two that are still declared-only. The property under test is
+    # unchanged and the assertions below are untouched - what changed is only
+    # WHICH unimplemented drivers the fixture route names.
     bulk_route = {
         "id": "bulk", "rendered": False, "verification": "pending", "delivered_gsd_m": 0.5,
-        "discovery": {"driver": "static_manifest", "endpoint": "https://x"},
+        "discovery": {"driver": "tile_index", "endpoint": "https://x"},
         "transport": {"driver": "https", "auth": "token"},
-        "raster": {"driver": "geotiff"},
+        "raster": {"driver": "mrf"},
     }
     d["sources"][0]["products"][0]["access_routes"].append(bulk_route)
     src_id = d["sources"][0]["id"]

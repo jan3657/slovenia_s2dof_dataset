@@ -36,6 +36,11 @@ def get_driver(axis: str, name: str, **kw):
         if name == "geotiff":
             from data.aerial.drivers.raster.geotiff_file import GeoTiffFileRaster
             return GeoTiffFileRaster(**kw)
+        if name == "arcgis_export_image":
+            from data.aerial.drivers.raster.arcgis_export_image import (
+                ArcgisExportImageRaster,
+            )
+            return ArcgisExportImageRaster(**kw)
         from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
         return WmtsTileRaster(**kw)
 
@@ -54,6 +59,16 @@ def get_driver(axis: str, name: str, **kw):
     if name == "s3_prefix_listing":
         from data.aerial.drivers.discovery.s3_prefix import S3PrefixDiscovery
         return S3PrefixDiscovery(**kw)
+    if name == "static_manifest":
+        from data.aerial.drivers.discovery.static_manifest import (
+            StaticManifestDiscovery,
+        )
+        return StaticManifestDiscovery(**kw)
+    if name == "arcgis_image_catalog":
+        from data.aerial.drivers.discovery.arcgis_image_catalog import (
+            ArcgisImageCatalogDiscovery,
+        )
+        return ArcgisImageCatalogDiscovery(**kw)
     from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery
     return OgcCapsDiscovery(kind=name, **kw)
 
