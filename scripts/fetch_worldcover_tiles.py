@@ -103,10 +103,17 @@ EXPECTED_DTYPE = "uint8"
 
 #: How far outside a footprint a crop drawn on it can be read from. Half a
 #: crop, because `footprint_index.candidate_cells` accepts a cell on its CENTRE
-#: falling inside, plus the two-pixel pad `read_cover_window` adds around the
-#: window. Divided by cos(lat) nowhere: the value is a plain degree budget in
-#: both axes, and 0.02 degrees is ~2.2 km, comfortably more than 512 m + 19 m
-#: even at the 60-ish degrees of latitude the corpus reaches.
+#: falling inside, plus the two-pixel pad `read_cover_window` puts around the
+#: window: 512 m + 19 m = 531 m of ground.
+#:
+#: The buffer is applied in DEGREES, isotropically, which is the pessimal axis
+#: in longitude - one degree of longitude is 111.32 km x cos(lat), so the
+#: degree budget a fixed ground distance needs GROWS towards the poles. The
+#: corpus reaches 53.9 N (Niedersachsen) and 52.6 S (New Zealand), where
+#: cos(lat) ~ 0.59 and 531 m costs 0.0081 degrees. 0.02 is that with ~2.5x
+#: margin, and it is cheap to be generous: a tile only enters the list if the
+#: buffered footprint actually reaches it, and a tile within 2 km of ground the
+#: corpus draws on is a tile with land in it anyway.
 TILE_PAD_DEG = 0.02
 
 
@@ -330,6 +337,16 @@ def fetch_tiles(tiles, *, root: Path, version: str = DEFAULT_WORLDCOVER_VERSION,
     root.mkdir(parents=True, exist_ok=True)
     lock_path = (root / LOCKFILE_NAME) if lock_path is None else Path(lock_path)
     locked = {} if locked is None else locked
+    # The lock keys tiles by NAME, not by (name, version), because one mirror
+    # serves one version - `label_cover` turns a key into a path by basename
+    # and would happily read a v100 file for a v200 key. Two versions in one
+    # directory is therefore refused rather than half-supported.
+    held = locked.get("version")
+    if held and held != version and (locked.get("tiles") or locked.get("absent")):
+        raise SystemExit(
+            f"{lock_path} holds WorldCover {held} and this run asks for "
+            f"{version}; one mirror serves one version. Point --version at "
+            f"{held}, or mirror the other version into a different directory.")
 
     out = {"version": version,
            "tiles": dict(locked.get("tiles") or {}),

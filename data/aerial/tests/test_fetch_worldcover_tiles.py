@@ -243,6 +243,17 @@ def test_the_lock_is_written_after_every_tile_so_an_interruption_keeps_progress(
     assert sorted(seen[1].get("tiles", {})) == ["N45E012"]
 
 
+def test_mirroring_a_SECOND_version_into_one_directory_is_refused(tmp_path):
+    """The lock keys tiles by name, and the reader turns a key into a path by
+    basename, so a v100 file sitting beside a v200 lock would be read for a
+    v200 key. One mirror, one version."""
+    lock = fwt.fetch_tiles(("N45E015",), root=tmp_path, version="v200-2021",
+                           locked={}, download=_Recorder())
+    with pytest.raises(SystemExit):
+        fwt.fetch_tiles(("N45E015",), root=tmp_path, version="v100-2020",
+                        locked=lock, download=_Recorder())
+
+
 def test_check_passes_on_a_clean_mirror_and_fails_on_drift(tmp_path):
     lock = fwt.fetch_tiles(("N45E015",), root=tmp_path, version="v200-2021",
                            locked={}, download=_Recorder())
