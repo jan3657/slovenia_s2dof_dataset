@@ -8,7 +8,8 @@ import os
 import time
 from unittest import mock
 
-from data.aerial.corpus.parallel import default_workers, ordered_map
+from data.aerial.corpus.parallel import (
+    default_workers, ordered_map, ordered_map_threads)
 
 
 def _slow_square(n: int) -> int:
@@ -39,6 +40,68 @@ def test_one_worker_runs_inline_and_still_returns_a_tuple():
 
 def test_empty_input_is_allowed():
     assert ordered_map(_identity, [], workers=4) == ()
+
+
+# --- the thread-pool sibling ------------------------------------------------
+#
+# `ordered_map` is processes, for the CPU-bound numpy that QC and dedup do.
+# The WorldCover refinement pass is the opposite shape - every worker sits in
+# libcurl waiting on one 60 kB range request - so it wants threads, and it
+# wants them from here rather than from a fourth private pool.
+
+
+def test_thread_map_output_is_in_input_order_not_completion_order():
+    items = list(range(20))
+    assert ordered_map_threads(_slow_square, items, workers=4) == tuple(
+        n * n for n in items)
+
+
+def test_thread_map_result_equals_the_serial_result():
+    """The determinism the pool path rests on: a parallel refinement must give
+    the same labels, in the same places, as the serial one."""
+    items = list(range(20))
+    assert ordered_map_threads(_slow_square, items, workers=8) == tuple(
+        map(_slow_square, items))
+
+
+def test_thread_map_with_one_worker_runs_inline():
+    """`workers=1` spawns nothing, so a traceback stays readable and the
+    refiner's shedding test can drive it without a pool in the way."""
+    assert ordered_map_threads(_identity, [1, 2, 3], workers=1) == (1, 2, 3)
+
+
+def test_thread_map_allows_a_closure_the_process_pool_could_not_pickle():
+    """The reason this exists at all: the refiner's per-cell function closes
+    over an open `rasterio.Env` and a `read_window` callable, neither of which
+    survives a pickle - so `ordered_map`'s process pool cannot carry it."""
+    captured = []
+
+    def close_over_it(n):
+        captured.append(n)
+        return n * 2
+
+    assert ordered_map_threads(close_over_it, [1, 2, 3], workers=4) == (2, 4, 6)
+    assert sorted(captured) == [1, 2, 3]
+
+
+def test_thread_map_is_empty_safe():
+    assert ordered_map_threads(_identity, [], workers=4) == ()
+
+
+def test_thread_map_propagates_a_worker_exception():
+    """It does NOT swallow failures. The refiner needs to see the exception to
+    decide whether the cell is undecided or the endpoint is dead; a map that
+    quietly returned a default is exactly the silent starvation this project
+    has closed four of."""
+    import pytest
+
+    def boom(n):
+        if n == 2:
+            raise ValueError("no")
+        return n
+
+    with pytest.raises(ValueError):
+        ordered_map_threads(boom, [1, 2, 3], workers=4)
 
 
 def test_default_workers_leaves_headroom_and_is_at_least_one():
