@@ -473,6 +473,48 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
 # PER-HOST limit; `max_in_flight` bounds the total.
 DEFAULT_WORKERS = 8
 
+# The most work items in flight ACROSS ALL HOSTS. `DEFAULT_WORKERS` is
+# politeness to one endpoint; this is a budget for the site proxy every one of
+# them is reached through, and the two are different limits with different
+# evidence behind them. Egress from this cluster's compute nodes goes through
+# one institutional proxy, so "eight independent agencies" share a single pipe
+# whether or not their semaphores know it.
+#
+# Measured over the real national pool - 48 work items across all eight hosts,
+# `workers=8` throughout, only the global width varying
+# (`scripts/measure_fetch_concurrency.py`):
+#
+#     max_in_flight   crops/h   median read   p90 read   timeouts
+#                 8     712.4        12.41 s    17.58 s          0
+#                16     791.0        13.07 s    18.31 s          0
+#                32     575.2        16.93 s    27.70 s          3
+#                64    1053.4        22.69 s    34.98 s          0
+#
+# Sixteen is the last width at which the proxy is FREE: read times are within
+# 5% of the uncontended serial baseline (12.64 s median, `--max-in-flight 1`).
+# Past it every endpoint's reads take longer - si_dof 10.1 -> 25.8 s, it_fvg
+# 50.4 -> 79.8 s, www.ign.es 0.8 -> 9.1 s at 64 - and the first `fetch_timeout`
+# appears at 32. The extra throughput at 64 is bought by making every read
+# wait, which is why it is a knob (`--max-in-flight`) and not the default.
+DEFAULT_MAX_IN_FLIGHT = 16
+
+
+def _in_flight_for(max_in_flight: int | None, *, workers: int,
+                   hosts: int) -> int:
+    """How many work items may run at once, over the whole pool.
+
+    An explicit request is the caller's and is returned unchanged. Left to
+    default, it is the pool's natural width (`workers` per host, every host at
+    once) capped at the measured proxy knee - but NEVER below one host's own
+    `workers`, because the global cap must not silently undo a deliberate
+    per-host choice. Every run narrower than the knee is therefore untouched:
+    this caps only the national shape, which is the one that met it.
+    """
+    if max_in_flight is not None:
+        return max_in_flight
+    workers = max(1, workers)
+    return max(workers, min(workers * max(1, hosts), DEFAULT_MAX_IN_FLIGHT))
+
 # How long a work item may go WITHOUT FINISHING A READ before it is treated as
 # wedged. NOT the time the whole item may take - see `_group_deadline_s`.
 #
@@ -599,8 +641,12 @@ def _cache_bytes_for(max_cache_bytes: int, max_in_flight: int, workers: int) -> 
     `DEFAULT_CACHE_BYTES` was sized for `workers` whole-tile reads (each
     ~100 MB-scale) in flight against ONE host. `workers` is now a per-host
     limit rather than a global one, so a multi-host run can have up to
-    `max_in_flight` groups live at once - `workers x len(hosts)` by default.
-    Left unscaled, a cache sized for the old single-host width would start
+    `max_in_flight` groups live at once (see `_in_flight_for`). Taking the
+    figure the pool ACTUALLY ran at, not the one it might have, is what keeps
+    this in step: the national default is now 16 rather than 64, and a cache
+    widened for 64 groups that only ever runs 16 is 6 GB nobody asked for.
+    Left unscaled the other way, a cache sized for the old single-host width
+    would start
     evicting tiles a still-running group needs as soon as the pool is wider
     than one host's worth of workers, and every eviction is a re-read: an
     extra request to the very host this task exists to protect.
@@ -871,11 +917,15 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     public map servers each get their own `workers`-deep semaphore, so one
     slow or throttled host no longer holds the other seven idle behind a
     single shared cap. `max_in_flight` bounds how many groups run at once
-    across ALL hosts combined (default: `workers` times the number of hosts
-    actually present, i.e. no tighter than letting every host run at its own
-    limit simultaneously). With a single host - every existing caller and
-    test - "N per host" and "N globally" are the same number, so behaviour is
-    unchanged.
+    across ALL hosts combined, and it is a budget for a DIFFERENT thing:
+    egress from this cluster's compute nodes goes through one institutional
+    proxy, so eight independent agencies share one pipe whether or not their
+    semaphores know it. Left to default it is the pool's natural width capped
+    at the measured proxy knee - see `_in_flight_for` and
+    `DEFAULT_MAX_IN_FLIGHT` for the table that fixes it at 16. Never below one
+    host's own `workers`, so with a single host - every existing caller and
+    test - "N per host" and "N globally" are still the same number and
+    behaviour is unchanged.
 
     Dispatch order is round-robin BY HOST, not the group order itself: groups
     are sorted by their tile-set key first (so the `outstanding`/`discard`
@@ -1009,8 +1059,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                for key in sorted(groups)]
 
     hosts = {host_of(group[0]) for _, group in ordered}
-    if max_in_flight is None:
-        max_in_flight = max(1, workers) * max(1, len(hosts))
+    max_in_flight = _in_flight_for(max_in_flight, workers=workers,
+                                   hosts=len(hosts))
     threads = max(1, min(max_in_flight, len(ordered)))
 
     if tile_cache is None:

@@ -361,6 +361,44 @@ def test_default_worker_count_is_the_measured_knee():
     assert DEFAULT_WORKERS == 8
 
 
+def test_the_default_global_width_is_the_measured_proxy_knee():
+    """`workers` is politeness to ONE endpoint; `max_in_flight` is a budget
+    for the site proxy every one of them is reached through, and the two are
+    different limits with different evidence behind them.
+
+    Measured over the real national pool, 48 work items across all eight
+    hosts, `workers=8` throughout, only the global width varying
+    (scripts/measure_fetch_concurrency.py):
+
+        max_in_flight   crops/h   median read   p90 read   timeouts
+                    8     712.4        12.41 s    17.58 s          0
+                   16     791.0        13.07 s    18.31 s          0
+                   32     575.2        16.93 s    27.70 s          3
+                   64    1053.4        22.69 s    34.98 s          0
+
+    Sixteen is the last width at which the proxy is free: read times are
+    within 5% of the uncontended serial baseline (12.64 s median). Past it
+    every endpoint's reads take longer - si_dof 10.1 -> 25.8 s, it_fvg
+    50.4 -> 79.8 s, www.ign.es 0.8 -> 9.1 s at 64 - and the first timeouts
+    appear. The extra throughput at 64 is bought by making every read wait,
+    so it is a knob (`--max-in-flight`) rather than a default.
+    """
+    from data.aerial.corpus.fetch import DEFAULT_MAX_IN_FLIGHT, _in_flight_for
+
+    assert DEFAULT_MAX_IN_FLIGHT == 16
+    # the national shape: eight hosts, eight workers each. 64 before, 16 now.
+    assert _in_flight_for(None, workers=8, hosts=8) == 16
+    # every narrower run is untouched - this only caps the ones over the knee.
+    assert _in_flight_for(None, workers=8, hosts=1) == 8
+    assert _in_flight_for(None, workers=1, hosts=8) == 8
+    assert _in_flight_for(None, workers=2, hosts=3) == 6
+    # a host's own width is never throttled below `workers` by the global cap:
+    # that would silently undo a deliberate per-host choice.
+    assert _in_flight_for(None, workers=32, hosts=1) == 32
+    # and an explicit request is the caller's, cap or no cap.
+    assert _in_flight_for(64, workers=8, hosts=8) == 64
+
+
 def test_fetch_pool_writes_every_crop_and_reports_counts(tmp_path):
     entries = _entries_for(_cell_tifs(tmp_path, 3))
     report = fetch_pool(entries,
