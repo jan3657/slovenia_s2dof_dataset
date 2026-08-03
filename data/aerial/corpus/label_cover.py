@@ -34,9 +34,12 @@ the liveness note by `COVER_READ_TIMEOUT_S` for what happened when one did.
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -178,6 +181,152 @@ def worldcover_keys_for_bbox(lonlat_bbox: tuple[float, float, float, float],
             lon += TILE_DEG
         lat += TILE_DEG
     return tuple(keys)
+
+
+# --- the local tile mirror --------------------------------------------------
+#
+# WHY THERE IS A MIRROR AT ALL (measured, 2026-08-02/03)
+# -----------------------------------------------------
+# A WorldCover window read is healthy per TILE: 150 scattered reads from one
+# open /vsis3 handle ran at 21.3 reads/s with zero failures. What collapses is
+# the number of DISTINCT tiles, because each is its own /vsis3 open through one
+# institutional proxy - CONUS alone spans ~180 of the 3 degree tiles, and a
+# national refinement pass sat at 38 s of CPU with 73 threads and ZERO open
+# sockets before it was killed. One tile is ~85 MB on the wire, so the whole
+# set the release-ready footprints touch is ~15 GB against a 2 TB budget: it is
+# cheaper to hold the tiles than to open them, and holding them turns ~10^5
+# proxied reads into ~10^5 file reads.
+#
+# This is the same answer `scripts/fetch_strata_layers.py` already gives for
+# the two GHSL rasters, which is why stratification is an array lookup.
+WORLDCOVER_TILES_DIR = Path("data/aerial/corpus/worldcover")
+WORLDCOVER_TILES_DIR_ENV = "AERIAL_WORLDCOVER_DIR"
+WORLDCOVER_LOCKFILE_NAME = "SOURCES.lock.json"
+
+
+class WorldCoverTileAbsent(LookupError):
+    """A tile the bucket does not publish, so there is nothing to read.
+
+    WorldCover ships LAND only. A tile list derived from a footprint's
+    geometry necessarily names some tiles that are all ocean, and those 404
+    forever. Distinguished from every other read failure for the same reason
+    the tile-seam refusal is: it says nothing whatever about whether the
+    endpoint is alive, so it must not spend the stall budget that sheds a pass.
+    """
+
+
+def worldcover_tiles_dir() -> Path:
+    """Where `scripts/fetch_worldcover_tiles.py` puts the mirror.
+
+    `AERIAL_WORLDCOVER_DIR` overrides it, so an operator can point a run at a
+    mirror on faster local disk without editing anything.
+    """
+    override = os.environ.get(WORLDCOVER_TILES_DIR_ENV)
+    return Path(override) if override else WORLDCOVER_TILES_DIR
+
+
+def absent_tiles_from_lock(root: Path | str | None = None) -> frozenset[str]:
+    """Tile names the lockfile records as not published upstream.
+
+    Read from the SAME lock the fetcher writes, rather than re-derived here:
+    two independent notions of "this tile does not exist" would drift, and the
+    one that drifts low costs a 404 per cell over open water.
+    """
+    root = worldcover_tiles_dir() if root is None else Path(root)
+    path = root / WORLDCOVER_LOCKFILE_NAME
+    if not path.exists():
+        return frozenset()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A malformed lock must not stop a run: every tile simply falls back to
+        # the remote path, which is exactly the behaviour before the mirror.
+        return frozenset()
+    return frozenset(payload.get("absent") or ())
+
+
+def tile_name_of_key(key: str) -> str:
+    """`N45E015` from a WorldCover object key or filename.
+
+    The key's last underscore-separated fields are `<TILE>_Map.tif`, which is
+    also how the mirror names its files - one convention, so a key becomes a
+    path with no lookup table in between.
+    """
+    return key.rsplit("/", 1)[-1].rsplit("_", 2)[-2]
+
+
+class LocalFirstTileOpener:
+    """Open a WorldCover tile from the mirror, or fall back to the bucket.
+
+    Callable with an object key, so it drops into `read_cover_window`'s
+    `open_dataset` slot unchanged and no unit test reaches the network through
+    it. Three outcomes, all counted:
+
+      * on disk      -> opened as a file. No socket. This is the case the
+                        mirror exists for and should be ~100% of a run.
+      * absent       -> `WorldCoverTileAbsent`, raised BEFORE any byte moves.
+      * anything else-> the remote opener, i.e. exactly the path that worked
+                        before the mirror existed, still bounded by
+                        `read_cover_window`'s wall-clock deadline.
+
+    The fallback is deliberate and so is the counting. A mirror built from the
+    wrong footprints looks, from the outside, precisely like a slow endpoint;
+    `report()["missing_tiles"]` names the tiles it fell back on so that the two
+    can be told apart from the run report alone. This project has closed five
+    silent-starvation bugs and every one of them looked like a clean shortfall.
+
+    Thread-safe: the refinement pass reads on 16 threads, and a counter that
+    lost updates would under-report the one thing this is here to report.
+    """
+
+    def __init__(self, root: Path | str | None = None, *,
+                 remote_opener: Callable[[str], object] | None = None,
+                 absent: Iterable[str] = ()) -> None:
+        self.root = worldcover_tiles_dir() if root is None else Path(root)
+        self._remote = remote_opener
+        self.absent = frozenset(absent)
+        self._lock = threading.Lock()
+        self._local = 0
+        self._remote_reads = 0
+        self._missing: dict[str, int] = {}
+        self._absent_reads: dict[str, int] = {}
+
+    def path_for(self, key: str) -> Path:
+        return self.root / key.rsplit("/", 1)[-1]
+
+    def __call__(self, key: str):
+        path = self.path_for(key)
+        if path.exists():
+            import rasterio
+
+            with self._lock:
+                self._local += 1
+            return rasterio.open(path)
+        tile = tile_name_of_key(key)
+        if tile in self.absent:
+            with self._lock:
+                self._absent_reads[tile] = self._absent_reads.get(tile, 0) + 1
+            raise WorldCoverTileAbsent(
+                f"WorldCover tile {tile} is recorded in "
+                f"{self.root / WORLDCOVER_LOCKFILE_NAME} as not published - it "
+                f"is land-free - so there is no window to read for this cell")
+        with self._lock:
+            self._remote_reads += 1
+            self._missing[tile] = self._missing.get(tile, 0) + 1
+        if self._remote is None:
+            raise WorldCoverTileAbsent(
+                f"WorldCover tile {tile} is not in the mirror at {self.root} "
+                f"and this opener has no remote fallback; run `python "
+                f"scripts/fetch_worldcover_tiles.py`")
+        return self._remote(key)
+
+    def report(self) -> dict:
+        with self._lock:
+            return {"root": str(self.root),
+                    "local": self._local,
+                    "remote": self._remote_reads,
+                    "missing_tiles": dict(sorted(self._missing.items())),
+                    "absent_tiles": dict(sorted(self._absent_reads.items()))}
 
 
 def shannon_entropy_bits(proportions: Mapping[str, float]) -> float:

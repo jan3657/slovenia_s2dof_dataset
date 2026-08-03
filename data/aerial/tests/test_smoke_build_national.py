@@ -1089,6 +1089,7 @@ def _tile_on_disk(root, key: str, code: int = 40, *, n: int = 600):
 
     from data.aerial.corpus.label_cover import WORLDCOVER_DEG_PER_PIXEL
 
+    root.mkdir(parents=True, exist_ok=True)
     path = root / key.rsplit("/", 1)[-1]
     with rasterio.open(path, "w", driver="GTiff", width=n, height=n, count=1,
                        dtype="uint8", crs="EPSG:4326",

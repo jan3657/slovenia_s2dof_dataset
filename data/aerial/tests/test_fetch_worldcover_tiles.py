@@ -85,9 +85,11 @@ def test_the_tile_list_is_the_union_over_footprints_deduplicated_and_sorted():
 
 
 def test_a_footprint_whose_bounds_touch_but_do_not_cover_a_tile_is_not_padded_into_the_world():
-    """The pad is a crop's half-width, not a licence to mirror the globe: a
-    Slovenia-sized footprint must not pull in tiles it has no ground in."""
-    assert len(fwt.tiles_for_footprints([box(13.37, 45.42, 16.52, 46.86)])) == 4
+    """The pad is a crop's half-width, not a licence to mirror the globe: the
+    real Slovenian footprint's bounds take the two tiles the 15 degree seam
+    cuts it into, and nothing else."""
+    assert fwt.tiles_for_footprints([box(13.37, 45.42, 16.52, 46.86)]) == (
+        "N45E012", "N45E015")
 
 
 # --- keys, urls, filenames ---------------------------------------------------
