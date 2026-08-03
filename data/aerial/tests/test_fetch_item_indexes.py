@@ -104,6 +104,30 @@ def test_every_route_with_an_index_is_either_cached_or_deliberately_not():
     assert set(fii.INDEXED_ROUTES) & set(fii.NOT_INDEXED) == set()
 
 
+def test_an_index_is_built_for_exactly_the_vintage_the_harness_asks_for():
+    """The one field that can be right in the lock and wrong for the run. NAIP
+    is drawn with `vintage=(2021, 2024)`; an index fetched for anything
+    narrower would report the years it never fetched as ground nobody flew."""
+    import scripts.smoke_build as sb
+
+    by_key = {p.key: p for p in sb.build_plans()}
+    for key, spec in fii.INDEXED_ROUTES.items():
+        assert spec.vintage == by_key[key].vintage, key
+
+
+def test_an_indexed_route_takes_its_endpoint_from_the_probe_module():
+    """The probe modules are the one place a route's endpoint and collection
+    are written down; a second copy here is a copy that can drift."""
+    import scripts.smoke_build as sb
+
+    by_key = {p.key: p for p in sb.build_plans()}
+    for key, spec in fii.INDEXED_ROUTES.items():
+        driver = by_key[key].discovery()
+        assert spec.endpoint == driver.endpoint, key
+        assert spec.collection in (getattr(driver, "collection", None),
+                                   *(getattr(driver, "collections", None) or ())), key
+
+
 def test_every_route_left_alone_says_in_numbers_why():
     for key, note in fii.NOT_INDEXED.items():
         assert any(ch.isdigit() for ch in note), \

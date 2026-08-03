@@ -145,7 +145,11 @@ def test_the_report_says_which_products_were_answered_from_a_cache(tmp_path):
 def test_a_cached_product_costs_no_http_requests_however_many_buckets(tmp_path):
     """Requirement 1, at the resolver. 200 buckets 20 km apart is 200 queries
     and zero requests; before this task it was 200 requests, ~1.1 s each."""
-    cells = [(1000 + 40 * i, 2000) for i in range(200)]
+    # 20 x 10 buckets, 40 crop cells apart. Spread over one axis only, 200
+    # buckets would run 8,000 km east and leave EPSG:2193's valid domain, where
+    # `transform_bounds` stops returning a usable box - a fact about NZTM, not
+    # about the index.
+    cells = [(1000 + 40 * (i % 20), 2000 + 40 * (i // 20)) for i in range(200)]
     root = _cache(tmp_path, cells)
     harness = sb.SourcePlan(source_id="ch_swisstopo",
                             product_id="swissimage_dop10", aois={},

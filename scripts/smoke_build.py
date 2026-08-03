@@ -79,6 +79,7 @@ import threading
 import time
 import traceback
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Sequence
@@ -1226,8 +1227,11 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
                          bucket_m: float | None = None,
                          query_limit: int = RESOLUTION_QUERY_LIMIT,
                          query_limits: dict | None = None,
-                         unresolvable: dict | None = None):
-    """A `tile_resolver` for `discover_pool`: one index query per region.
+                         unresolvable: dict | None = None,
+                         index_root=None, now=None,
+                         allow_stale_index: bool = False):
+    """A `tile_resolver` for `discover_pool`: one index query per region, and
+    for an indexed route, that query is a LOCAL READ.
 
     ONE QUERY PER BUCKET, NOT PER CELL. `resolution_buckets` groups a pass's
     cells into 20 km squares of the product's own CRS and this issues one
@@ -1237,25 +1241,62 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
     `report['tile_resolve']`, per product, so it is measured rather than
     claimed.
 
+    ONE FETCH PER PRODUCT, NOT ONE REQUEST PER BUCKET (Task 16). A bucket query
+    is still a network round trip - ~1.1 s through this site's proxy - and
+    NAIP's national ground is ~20,000 buckets over four draw rounds, which is
+    the hours a `--limit 50000` run has always died in. So a product with a
+    cached item index under `index_root` is served by
+    `item_index.LocalItemIndex` instead: the same `search` signature, answered
+    from disk, `http_requests == 0` however many buckets are asked. The count
+    of each is in `report['tile_resolve']` - `queries` is what was asked,
+    `http_requests` is what it cost.
+
+    A product with NO cached index queries live, exactly as before, so a
+    checkout that has never run `scripts/fetch_item_indexes.py` still works. A
+    product whose cache has EXPIRED or does not match its lock is refused, and
+    its cells drop under `index_stale` / `index_corrupt` - see the module
+    header of `drivers/discovery/item_index.py` for why that fails closed
+    rather than falling back to the querying that does not finish.
+
     `drivers` is injectable so no test builds a live driver, matching
-    `worldcover_refiner`'s `read_window`.
+    `worldcover_refiner`'s `read_window`; passing it also switches the cache
+    lookup off, so a unit test cannot pick up whatever happens to be on this
+    host's disk.
     """
     from data.aerial.corpus.discover_pool import (
         RESOLUTION_BUCKET_M, CellResolution, match_cells_to_tiles,
         resolution_buckets,
     )
+    from data.aerial.drivers.discovery import item_index as ii
     from rasterio.warp import transform_bounds
 
     bucket_m = RESOLUTION_BUCKET_M if bucket_m is None else bucket_m
-    unresolvable = (UNRESOLVABLE_INDEX_ROUTES if unresolvable is None
-                    else dict(unresolvable))
+    declared = (UNRESOLVABLE_INDEX_ROUTES if unresolvable is None
+                else dict(unresolvable))
     query_limits = (RESOLUTION_QUERY_LIMITS if query_limits is None
                     else dict(query_limits))
     by_key = {p.key: p for p in plans}
-    built: dict[str, object] = dict(drivers or {})
+
+    # The cache is consulted only when the caller has not injected drivers, so
+    # a unit test's fake catalogue is never shadowed by a real index on disk.
+    cached: dict[str, object] = {}
+    refused: dict[str, tuple[str, str]] = {}
+    root = ii.ITEM_INDEX_DIR if index_root is None else Path(index_root)
+    if drivers is None:
+        cached, refused = ii.open_indexes(root=root, now=now,
+                                          allow_stale=allow_stale_index)
+    unresolvable = {**refused, **declared}
+    built: dict[str, object] = dict(cached)
+    built.update(drivers or {})
     stats: dict = {"queries": 0, "buckets": 0, "cells": 0, "resolved": 0,
+                   "http_requests": 0,
                    "bucket_m": bucket_m, "query_limit": query_limit,
-                   "unresolvable": dict(unresolvable), "per_product": {}}
+                   "unresolvable": {k: v[0] for k, v in unresolvable.items()},
+                   "allow_stale_index": bool(allow_stale_index),
+                   "index_root": str(root),
+                   "cached_indexes": sorted(cached),
+                   "refused_indexes": {k: v[0] for k, v in refused.items()},
+                   "per_product": {}}
     report["tile_resolve"] = stats
 
     def driver_for(key: str):
@@ -1281,9 +1322,9 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
         def dropped(reason: str, n: int = 1) -> None:
             per["dropped"][reason] = per["dropped"].get(reason, 0) + n
 
-        declared = unresolvable.get(plan.key)
-        if declared:
-            reason, note = declared
+        refusal = unresolvable.get(plan.key)
+        if refusal:
+            reason, note = refusal
             per["note"] = note
             per["reason"] = reason
             dropped(reason, len(refs))
@@ -1292,6 +1333,28 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
         driver = driver_for(plan.key)
         harness = by_key.get(plan.key)
         vintage = getattr(harness, "vintage", None)
+        index = cached.get(plan.key)
+        if index is not None:
+            # The one thing a lock can be right about and still wrong for THIS
+            # plan: an index fetched for 2021-2024 cannot answer 2015-2024, and
+            # the years it never fetched would read as ground nobody flew.
+            if not index.lock.covers_vintage(vintage):
+                per["note"] = (
+                    f"cached index built for vintage {index.lock.vintage}, "
+                    f"plan asks for {vintage}; re-run "
+                    f"scripts/fetch_item_indexes.py --refresh")
+                per["reason"] = "index_vintage_mismatch"
+                dropped("index_vintage_mismatch", len(refs))
+                return [CellResolution(reason="index_vintage_mismatch")] * len(refs)
+            per["index"] = {"source": "cache", "items": index.lock.items,
+                            "fetched_at": index.lock.fetched_at,
+                            "age_days": round(index.lock.age_days(
+                                now or datetime.now(timezone.utc)), 2),
+                            "stale": bool(allow_stale_index
+                                          and index.lock.is_stale(
+                                              now or datetime.now(timezone.utc)))}
+        else:
+            per["index"] = {"source": "live"}
         limit = query_limits.get(plan.key, query_limit)
         per["limit"] = limit
         out: list = [None] * len(refs)
@@ -1328,6 +1391,12 @@ def driver_tile_resolver(plans: Sequence[SourcePlan], report: dict, *,
                     stats["resolved"] += 1
                 else:
                     dropped(answer.reason)
+        # What this product's answers actually cost. Zero for a cached index -
+        # the number this task is about - and one per bucket for a live one.
+        per["http_requests"] = int(getattr(driver, "http_requests", 0))
+        stats["http_requests"] = sum(
+            int(getattr(built.get(key), "http_requests", 0) or 0)
+            for key in built)
         return out
 
     return resolve
@@ -1443,7 +1512,9 @@ def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
     # item-index products cannot be fetched at all, which is the 28.1% Task 8
     # measured. The queries it costs are counted in the report.
     resolve_report: dict = {}
-    resolver = driver_tile_resolver(plans, resolve_report)
+    resolver = driver_tile_resolver(
+        plans, resolve_report,
+        allow_stale_index=getattr(args, "allow_stale_index", False))
     result = discover_pool(dplans, strata, targets=targets, seed=args.seed,
                            cover_refiner=refiner, tile_resolver=resolver)
     report["discovery"] = national_discovery_report(
@@ -1946,6 +2017,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "census-only run: `--national --no-cover-refine "
                              "--stop-after discovery` measures supply in "
                              "seconds and fetches nothing")
+    parser.add_argument("--allow-stale-index", action="store_true",
+                        help="--national only: answer from a cached item index "
+                             "(scripts/fetch_item_indexes.py) even when it is "
+                             "older than its lock trusts it for. OFF by "
+                             "default, and the refusal is deliberate: a stale "
+                             "snapshot resolves cells to hrefs a catalogue may "
+                             "already have withdrawn, and failing over to "
+                             "per-bucket querying instead is correct and takes "
+                             "hours. The report records that this was used")
     parser.set_defaults(cover_refine=True)
     return parser
 

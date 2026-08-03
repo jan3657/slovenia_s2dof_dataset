@@ -307,6 +307,18 @@ def test_a_missing_index_file_is_reported_rather_than_read_as_empty(tmp_path):
     assert ii.verify_lock(ii.load_locks(root)[key], root / ii.index_filename(key))
 
 
+def test_an_index_nobody_queries_is_never_parsed(tmp_path):
+    """NAIP's index is 340,000 items. A national pass that draws no US cell -
+    or any of the suite's AOI runs - must not pay to parse it, which is the
+    same lazy rule Task 15 gave LINZ's catalogue."""
+    root = _build(tmp_path, [_item("a"), _item("b")])
+    index = ii.open_index("de_niedersachsen/dop20", root=root, now=NOW)
+    assert index._loaded is False
+    assert index.items == 2          # from the lock, without reading the file
+    index.search((9.0, 52.0, 9.01, 52.01))
+    assert index._loaded is True
+
+
 def test_opening_an_index_nobody_fetched_says_so(tmp_path):
     with pytest.raises(ii.ItemIndexMissing):
         ii.open_index("us_naip/naip_pc", root=tmp_path, now=NOW)

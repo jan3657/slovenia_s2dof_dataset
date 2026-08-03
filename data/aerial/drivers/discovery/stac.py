@@ -176,16 +176,98 @@ def stac_item_to_tile(item: dict, source_id: str, product_id: str,
                       href=assets[asset_key]["href"])
 
 
+#: Items per page when the WHOLE collection is being read, once, into a cache.
+#: A per-bucket `search` asks for tens; a harvest asks for as many as the
+#: service will give, because the request count is the cost being removed.
+#: Measured 2026-08-03 on the Planetary Computer: 1,000 items per POST, ~0.5 s
+#: per page, 1,697 bytes per item.
+HARVEST_PAGE_SIZE = 1000
+
+#: A hard stop on paging, not an optimisation - the same argument
+#: ``StacItemsDiscovery.max_pages`` makes for a live search. A service that
+#: returns a self-referential ``next`` link must not be able to run an
+#: unattended fetch forever. 20,000 pages is 20 million items at the page size
+#: above, against a measured 340,712 for the largest index here.
+MAX_HARVEST_PAGES = 20_000
+
+
+def _next_link(page: dict) -> dict | None:
+    for link in page.get("links", []):
+        if link.get("rel") == "next":
+            return link
+    return None
+
+
 class StacDiscovery:
     name = "stac"
 
     def __init__(self, endpoint: str = "", collections: list[str] | None = None,
-                 source_id: str = "", product_id: str = "", asset_key: str = "image") -> None:
+                 source_id: str = "", product_id: str = "", asset_key: str = "image",
+                 max_harvest_pages: int = MAX_HARVEST_PAGES) -> None:
         self.endpoint = endpoint
         self.collections = collections or []
         self.source_id = source_id
         self.product_id = product_id
         self.asset_key = asset_key
+        self.max_harvest_pages = max_harvest_pages
+        #: Requests this driver has issued. Zero for a cached index, which is
+        #: the number `driver_tile_resolver` reports.
+        self.http_requests = 0
+
+    def harvest(self, *, vintage=None, bbox=None,
+                page_size: int = HARVEST_PAGE_SIZE, on_page=None):
+        """Every item in the collection, paged to exhaustion, ONCE.
+
+        This is the fetch half of `drivers.discovery.item_index`: the cost of
+        answering a bucket is a network round trip (~1.1 s here), and a
+        national footprint is ~20,000 buckets over four draw rounds. Reading
+        the whole index instead is bounded by ITEMS/`page_size`, which for NAIP
+        2021-2024 measured 340,712 items in 341 requests.
+
+        Each item is mapped by `stac_item_to_tile` - the SAME call `search`
+        makes - so a cached tile and a live tile are the same object. Its own
+        spec-mandated WGS84 bbox is carried alongside, because that is the
+        frame a bbox query is answered in.
+        """
+        from data.aerial.drivers.discovery.item_index import (
+            IndexedItem, ItemIndexHarvestOverrun,
+        )
+
+        body: dict = {"limit": int(page_size)}
+        if self.collections:
+            body["collections"] = self.collections
+        if bbox is not None:
+            body["bbox"] = list(bbox)
+        if vintage:
+            body["datetime"] = (f"{vintage[0]}-01-01T00:00:00Z/"
+                                f"{vintage[1]}-12-31T23:59:59Z")
+        url = f"{self.endpoint.rstrip('/')}/search"
+        self.http_requests = 0
+        pages = 0
+        while True:
+            if pages >= self.max_harvest_pages:
+                raise ItemIndexHarvestOverrun(
+                    f"{self.endpoint} kept offering a 'next' link after "
+                    f"{pages} pages; refusing to page further")
+            resp = http_session.session().post(url, json=body, timeout=180,
+                                               verify=certifi.where())
+            resp.raise_for_status()
+            self.http_requests += 1
+            pages += 1
+            page = resp.json()
+            features = page.get("features", [])
+            for feature in features:
+                yield IndexedItem(
+                    tile=stac_item_to_tile(feature, self.source_id,
+                                           self.product_id, self.asset_key),
+                    bbox4326=tuple(float(v) for v in feature["bbox"][:4]))
+            if on_page is not None:
+                on_page(pages, self.http_requests)
+            link = _next_link(page)
+            if not features or link is None:
+                return
+            url = link.get("href") or url
+            body = link.get("body") or body
 
     def search(self, aoi_wgs84, *, vintage=None, limit: int = 50) -> list[SourceTile]:
         """POST /search against a STAC API. HttpsTransport (Task 9) is GET-only
@@ -198,6 +280,7 @@ class StacDiscovery:
             body["datetime"] = f"{vintage[0]}-01-01T00:00:00Z/{vintage[1]}-12-31T23:59:59Z"
         resp = http_session.session().post(f"{self.endpoint.rstrip('/')}/search", json=body,
                              timeout=60, verify=certifi.where())
+        self.http_requests += 1
         resp.raise_for_status()
         return [stac_item_to_tile(f, self.source_id, self.product_id, self.asset_key)
                 for f in resp.json().get("features", [])]

@@ -56,5 +56,14 @@ data/aerial/corpus/strata/*
 # well as the bytes.
 data/aerial/corpus/worldcover/*
 !data/aerial/corpus/worldcover/SOURCES.lock.json
+
+# Per-product STAC item indexes (national discovery Task 16): each product's
+# whole catalogue, fetched once by `python scripts/fetch_item_indexes.py` so a
+# drawn cell resolves from disk instead of costing a ~1.1 s catalogue query per
+# 20 km bucket. Derived data, rebuildable in minutes; the lockfile - which
+# records the endpoint, the vintage, the item count, the sha256 and WHEN it was
+# fetched - is what git tracks, exactly as for the two caches above.
+data/aerial/corpus/item_index/*
+!data/aerial/corpus/item_index/SOURCES.lock.json
 data/aerial/corpus_smoke/crops/
 data/aerial/corpus_smoke/release/
