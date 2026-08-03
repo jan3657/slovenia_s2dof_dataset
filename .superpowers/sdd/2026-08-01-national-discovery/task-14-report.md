@@ -138,7 +138,41 @@ off the files on disk. Restored, all pass.
 
 ## The fetch
 
-PENDING
+`python scripts/fetch_worldcover_tiles.py --plan` first, because the brief asks
+for the number before the bytes:
+
+```
+176 tile(s) needed by the release-ready footprints
+175 published, 1 not published (S51E177)
+11579666716 bytes total (11.6 GB)
+```
+
+176 is well inside the ~300 estimate, so no stop was needed. Then the fetch:
+
+**175 tiles, 11,579,666,716 bytes (11.6 GB), in 511 s** (~23 MB/s through the
+same proxy that cannot sustain many concurrent ranged opens - one large
+sequential GET per tile is the access pattern it likes, which is the whole
+point of doing this once).
+
+The 176th, **S51E177**, is open ocean south of New Zealand. It falls inside the
+padded LINZ footprint by geometry and ESA does not publish it, because
+WorldCover ships land only. It is in the lock under `absent` with its 404.
+
+`python scripts/fetch_worldcover_tiles.py --check` re-verifies all 175 against
+the lock (grid, size and sha256):
+
+```
+176 tile(s) needed by the release-ready footprints
+worldcover mirror unchanged: 175 tile(s) on disk, 1 not published upstream
+```
+
+Every entry is 36000 x 36000, EPSG:4326, 1/12000 degree, uint8, nodata 0.
+
+**What a local read costs, measured on one mirrored tile on this host:** open +
+250 x 250 window = **1.8 ms**, and a bare open + close is 0.8 ms. The remote
+equivalent Task 13 measured through the proxy is ~150 ms warm - so ~83x, before
+counting the opens that never came back at all. No dataset caching was added;
+at 1.8 ms it is not the bottleneck.
 
 ## The deliverable measurement
 
