@@ -1614,3 +1614,52 @@ def test_the_live_width_of_a_host_never_exceeds_workers_even_across_a_wedge(
     assert live["peak"] <= 2, (
         f"{live['peak']} reads were in flight against one host at once, over "
         f"the limit of 2; permit reclamation must never widen a host")
+
+
+def test_a_run_of_groups_finishing_at_the_deadline_never_narrows_the_host(
+        tmp_path):
+    """Forty groups whose work takes almost exactly the budget, on two
+    permits. Every one must RUN - its read fails on its own terms, which is an
+    ordinary `read_failed` - and none may be shed, because a host that keeps
+    completing and abandoning work in alternation must not run out of width.
+
+    BE PRECISE ABOUT WHAT THIS DOES NOT COVER. The handover race fixed in
+    `944805d` - a supervisor handing its permit to a body thread that has
+    already been through the handover block and left - lives in a window of a
+    few instructions between `finished = done.is_set()` returning False and
+    the supervisor taking the handover lock. This test was written to catch it
+    and DOES NOT: run against the pre-fix module it passes just as it does
+    here. Forty samples of a nanosecond-wide window find nothing, and no
+    honest number of samples would.
+
+    So this pins the accounting either side of the window, and the race itself
+    is argued rather than tested - see the commit, and the concern in the task
+    report that says so. It is left in place because the property it does
+    check is the one a future change is most likely to break.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    class _FinishesAtTheDeadline:
+        name = "ontime"
+
+        def read_native(self, req, *, transport):
+            time.sleep(0.2)
+            raise RuntimeError("read reached the host and failed on its own terms")
+
+    entries = _hosted_entries(tmp_path, "ontime.example", 40)
+    report = _run_bounded(
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (_FinishesAtTheDeadline(),
+                                                 _LocalTransport()),
+                           out_root=tmp_path / "corpus", workers=2,
+                           max_in_flight=2, group_timeout_s=0.2,
+                           host_failure_limit=99),
+        seconds=180)
+
+    assert report.rejections.get("host_circuit_open", 0) == 0, (
+        f"the host ran out of width while its threads were all returning: "
+        f"{report.rejections}, permits_retired={report.host_permits_retired}. "
+        f"A permit was handed to a body thread that had already left.")
+    ran = (report.rejections.get("read_failed", 0)
+           + report.rejections.get("fetch_timeout", 0))
+    assert ran == 40, f"{ran} of 40 groups accounted for: {report.rejections}"
