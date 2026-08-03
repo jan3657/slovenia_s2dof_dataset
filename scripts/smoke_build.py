@@ -405,9 +405,10 @@ def _nz_driver(module):
     collections, and LINZ resolved nothing nationally.
 
     `catalog_index=True` answers the same question from `catalog.json` plus
-    one GET per collection surviving the href gate - 16 requests for the whole
-    run, measured live 2026-08-03 - and takes per-tile geometry from the
-    Topo50 id itself. See `drivers.discovery.stac_static`'s module header.
+    one GET per collection surviving the href gate - measured live 2026-08-03,
+    **26 requests index 24,990 items across 15 surveys and 10 regions**, for
+    the whole run - and takes per-tile geometry from the Topo50 id itself. See
+    `drivers.discovery.stac_static`'s module header.
     """
     from data.aerial.drivers.discovery.stac_static import StacStaticDiscovery
 
@@ -1178,7 +1179,7 @@ RESOLUTION_QUERY_LIMITS: dict[str, int] = {
 #: reading: 823 collections as `rel: child` links whose href carries region,
 #: survey years, GSD and CRS, each collection carrying the authoritative bbox
 #: and temporal interval, and each item id carrying its own EPSG:2193 geometry
-#: on the Topo50 grid. Discovery is now 16 GETs for a whole national run
+#: on the Topo50 grid. Discovery is now 26 GETs for a whole national run
 #: instead of 2,105 per bucket. What proves it is gone is the drop counter,
 #: not this comment: LINZ's `dropped_by_reason` no longer carries
 #: `index_unavailable` at all.

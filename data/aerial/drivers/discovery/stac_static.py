@@ -48,8 +48,10 @@ So `catalog_index=True` answers a bbox query in **one GET of catalog.json plus
 one GET per collection surviving the href gate, for the whole run** - and zero
 thereafter, because a static catalogue is immutable while it is being read.
 The count is bounded by COLLECTIONS and can never be bounded by items.
-Measured on the live bucket 2026-08-03: 823 child links, 15 survive the
-0.25 m gate, so 16 GETs answer any number of cells.
+
+Measured on the live bucket 2026-08-03 with this product's own gate: 823 child
+links in, 25 candidates out, so **26 HTTP requests index 24,990 items across
+15 surveys and 10 regions, and answer any number of cells**.
 
 The gate is a band and a grid, not just a ceiling (design §4, and
 `crop_cells_covered`'s `MAX_TILES_PER_CROP`):
@@ -76,7 +78,6 @@ contribute only over ground no better-ranked one already covers.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from datetime import date, datetime
 from urllib.parse import urljoin
@@ -448,7 +449,8 @@ class StacStaticDiscovery:
 
         The ONLY place the walk is bounded, and it is bounded before any
         collection document is read. Measured live 2026-08-03 on nz-imagery:
-        823 child links in, 15 candidates out under the 0.25 m gate.
+        823 child links in, 25 candidates out under the 0.25 m gate - 670
+        rejected on GSD, 127 as `/rgbnir/`, 1 as EPSG:3793.
         """
         catalog = self._get_json(self.endpoint)
         children = [l for l in catalog.get("links", [])
@@ -543,7 +545,9 @@ class StacStaticDiscovery:
             # Where the href and the file disagree the file wins - and the
             # disagreement is worth reporting, not swallowing. Measured
             # 2026-08-03: 57 of 685 RGB collections' href years contradict
-            # their own interval, and 0 of 685 contradict on gsd or region.
+            # their own interval (5 of the 15 this product selects, including
+            # `southland_2023_0.25m`, which flew into 2024), and 0 of 685
+            # contradict on gsd, region or slug.
             for field, said, is_ in (("gsd", ref.gsd_m, gsd),
                                      ("region", ref.region, region),
                                      ("slug", ref.slug, slug)):
