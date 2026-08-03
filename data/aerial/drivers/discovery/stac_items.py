@@ -122,7 +122,9 @@ class StacItemsDiscovery:
                  asset_key: str | None = None, asset_gsd_m: float | None = None,
                  gsd_property: str | None = None, gsd_property_scale: float = 1.0,
                  tile_epsg: int | None = None,
-                 page_size: int = 100, max_pages: int = 50) -> None:
+                 page_size: int = 100, max_pages: int = 50,
+                 harvest_page_size: int | None = None,
+                 max_harvest_pages: int = 20_000) -> None:
         by_asset = asset_gsd_m is not None
         by_property = asset_key is not None and gsd_property is not None
         if by_asset == by_property:
@@ -147,6 +149,16 @@ class StacItemsDiscovery:
         self.tile_epsg = tile_epsg
         self.page_size = page_size
         self.max_pages = max_pages
+        # A per-bucket search asks for tens of items; a harvest reads the whole
+        # collection once and asks for as many as the service will give.
+        # Measured 2026-08-03: Niedersachsen answers limit=1000 (93,513 items
+        # in 94 requests, 142 s), swisstopo caps every page at 100 whatever is
+        # asked for. Asking for 1000 costs nothing where it is refused.
+        self.harvest_page_size = (1000 if harvest_page_size is None
+                                  else int(harvest_page_size))
+        self.max_harvest_pages = int(max_harvest_pages)
+        #: Requests this driver has issued; zero for a cached index.
+        self.http_requests = 0
 
     def _first_url(self, aoi_wgs84, vintage, limit: int) -> str:
         bbox = ",".join(f"{v}" for v in aoi_wgs84)
@@ -168,6 +180,51 @@ class StacItemsDiscovery:
         promoted = promote_declared_epsg(promoted, self.tile_epsg)
         return stac_item_to_tile(promoted, self.source_id, self.product_id, key)
 
+    def harvest(self, *, vintage=None, bbox=None, page_size: int | None = None,
+                on_page=None):
+        """Every item in the collection, paged to exhaustion, ONCE.
+
+        The fetch half of `drivers.discovery.item_index`; see
+        `StacDiscovery.harvest` for why. Each item goes through this driver's
+        own ``_map_one``, so the gsd and epsg promotions a cached tile carries
+        are exactly the ones a live one would.
+        """
+        from data.aerial.drivers.discovery.item_index import (
+            IndexedItem, ItemIndexHarvestOverrun,
+        )
+
+        size = self.harvest_page_size if page_size is None else int(page_size)
+        url = f"{self.endpoint.rstrip('/')}/collections/{self.collection}/items?limit={size}"
+        if bbox is not None:
+            url += "&bbox=" + ",".join(f"{v}" for v in bbox)
+        if vintage:
+            url += (f"&datetime={vintage[0]}-01-01T00:00:00Z/"
+                    f"{vintage[1]}-12-31T23:59:59Z")
+        self.http_requests = 0
+        pages = 0
+        while True:
+            if pages >= self.max_harvest_pages:
+                raise ItemIndexHarvestOverrun(
+                    f"{self.endpoint} kept offering a 'next' link after "
+                    f"{pages} pages; refusing to page further")
+            resp = http_session.session().get(url, timeout=180,
+                                              verify=certifi.where())
+            resp.raise_for_status()
+            self.http_requests += 1
+            pages += 1
+            page = resp.json()
+            features = page.get("features", [])
+            for item in features:
+                yield IndexedItem(tile=self._map_one(item),
+                                  bbox4326=tuple(float(v)
+                                                 for v in item["bbox"][:4]))
+            if on_page is not None:
+                on_page(pages, self.http_requests)
+            nxt = next_link(page)
+            if not features or not nxt:
+                return
+            url = nxt
+
     def search(self, aoi_wgs84, *, vintage=None, limit: int = 50) -> list[SourceTile]:
         """Follow ``rel: next`` until `limit` tiles are collected.
 
@@ -182,6 +239,7 @@ class StacItemsDiscovery:
         pages = 0
         while url and pages < self.max_pages and len(tiles) < limit:
             resp = http_session.session().get(url, timeout=60, verify=certifi.where())
+            self.http_requests += 1
             resp.raise_for_status()
             page = resp.json()
             for item in page.get("features", []):

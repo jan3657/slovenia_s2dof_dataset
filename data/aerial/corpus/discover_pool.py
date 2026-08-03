@@ -264,6 +264,27 @@ RESOLUTION_DROP_REASONS: Mapping[str, str] = {
     "index_error": (
         "index_error: the route's index could not be queried for this cell's "
         "region at all. Not a statement about the ground."),
+    "index_stale": (
+        "index_stale: this route is answered from a CACHED item index "
+        "(drivers/discovery/item_index.py) and that snapshot is older than "
+        "the lock says it may be trusted for. A catalogue republishes, so its "
+        "hrefs may already have been withdrawn - the cells are dropped rather "
+        "than resolved to assets that may not exist, and rather than failed "
+        "over to per-bucket querying, which is correct and takes hours. "
+        "`python scripts/fetch_item_indexes.py` refreshes it; "
+        "`--allow-stale-index` uses it anyway and says so in the report."),
+    "index_corrupt": (
+        "index_corrupt: this route's cached item index does not match the "
+        "lockfile that describes it - the normal shape of an interrupted "
+        "transfer. It would answer, with a fraction of the country's items, "
+        "so it is refused. `python scripts/fetch_item_indexes.py` re-fetches "
+        "it; `--check` reports it without fetching anything."),
+    "index_vintage_mismatch": (
+        "index_vintage_mismatch: this route's cached item index was fetched "
+        "for a narrower date range than the plan asks for, so the years it "
+        "never fetched would come back as ground nobody flew. Refused rather "
+        "than answered. `python scripts/fetch_item_indexes.py --refresh` "
+        "rebuilds it for the vintage the harness declares."),
     "index_unavailable": (
         "index_unavailable: this route's catalogue cannot answer 'which item "
         "covers this cell' at a cost this pilot can pay - a static STAC "

@@ -373,6 +373,9 @@ class StacStaticDiscovery:
                  collection_categories: tuple[str, ...] = (),
                  min_tile_scale: int | None = None,
                  tile_asset_suffix: str = ".tiff") -> None:
+        #: Requests this driver has issued, the same field every other
+        #: discovery driver reports so `driver_tile_resolver` can total them.
+        self.http_requests = 0
         # --- the catalogue index (see the module header) -------------------
         # Off by default: the item walk is what the probe harness measures and
         # what every other caller of this driver has always had.
@@ -419,6 +422,11 @@ class StacStaticDiscovery:
 
     def _fetch_json(self, url: str) -> dict:
         resp = http_session.session().get(url, timeout=60, verify=certifi.where())
+        # Counted here rather than at the call sites so the memo cannot make a
+        # request invisible: `driver_tile_resolver` reports `http_requests` per
+        # product, and a driver that answered 30,000 buckets while reporting
+        # zero would be the very claim Task 16 has to prove.
+        self.http_requests += 1
         resp.raise_for_status()
         return resp.json()
 

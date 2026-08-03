@@ -141,6 +141,9 @@ class WfsFeatureDiscovery:
         self.href = href
         self.srs_name = srs_name
         self.extra_params = dict(extra_params or {})
+        #: Requests this driver has issued, the same field every other
+        #: discovery driver reports so `driver_tile_resolver` can total them.
+        self.http_requests = 0
 
     def search(self, aoi_wgs84, *, vintage=None, limit: int = 50) -> list[SourceTile]:
         bbox = tuple(aoi_wgs84)
@@ -149,6 +152,7 @@ class WfsFeatureDiscovery:
         url = build_getfeature_url(self.endpoint, self.type_names, bbox, self.srs_name,
                                    limit, self.extra_params)
         resp = http_session.session().get(url, timeout=60, verify=certifi.where())
+        self.http_requests += 1
         resp.raise_for_status()
         tiles: list[SourceTile] = []
         for feature in resp.json().get("features", []):
