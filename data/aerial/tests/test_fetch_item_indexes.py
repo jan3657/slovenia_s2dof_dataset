@@ -207,6 +207,24 @@ def test_an_index_that_harvests_nothing_is_refused_rather_than_written(tmp_path)
     assert not (tmp_path / ii.index_filename(KEY)).exists()
 
 
+def test_an_empty_refresh_does_not_destroy_the_index_it_was_refreshing(tmp_path):
+    """The version of that bug that costs something. A refresh writes over the
+    live index, so an endpoint that answers with an empty page - a bad deploy,
+    a changed collection name - would take out the working copy on its way to
+    reporting the failure, and the next run would have no cache at all."""
+    fii.build_indexes([_spec()], root=tmp_path, now=NOW,
+                      harvesters={KEY: FakeHarvester([_item("a"), _item("b")])})
+    good = ii.load_locks(tmp_path)[KEY]
+    with pytest.raises(SystemExit):
+        fii.build_indexes([_spec()], root=tmp_path, now=NOW,
+                          harvesters={KEY: FakeHarvester([])},
+                          locked=ii.load_locks(tmp_path), refresh=True)
+    path = tmp_path / ii.index_filename(KEY)
+    assert path.exists()
+    assert ii.verify_lock(good, path) == []
+    assert ii.open_index(KEY, root=tmp_path, now=NOW).items == 2
+
+
 def test_the_index_is_written_through_a_part_file(tmp_path):
     """An interrupted write must not leave a file that LOOKS complete beside a
     lock that describes the whole thing."""

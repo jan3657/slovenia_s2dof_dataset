@@ -195,13 +195,21 @@ class WrittenIndex:
     product_id: str
 
 
-def write_index(path: Path, items: Iterable[IndexedItem]) -> WrittenIndex:
+def write_index(path: Path, items: Iterable[IndexedItem], *,
+                allow_empty: bool = False) -> WrittenIndex:
     """Write `items` as gzipped JSONL, through a `.part` and a rename.
 
     An interrupted write must not leave a file that LOOKS complete beside a
     lock describing the whole thing - the same reason the WorldCover fetcher
     downloads to a `.part`.
 
+    AN EMPTY HARVEST NEVER REPLACES ANYTHING. A harvest that yields nothing is
+    a broken fetch, not a discovery that a country has no imagery, and if it
+    were promoted it would first DESTROY the working index it was refreshing
+    and then answer every bucket `no_covering_item`. The `.part` is dropped and
+    whatever was on disk is left exactly as it was; the caller reports the
+    zero. `allow_empty` exists only for a caller that genuinely wants an empty
+    file and has to ask for it.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,10 +235,12 @@ def write_index(path: Path, items: Iterable[IndexedItem]) -> WrittenIndex:
                 crs_counts[item.tile.tile_crs] = \
                     crs_counts.get(item.tile.tile_crs, 0) + 1
                 n += 1
-        part.replace(path)
+        if n or allow_empty:
+            part.replace(path)
     finally:
         part.unlink(missing_ok=True)
-    return WrittenIndex(items=n, bytes=path.stat().st_size,
+    return WrittenIndex(items=n,
+                        bytes=path.stat().st_size if path.exists() else 0,
                         bbox=None if bounds is None else tuple(bounds),
                         tile_crs=crs_counts, source_id=source_id,
                         product_id=product_id)

@@ -262,7 +262,12 @@ def build_indexes(specs, *, root: Path, now: datetime, harvesters=None,
             # An empty index is indistinguishable, at query time, from a
             # country with no imagery: every cell would drop
             # `no_covering_item`. That is a broken fetch, not a discovery.
-            path.unlink(missing_ok=True)
+            #
+            # Nothing is deleted here on purpose. `write_index` never promoted
+            # its `.part`, so whatever index was already on disk is untouched
+            # and still matches its lock - an endpoint answering with an empty
+            # page must not take out the working copy on its way to reporting
+            # the failure.
             raise SystemExit(
                 f"{key}: harvest returned NO items from {spec.endpoint}. An "
                 f"empty index would answer every bucket 'no covering item', "
