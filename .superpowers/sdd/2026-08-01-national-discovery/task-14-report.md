@@ -241,6 +241,21 @@ So the honest state of the deliverable:
   and the reason measured on the running process is the STAC tile resolver, not
   the WorldCover read path.
 
+To collect it, the command is unchanged and the mirror is now in place, so it
+needs no setup:
+
+```
+python scripts/smoke_build.py --national --stop-after discovery --limit 50000 \
+       --out <dir>
+```
+
+and the realised mix is `sum(blocks[].final) - sum(shortfalls)` per unit from
+`<dir>/smoke_report.json`, which reconciles exactly to `pool_entries`. Expect
+the wall clock to be dominated by `discovery.tile_resolve.queries`, and read
+`discovery.cover_refine.tiles` to confirm `remote == 0` - with all 175 tiles
+mirrored, a national pass should make **no WorldCover network requests at
+all**.
+
 ## Concerns
 
 1. **The STAC tile resolver is now the long pole, and it is the same disease
