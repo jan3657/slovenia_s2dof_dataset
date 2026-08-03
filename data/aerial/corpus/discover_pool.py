@@ -345,6 +345,36 @@ class DiscoveryPlan:
     acquired_end: object = None
     acquired_precision: str = "unknown"
     boundaries: AdminRegionResolver | None = None
+    #: Whether this product can answer "is there imagery on this ground?" from
+    #: a catalogue, INDEPENDENTLY of whether its pixels are re-rendered.
+    #:
+    #: The two used to be the same question, and `route_rendered` answered
+    #: both. National discovery Task 18 separated them, because Queensland's
+    #: SISP basemap is the first route that is both: pixels come from an
+    #: ArcGIS `exportImage` (genuinely re-rendered, so `route_rendered` is
+    #: True and the href is the plan's endpoint) while coverage comes from the
+    #: same service's `Catalog` capability, a real per-scene footprint table.
+    #:
+    #: Conflating them there would be a counted-drop bug, not a cosmetic one:
+    #: Queensland is 1.73 M km2 and SISP has flown a small fraction of it, so
+    #: every cell over the rest would be minted as a fetchable entry, sent to
+    #: the service, and answered HTTP 200 with a blank raster. The drop would
+    #: happen at FETCH, as a read failure, instead of at discovery as
+    #: `no_covering_item` - which is the "cell dropped for an unexplained
+    #: reason" failure this stage exists to prevent.
+    #:
+    #: `None` means "the old rule": index iff not rendered. Every plan that
+    #: does not set it therefore behaves EXACTLY as it did before this field
+    #: existed - es_pnoa, nl_pdok and it_fvg keep skipping the index, and the
+    #: item-index products keep using it.
+    has_item_index: bool | None = None
+
+    @property
+    def indexed(self) -> bool:
+        """Whether a drawn cell should be put to this product's index."""
+        if self.has_item_index is None:
+            return not self.route_rendered
+        return bool(self.has_item_index)
 
     @property
     def key(self) -> str:
@@ -1202,6 +1232,9 @@ class _ResolutionLedger:
         self.source_id = plan.source_id
         self.product_id = plan.product_id
         self.route_rendered = plan.route_rendered
+        #: Not the same question as `route_rendered` - see
+        #: `DiscoveryPlan.has_item_index` for the route that is both.
+        self.indexed = plan.indexed
         self.resolver_supplied = resolver_supplied
         self.offered = 0
         self.resolved = 0
@@ -1212,16 +1245,24 @@ class _ResolutionLedger:
     @property
     def uses_index(self) -> bool:
         """True when this product's cells go through a route index at all."""
-        return not self.route_rendered and self.resolver_supplied
+        return self.indexed and self.resolver_supplied
 
     def drop(self, reason: str) -> None:
         self.dropped[reason] = self.dropped.get(reason, 0) + 1
 
     def reason(self) -> str:
-        if self.route_rendered:
+        if self.route_rendered and not self.indexed:
             return ("rendered: this route has no item index and needs none - a "
                     "WMS/WMTS request is built from the crop's own bbox, so "
                     "every entry is fetchable from the plan's endpoint.")
+        if self.route_rendered and self.indexed:
+            return ("rendered AND indexed: the pixels are re-rendered per "
+                    "request, so the href is the plan's endpoint and every "
+                    "admitted entry is fetchable - but coverage still comes "
+                    "from a real per-scene catalogue, so ground the programme "
+                    "never flew is dropped `no_covering_item` here rather than "
+                    "being sent to the service and answered with a blank "
+                    "raster.")
         if not self.resolver_supplied:
             return ("no_tile_resolver: this is an item-index route and no "
                     "resolver was supplied, so its entries carry the plan's "
@@ -1309,7 +1350,7 @@ def _resolve_and_accept(plan: DiscoveryPlan,
                         f"with ground somewhere else entirely")
             res.resolved += 1
             tiles = answer.tiles
-        elif plan.route_rendered:
+        elif not plan.indexed:
             res.resolved += 1
         if _accept(plan, ref, provider, unit, tiles, entries, seen, remaining,
                    filled, unresolved, ledger, blocked):

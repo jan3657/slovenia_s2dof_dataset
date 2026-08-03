@@ -74,6 +74,11 @@ PROVIDER_BY_SOURCE: dict[str, str] = {
     "es_pnoa": "Instituto Geografico Nacional",
     "nl_pdok": "Kadaster / PDOK",
     "it_fvg": "Regione Autonoma Friuli Venezia Giulia",
+    # National discovery Task 18. Named as the imagery's responsible
+    # organisation, not as the portal that serves it - the provider cap
+    # (design 7.2) is computed over this value.
+    "au_qld": "Queensland Department of Natural Resources and Mines",
+    "uy_ideuy": "IDEuy",
 }
 
 # The unit each source's admin_region must name. Machine-readable so a test
@@ -88,6 +93,12 @@ REQUIRED_GRANULARITY: dict[str, str] = {
     "es_pnoa": "provincia",
     "nl_pdok": "provincie",
     "it_fvg": "provincia",
+    # Queensland is ONE Australian admin-1 unit, which is exactly why the
+    # region cap holds au_qld to 20% of the southern block however much ground
+    # it holds; Uruguay's 19 departamentos give uy_ideuy room for the cap to
+    # constrain spread rather than supply.
+    "au_qld": "state",
+    "uy_ideuy": "departamento",
 }
 
 

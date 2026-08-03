@@ -1,5 +1,29 @@
 {
   "indexes": {
+    "au_qld/qld_sisp": {
+      "bbox": [
+        138.0959724901014,
+        -29.219156311033196,
+        153.56034676663208,
+        -9.216257808205377
+      ],
+      "bytes": 47555,
+      "collection": "LatestStateProgram_AllUsers",
+      "endpoint": "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer",
+      "fetched_at": "2026-08-03T13:47:12Z",
+      "http_requests": 1,
+      "items": 490,
+      "max_age_days": 30,
+      "product_key": "au_qld/qld_sisp",
+      "seconds": 26.5,
+      "sha256": "063bb93f9935b70ece276249c99f47b521c2fe68cabde8702b55c54c2ef42b0e",
+      "tile_crs": {
+        "EPSG:7854": 112,
+        "EPSG:7855": 227,
+        "EPSG:7856": 151
+      },
+      "vintage": null
+    },
     "ch_swisstopo/swissimage_dop10": {
       "bbox": [
         5.9503666,
@@ -79,6 +103,28 @@
         2021,
         2024
       ]
+    },
+    "uy_ideuy/ideuy_cn_032": {
+      "bbox": [
+        -58.44,
+        -35.055,
+        -53.16,
+        -30.06
+      ],
+      "bytes": 367079,
+      "collection": "RGBI_8bits",
+      "endpoint": "https://catalogodatos.gub.uy/dataset/cd4b81ab-3943-4bc5-8075-bb1fab4bef9c/resource/5b497981-9166-42b1-9947-58e51220f62a/download/grilla_ortoimagen_nacional.geojson",
+      "fetched_at": "2026-08-03T13:47:12Z",
+      "http_requests": 1,
+      "items": 6597,
+      "max_age_days": 30,
+      "product_key": "uy_ideuy/ideuy_cn_032",
+      "seconds": 55.7,
+      "sha256": "8d6e42ff3c5a9e0b1a9a115563eb1282b6383127db80fb7a977990898d171770",
+      "tile_crs": {
+        "EPSG:5383": 6597
+      },
+      "vintage": null
     }
   }
 }

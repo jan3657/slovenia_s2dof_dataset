@@ -945,6 +945,17 @@ def national_plans(plans: Sequence[SourcePlan], registry, probe_store, *,
                      or route.discovery.endpoint,
                 acquired_start=None, acquired_end=None,
                 acquired_precision=NATIONAL_ACQUIRED_PRECISION,
+                # Whether a drawn cell can be put to a CATALOGUE is a different
+                # question from whether the PIXELS are re-rendered, and
+                # au_qld/qld_sisp is the first route where the two answers
+                # differ: exportImage re-renders, and the same service's
+                # Catalog capability publishes a real per-scene footprint
+                # table. Taken from the harness plan, which is the one place
+                # that knows whether a product has a discovery driver at all -
+                # so es_pnoa, nl_pdok and it_fvg, which have none, get False
+                # and keep behaving exactly as they did.
+                has_item_index=(harness is not None
+                                and harness.discovery is not None),
                 boundaries=boundaries))
 
     missing = sorted(set(by_key) - {p.key for p in out})
