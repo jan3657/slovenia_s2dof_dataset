@@ -134,9 +134,30 @@ survey id carrying the CRS) the same run would have held **6**: the ceiling
 would have doubled silently and the anti-dominance guarantee would have been
 gone. The number 3 is what makes the test load-bearing.
 
-Confirmed at national scale in the live run below: 44 states, 47 surveys, and
-states that straddle zone boundaries (KS 6, TX 16, FL 8) each appear as one
-region, several as one survey across two zones.
+Confirmed at national scale in the live run below, which is the evidence that
+actually settles it. **Sixteen of the 44 states drawn were drawn by more than
+one zone plan**, and every one of them is a single `admin_region`:
+
+```
+states drawn by more than one zone plan:
+  US-WA [26910, 26911]  US-CA [26910, 26911]  US-AZ [26911, 26912]
+  US-MT [26912, 26913]  US-CO [26912, 26913]  US-TX [26913, 26914, 26915]
+  US-ND [26913, 26914]  US-OK [26914, 26915]  US-KS [26914, 26915]
+  US-WI [26915, 26916]  US-GA [26916, 26917]  US-FL [26916, 26917]
+  US-MI [26916, 26917]  US-VA [26917, 26918]  US-NC [26917, 26918]
+  US-PA [26917, 26918]
+
+  US-TX: surveys ['naip_pc:US-TX:2022']              <- ONE, across THREE zones
+  US-KS: surveys ['naip_pc:US-KS:2021']
+  US-CA: surveys ['naip_pc:US-CA:2022']
+  US-WA: surveys ['naip_pc:US-WA:2021', 'naip_pc:US-WA:2023']
+  US-FL: surveys ['naip_pc:US-FL:2021', 'naip_pc:US-FL:2022']
+```
+
+Texas is drawn by three zone plans and is one region and one survey. Where a
+state does show two surveys — WA, GA, FL — the key that differs is the **year**,
+which is the partition §7.2 asks for and comes from the item's own flight date.
+No survey key anywhere in the pool is split by CRS.
 
 ## 4. The one thing the split would have broken — and did
 
@@ -188,8 +209,11 @@ and `test_the_zones_of_one_product_share_that_products_quota` shows the mix
 with the caps out of the way: **12 / 12**, where without `plan_share` it is
 24 / 0.
 
-The live national run is the real answer, and there is no skew in it —
-17 to 21 entries per zone across all ten (§6).
+The live national run is the real answer, and there is no skew in it — every
+one of the ten zones was offered 18–21 cells and every one of them resolves
+(§6). Stated plainly for the ledger: **the skew the brief warned about did
+happen, was caught by a test on its first run, and is fixed and measured — it
+was not shipped.**
 
 ## 5. Driver-query count (requirement 4)
 
@@ -266,6 +290,50 @@ shortfalls  : {'naip/agriculture': 75, 'naip/forest': 61, 'naip/mountain': 14}
 Zero `tile_crs_mismatch`. That drop counter is the proof the declaration is no
 longer needed; the reason string stays in `RESOLUTION_DROP_REASONS` because it
 is still the right answer for a route that has that defect.
+
+### Per zone (re-run at the committed HEAD, resolver instrumented per plan)
+
+`ProductResolution` sums a product's plans, which is right for the report and
+is not what answers "can NAIP carry its 35%" — a zone resolving nothing would
+be invisible in the sum. So the resolver was wrapped and counted against
+`plan.crs`:
+
+```
+zone crs      offered  resolved  dropped  entries  drops
+EPSG:26910         21        21        0       21  {}
+EPSG:26911         19        19        0       19  {}
+EPSG:26912         19        19        0       19  {}
+EPSG:26913         18        18        0       18  {}
+EPSG:26914         20        20        0       20  {}
+EPSG:26915         20        20        0       20  {}
+EPSG:26916         19        17        2       17  {'no_covering_item': 2}
+EPSG:26917         19        18        1       18  {'no_covering_item': 1}
+EPSG:26918         19        17        2       17  {'no_covering_item': 2}
+EPSG:26919         21        21        0       21  {}
+TOTAL             195       190        5      190
+
+queries=185 buckets=185 cells=195
+states=44 surveys=47
+```
+
+**Every one of the ten zones resolves, and seven of ten resolve 100%.** The
+offered counts run 18–21 — the quota reaching each zone evenly, which is
+`plan_share` working — and the five drops are three zones' real survey gaps in
+the south-east, not a frame problem. There is no zone carrying the product and
+no zone starved.
+
+Three crops fetched, deliberately one from each of three different zones rather
+than three from the first:
+
+```
+  EPSG:26910 naip_pc__epsg26910__539_5124   written  4.7s
+  EPSG:26911 naip_pc__epsg26911__361_3679   written  1.9s
+  EPSG:26912 naip_pc__epsg26912__473_5138   written  3.7s
+```
+
+(The earlier run of the same check, before the per-zone instrumentation, wrote
+five crops from EPSG:26910: `written` 5.7s / 2.0s / 4.1s / 4.8s / 10.8s,
+1.8–2.2 MB per PNG. Eight real crops in total.)
 
 Then five crops fetched for real — a handful, not an unattended run:
 

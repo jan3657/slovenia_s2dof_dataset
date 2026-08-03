@@ -350,6 +350,13 @@ Task 12: THE SKEW THE BRIEF WARNED OF DID HAPPEN, and the survey-cap test caught
   unchanged, so every other product is bit-for-bit as before. Live result: 17-21
   entries per zone across all ten. Asserted, not assumed: a second product in
   the same block gets the same count whether NAIP is one plan or two.
+  PER ZONE, live and instrumented: all ten zones offered 18-21 cells and ALL TEN
+  RESOLVE; seven of ten at 100%. The only 5 drops are no_covering_item in
+  26916/26917/26918 - real survey gaps in the south-east, not a frame problem.
+  16 of the 44 states drawn were drawn by MORE THAN ONE zone plan (Texas by
+  three) and every one is a single admin_region and a single survey per year -
+  the §7.2 cap key demonstrably did not split. 8 real crops fetched across 3
+  zones, all written.
 Task 12: NOT fixed, and deliberately: the INTER-product rule is untouched, so
   nl_pdok still loses 74% to being third in eu_rest. Changing that collides with
   test_the_provider_cap_is_not_applied_to_the_exempt_blocks ("the first product
