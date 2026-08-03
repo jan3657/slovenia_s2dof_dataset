@@ -25,12 +25,19 @@ into that CRS and tested against the crop bbox. Reprojecting the crop bbox to
 lon/lat and taking the envelope instead would include a wedge of ground
 outside the crop wherever the grid is rotated against the meridian.
 
+In practice the tiles are held on disk rather than opened over the network -
+see `LocalFirstTileOpener` and `scripts/fetch_worldcover_tiles.py`, which
+mirror exactly the tiles the release-ready footprints touch. The bucket
+remains the fallback and the deadline below still bounds it.
+
 No unit test in this package touches the network: the live read is behind an
 injected `open_dataset` callable, and the S3 transport lives only in
 `python -m data.aerial.corpus.label_cover`. `worldcover_gdal_env` is the one
 exception only in appearance - it is configuration for the caller's transport,
 opens nothing itself, and is here so that no caller has to reinvent it. See
 the liveness note by `COVER_READ_TIMEOUT_S` for what happened when one did.
+`LocalFirstTileOpener` is not an exception either: it opens files, and its
+remote fallback is injected.
 """
 from __future__ import annotations
 
