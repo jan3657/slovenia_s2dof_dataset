@@ -165,6 +165,14 @@ worldcover mirror unchanged: 175 tile(s) on disk, 1 not published upstream
 
 Every entry is 36000 x 36000, EPSG:4326, 1/12000 degree, uint8, nodata 0.
 
+**Operational note for the merge.** The tiles are gitignored, so merging brings
+the lockfile and not the 11.6 GB. The fetched mirror is physically at
+`.claude/worktrees/agent-a73d6ffc8d81f2cc6/data/aerial/corpus/worldcover/` -
+move it to `data/aerial/corpus/worldcover/` in the main checkout rather than
+re-downloading, then `python scripts/fetch_worldcover_tiles.py --check` to
+confirm. (Re-running the fetcher also works and takes ~9 minutes; it is
+resumable and will skip anything already verified.)
+
 **What a local read costs, measured on one mirrored tile on this host:** open +
 250 x 250 window = **1.8 ms**, and a bare open + close is 0.8 ms. The remote
 equivalent Task 13 measured through the proxy is ~150 ms warm - so ~83x, before
