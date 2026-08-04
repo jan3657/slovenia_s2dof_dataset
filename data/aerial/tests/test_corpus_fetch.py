@@ -686,6 +686,42 @@ def test_a_crop_outside_its_tile_is_rejected_with_a_reason(tmp_path):
     assert report.rejections["tile_window_error"] == 1
 
 
+def test_a_read_with_a_zero_pixel_axis_is_rejected_not_raised(tmp_path):
+    """A degenerate read must retire ITS crop, never the run.
+
+    `bbox_overlap` refuses a window of zero AREA, but a sliver can still round
+    to zero COLUMNS in the driver. That read reaches `reproject`, which raises
+    a GDAL `CPLE_AppDefinedError` - not a `ResampleError` - so it escapes
+    `fetch_crop`, escapes `run_group`, and `pool.map` re-raises it and kills
+    the whole pool. Measured 2026-08-04: one such crop aborted a 2,001-crop
+    run at 1,978 written, which is what a 74,439-crop run cannot afford.
+    """
+    class _ZeroWidthRaster:
+        name = "zero-width"
+
+        def read_native(self, req, *, transport):
+            from data.aerial.types import NativeRead, Provenance, Radiometry
+            px = np.zeros((1707, 0, 3), np.uint8)      # 0 columns: the fault
+            return NativeRead(
+                pixels=px, valid=np.zeros((1707, 0), bool),
+                radiometry=Radiometry(dtype="uint8", bit_depth=8, nodata=None,
+                                      band_order=("R", "G", "B"),
+                                      colour_space="sRGB", scale=(1.0,),
+                                      offset=(0.0,), codec="deflate"),
+                provenance=Provenance(
+                    source_id="si_dof", product_id="dof050", route_id="cog",
+                    tile_id=req.tile.tile_id, native_window=(0, 0, 0, 1707),
+                    level=None, transform=(0.5, 0.0, BBOX[0], 0.0, -0.5, BBOX[3]),
+                    crs=CRS, source_file_sha256=None, licence_ref="",
+                    route_rendered=False, delivered_gsd_m=0.5))
+
+    report = fetch_pool([_entry("x")],
+                        driver_for=lambda e: (_ZeroWidthRaster(), _LocalTransport()),
+                        out_root=tmp_path / "corpus", workers=1)
+    assert report.rejected == 1, "the crop must be rejected, not raised"
+    assert report.rejections["tile_window_error"] == 1, report.rejections
+
+
 def test_the_crops_of_one_tile_are_dispatched_as_one_work_item(tmp_path):
     """Grouping, not cache luck, is what guarantees one fetch per tile: every
     crop of a tile must be cut inside a single work item, so a cold cache and

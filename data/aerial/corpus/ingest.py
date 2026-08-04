@@ -170,6 +170,7 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
                caps: PoolCaps = DEFAULT_POOL_CAPS,
                boundaries=None, driver_for=None,
                workers: int = DEFAULT_WORKERS,
+               max_in_flight: int | None = None,
                qc_workers: int | None = None,
                dedup_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES,
@@ -228,7 +229,7 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
     if driver_for is None:
         driver_for = registry_driver_factory(registry)
     report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
-                        workers=workers)
+                        workers=workers, max_in_flight=max_in_flight)
 
     if stop_after_fetch:
         # The network half is done. Everything below is CPU work over crops

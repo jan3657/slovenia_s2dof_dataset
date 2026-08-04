@@ -44,6 +44,25 @@ fi
 
 cd "$REPO" || { echo "cannot cd to $REPO" >&2; exit 2; }
 
+if ! python -c "import pyproj" 2>/dev/null; then
+    if [[ -f "/ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate" ]]; then
+        source "/ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate"
+    fi
+fi
+
+# Refuse to run half-configured. The venv activation above is best-effort, and
+# on 2026-08-03 it silently did not take: the fetch died three seconds in on
+# `ModuleNotFoundError: No module named 'pyproj'`, and because this script does
+# not set -e it went on to print the PREVIOUS run's report as if it were this
+# one's. Fail here, where the cause is still legible.
+if ! python -c "import pyproj, rasterio" 2>/dev/null; then
+    echo "FAILED: pyproj/rasterio are not importable, even after trying the venv." >&2
+    echo "  python: $(command -v python)" >&2
+    echo "  Activate the environment yourself and re-run:" >&2
+    echo "    source /ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate" >&2
+    exit 2
+fi
+
 say() { printf '\n=== %s ===\n' "$*"; }
 
 # ── 1. the pool must already exist ───────────────────────────────────────────
@@ -69,6 +88,21 @@ d = json.load(open(sys.argv[1]))
 entries = d.get("entries", d if isinstance(d, list) else [])
 print(f"  pool.json: {len(entries):,} entries")
 PY
+
+# ONE fetch per output directory. Two runs launched 52s apart on 2026-08-03
+# both took this directory: they interleaved their logs, raced on
+# `ingest_report.fetch.json`, and - the part that did the damage - put 2 x
+# `workers` requests on every host, which is what tripped all eight circuit
+# breakers. The politeness limit is per-process, so it only means anything if
+# there is one process.
+exec 9>"$OUT/.fetch.lock" || { echo "cannot create $OUT/.fetch.lock" >&2; exit 2; }
+if ! flock -n 9; then
+    echo "FAILED: another fetch already holds $OUT/.fetch.lock" >&2
+    echo "  A second concurrent run would double the request rate on every host" >&2
+    echo "  and trip their circuit breakers. Wait for it, or use a different" >&2
+    echo "  --out. To find it:  systemctl --user list-units 'fetch*'" >&2
+    exit 2
+fi
 
 # ── 2. prove egress is really direct ─────────────────────────────────────────
 # Unset every proxy variable, then verify a real source host answers. If this
@@ -111,10 +145,23 @@ say "fetching (workers=$WORKERS per host)"
 echo "  started $(date '+%F %T')"
 echo "  log: $OUT/fetch_login.log"
 echo
-echo "  This is long. Run it under nohup or screen so a dropped SSH session"
-echo "  does not kill it:"
-echo "      nohup bash scripts/fetch_on_login_node.sh $OUT $WORKERS &"
+echo "  This is long, and nohup is NOT enough on these login nodes: systemd"
+echo "  tears down the whole user slice at logout unless lingering is on."
+echo "  Measured 2026-08-03, three runs died that way. Launch it detached:"
+echo "      loginctl enable-linger          # once per account"
+echo "      systemd-run --user --unit=fetch \\"
+echo "          bash scripts/fetch_on_login_node.sh $OUT $WORKERS"
+echo "      systemctl --user is-active fetch     # check"
+echo "      journalctl --user -u fetch -f        # follow"
 echo
+
+# A run's own report, told apart from the last one's by MTIME. This script does
+# not `set -e`, so a fetch that dies early still reaches section 4 - and on
+# 2026-08-03 that printed the PREVIOUS run's counts ("written 117, rejected
+# 74322") under a three-second crash, which read exactly like a completed
+# fetch. Anything not newer than this marker is not this run's.
+started_marker="$OUT/.fetch.started"
+: > "$started_marker"
 
 python scripts/smoke_build.py \
     --resume-fetched --allow-incomplete \
@@ -132,12 +179,20 @@ echo "  crops on disk : ${crops:-0}  (${bytes:-0})"
 echo "  reject sidecars: ${rejects:-0}"
 echo "  exit code      : $rc"
 
-python3 - "$OUT" <<'PY'
+python3 - "$OUT" "$started_marker" <<'PY'
 import json, os, sys
-p = os.path.join(sys.argv[1], "ingest_report.fetch.json")
+out, marker = sys.argv[1], sys.argv[2]
+p = os.path.join(out, "ingest_report.fetch.json")
 if not os.path.exists(p):
-    p = os.path.join(sys.argv[1], "ingest_report.json")
+    p = os.path.join(out, "ingest_report.json")
 if not os.path.exists(p):
+    sys.exit()
+# Older than this run started means it belongs to a PREVIOUS run: printing it
+# here is how a crash three seconds in came to be reported as a finished fetch.
+if os.path.getmtime(p) < os.path.getmtime(marker):
+    print(f"  no report from THIS run - {os.path.basename(p)} predates it "
+          f"and belongs to an earlier one, so it is not shown.")
+    print("  Read the traceback above: this run did not reach the fetch.")
     sys.exit()
 d = json.load(open(p))
 c = d.get("counts", {})

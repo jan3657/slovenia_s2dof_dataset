@@ -416,6 +416,25 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
     provenances = tuple(n.provenance for n in natives)
     provenance = provenances[0]
 
+    # A read that came back with no pixels on one axis. `bbox_overlap` already
+    # refuses a window of zero AREA, but a sliver window can still round to
+    # zero COLUMNS or ROWS in the driver, and such a read is not resamplable:
+    # `to_target_grid` hands it to `reproject`, which raises a GDAL
+    # `CPLE_AppDefinedError` - not a `ResampleError`, so the clause below does
+    # not catch it, so it escapes `run_group` and `pool.map` and takes THE
+    # WHOLE RUN with it. Measured 2026-08-04: one such crop
+    # ("Invalid dataset dimensions : 0 x 1707") aborted a 2,001-crop run at
+    # 1,978 written. Rejected here as the tile-window fault it is, so the crop
+    # is retired and the other 74,438 still finish.
+    for tile, read in zip(entry.tiles, natives):
+        h, w = read.pixels.shape[0], read.pixels.shape[1]
+        if h == 0 or w == 0:
+            return _reject(
+                entry, reject_path, "tile_window_error",
+                f"tile {tile.tile_id!r} returned a {w}x{h} read for crop "
+                f"{entry.crop_id!r}; a window that rounds to zero pixels on an "
+                f"axis carries no ground and cannot be resampled")
+
     target = grid_for_bbox(entry.crs, entry.bbox, TARGET_GSD_M)
     if (target.width, target.height) != (CROP_PX, CROP_PX):
         return _reject(entry, reject_path, "wrong_crop_size",

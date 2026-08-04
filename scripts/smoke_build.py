@@ -1979,6 +1979,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--workers", type=int, default=8,
                         help="8 is the measured concurrency knee for OGC routes")
+    parser.add_argument("--max-in-flight", type=int, default=None,
+                        help="groups fetched at once across ALL hosts; default "
+                             "workers x len(hosts). Exists so this can be measured "
+                             "rather than assumed - benchmark it on DISJOINT crop "
+                             "slices, since re-fetching the same crops warms the "
+                             "sources and fakes the result (2026-08-04: wide beat "
+                             "narrow 234s vs 325s, counterbalanced)")
     parser.add_argument("--skip-calibrate", action="store_true")
     parser.add_argument("--stop-after", default="",
                         choices=["", "discovery", "fetch", "ingest", "label",
@@ -2169,6 +2176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stop_after_fetch=stop_after_fetch,
         out_root=out_root, seed=args.seed,
         targets=targets, workers=args.workers,
+        max_in_flight=args.max_in_flight,
         driver_for=smoke_driver_factory(plans, registry, meter))
     report["timings"]["ingest_s"] = round(time.monotonic() - t_ing, 1)
     report["ingest"] = json.loads((out_root / "ingest_report.json").read_text())
