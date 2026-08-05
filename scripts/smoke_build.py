@@ -1936,6 +1936,17 @@ def _install_stall_watchdog(out_root: Path, stall_seconds: int = 900) -> None:
         # 2026-07-31, every stack dump killed the run it was diagnosing - the
         # log ended cleanly at the dump with no traceback, which read exactly
         # like a silent crash.
+        #
+        # STILL A LAST RESORT, EVEN WITH chain=False. Measured 2026-08-05 on
+        # the wedged login-node run: `kill -USR1` wrote 576 lines of stacks and
+        # then killed the process with SIGSEGV mid-dump (systemd recorded
+        # status=139), the same instability that makes
+        # `dump_traceback_later(repeat=True)` unusable here. Walking 128 Python
+        # frames while GDAL's threads are live is not safe in this process.
+        # So: expect a dump to END the run. Take one when the run is already
+        # wedged and worth nothing alive - which is exactly when it paid off,
+        # since those 576 lines identified the `load_registry` bottleneck that
+        # no amount of /proc inspection had.
         faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
 
     def crops() -> int:

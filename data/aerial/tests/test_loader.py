@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 
 import pytest
@@ -192,3 +193,67 @@ def test_malformed_yaml_raises_on_load(tmp_path):
     p.write_text("licences: {}\nsources: not-a-list\n")
     with pytest.raises(Exception):
         load_registry(p)
+
+
+def test_the_same_registry_is_parsed_once_not_once_per_caller(env, monkeypatch):
+    """`load_registry` is on the fetch's PER-GROUP path and had no cache.
+
+    `driver_for(entry)` -> each product's `raster_driver()` -> `load_registry`,
+    once per crop group, each time re-reading the file and re-running the full
+    pydantic validation. Measured 2026-08-05: 80.6 ms per call warm, so a
+    27,786-crop run spends over half an hour of GIL-held parsing doing nothing
+    else - and because the GIL serialises it, sixty-four fetch workers do not
+    make it faster, they queue.
+
+    That is what a stack dump of the wedged login-node run actually showed:
+    22 of 26 threads inside `load_registry`, six of them blocked in
+    `read_text` on the shared filesystem, and NOT ONE in a network call.
+    """
+    tmp_path, lic, ev = env
+    path = _write(tmp_path, _registry_dict())
+
+    parses = []
+    real = yaml.safe_load
+    monkeypatch.setattr(yaml, "safe_load", lambda s: (parses.append(1), real(s))[1])
+
+    first = load_registry(path)
+    for _ in range(20):
+        load_registry(path)
+
+    assert len(parses) == 1, (
+        f"the registry was parsed {len(parses)} times for 21 loads; on the "
+        f"fetch path that is 80ms of GIL per crop group")
+    assert load_registry(path) is first, "callers should share one instance"
+
+
+def test_a_registry_edited_on_disk_is_not_served_from_the_cache(env):
+    """A cache that outlives the file it cached is a correctness bug, not an
+    optimisation: the smoke run edits registries between stages and the tests
+    above rewrite them per case."""
+    tmp_path, lic, ev = env
+    d = _registry_dict()
+    path = _write(tmp_path, d)
+    assert load_registry(path).sources[0].id
+
+    d["excluded"] = {"some_source": "withdrawn for the test"}
+    os.utime(path, None)
+    _write(tmp_path, d)
+
+    assert load_registry(path).excluded == {"some_source": "withdrawn for the test"}, (
+        "a stale registry was served after the file changed")
+
+
+def test_two_different_registry_files_do_not_share_a_cache_entry(env):
+    """Keyed by path, not by 'the last one loaded'."""
+    tmp_path, lic, ev = env
+    a = _write(tmp_path, _registry_dict())
+    other = tmp_path / "other"
+    other.mkdir()
+    d = _registry_dict()
+    d["pending_candidates"] = ["only_in_b"]
+    b = other / "registry.yaml"
+    b.write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True))
+
+    assert load_registry(a).pending_candidates == []
+    assert load_registry(b).pending_candidates == ["only_in_b"]
+    assert load_registry(a).pending_candidates == []

@@ -6,6 +6,7 @@ is not (that is the release gate's job).
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -29,8 +30,53 @@ class ValidationIssue:
     message: str
 
 
+# The parsed registry, keyed by the file it came from AND that file's identity
+# on disk, so an edited registry is never served stale. Guarded by a lock
+# because the fetch pool reaches this from up to `workers x hosts` threads.
+_registry_cache: dict[Path, tuple[tuple[int, int], Registry]] = {}
+_registry_lock = threading.Lock()
+
+
 def load_registry(path: Path) -> Registry:
-    return Registry.model_validate(yaml.safe_load(Path(path).read_text()))
+    """Parse ``registry.yaml``. Repeat loads of an unchanged file are free.
+
+    The cache is not a micro-optimisation. ``load_registry`` sits on the
+    fetch's PER-GROUP path - ``driver_for(entry)`` calls each product's
+    ``raster_driver()``, which calls this - and it cost 80.6 ms per call warm:
+    a 27,786-crop run spent over half an hour of GIL-held YAML parsing and
+    pydantic validation, re-reading the same 68 KB file off a shared
+    filesystem tens of thousands of times. Because the GIL serialises it,
+    widening the pool did not help; the workers queued.
+
+    That is not a theory about what it costs. A stack dump of the login-node
+    run wedged on 2026-08-05 caught 26 threads: 22 were inside this function,
+    six of those blocked in ``read_text`` on ceph, and NOT ONE was in a
+    network call. The run was not fetching. It was parsing this file.
+
+    Keyed on ``(st_mtime_ns, st_size)`` rather than path alone, because tests
+    and the smoke run both rewrite registries in place and a cache that
+    outlived its file would be a correctness bug rather than a speed-up.
+    Sharing one instance is safe: every schema model is
+    ``ConfigDict(frozen=True)``.
+    """
+    resolved = Path(path).resolve()
+    st = resolved.stat()
+    stamp = (st.st_mtime_ns, st.st_size)
+
+    with _registry_lock:
+        hit = _registry_cache.get(resolved)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+
+    # Parsed OUTSIDE the lock: it is the expensive part, and holding a global
+    # lock across it would re-serialise exactly what this cache exists to stop.
+    # A concurrent duplicate parse is harmless - both produce equal values and
+    # the last writer wins.
+    registry = Registry.model_validate(yaml.safe_load(resolved.read_text()))
+
+    with _registry_lock:
+        _registry_cache[resolved] = (stamp, registry)
+    return registry
 
 
 def iter_routes(registry: Registry) -> Iterator[tuple[Source, Product, AccessRoute]]:
