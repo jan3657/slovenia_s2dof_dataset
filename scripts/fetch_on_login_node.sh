@@ -105,24 +105,72 @@ if ! flock -n 9; then
 fi
 
 # ── 2. prove egress is really direct ─────────────────────────────────────────
-# Unset every proxy variable, then verify a real source host answers. If this
-# node turns out to need the proxy after all, stop now rather than spending
+# Unset every proxy variable, then verify the source hosts THIS RUN STILL NEEDS
+# actually answer. If a node cannot reach them, stop now rather than spending
 # hours discovering it one timeout at a time.
+#
+# Probe every remaining host, not one. A single hardcoded probe host is wrong in
+# both directions, and both were observed on 2026-08-05:
+#   * false NEGATIVE - the probe was naipeuwest, NAIP finished (8 of 38,481
+#     left), and naipeuwest is blocked from nsc-vfp002. The script refused a
+#     node that could reach 22,911 of the 28,135 crops still outstanding.
+#   * false POSITIVE - egress here is per-host, not per-node. swisstopo, pdok
+#     and ign.es answer in under 0.2s while naipeuwest, nz-imagery, dop20,
+#     fvg.it and eprostor all time out. Any one of the first three would have
+#     certified this node as having "direct egress" for all eight.
+# So: reachability is a property of a (node, host) PAIR, and the only question
+# worth asking is how much of the remaining work this node can actually do.
 say "checking direct egress (no proxy)"
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
 export NO_PROXY='*' no_proxy='*'
 
-PROBE="https://naipeuwest.blob.core.windows.net/naip"
 # Trust curl's EXIT CODE, not the status line. A failed request still prints a
 # %{http_code}, and on a retry it prints one PER ATTEMPT - "000000" - which an
 # equality test against "000" silently passes. That bug was in this script and
 # would have certified a proxied node as having direct egress.
-code=$(curl -s -o /dev/null --max-time 25 -w '%{http_code}' "$PROBE" 2>/dev/null)
-curl_rc=$?
-if [[ $curl_rc -ne 0 || ! "$code" =~ ^[2-4][0-9][0-9]$ ]]; then
+probe_report=$(python3 - "$OUT" <<'PY'
+import json, os, subprocess, sys, collections
+out = sys.argv[1]
+entries = json.load(open(os.path.join(out, "pool.json")))
+entries = entries.get("entries", entries if isinstance(entries, list) else [])
+have = set()
+for root, _, files in os.walk(os.path.join(out, "crops")):
+    for f in files:
+        if f.endswith(".png"):
+            have.add(os.path.splitext(f)[0])
+# Only hosts with work LEFT matter. A finished product's host being unreachable
+# is not a reason to refuse the node.
+pending = collections.Counter()
+for e in entries:
+    if (e.get("crop_id") or "") in have:
+        continue
+    href = e.get("href") or ""
+    if "//" in href:
+        pending[href.split("//")[1].split("/")[0]] += 1
+reachable = blocked = 0
+for host, n in pending.most_common():
+    p = subprocess.run(
+        ["curl", "-s", "-o", "/dev/null", "--max-time", "20", "-w", "%{http_code}",
+         f"https://{host}/"], capture_output=True, text=True)
+    code = p.stdout.strip()[-3:]
+    ok = p.returncode == 0 and code[:1] in "234"
+    print(f"  {'reachable' if ok else 'BLOCKED  '}  {n:>6} crops  {host}"
+          f"{'' if ok else f'  (curl exit {p.returncode})'}")
+    if ok:
+        reachable += n
+    else:
+        blocked += n
+print(f"REACHABLE={reachable} BLOCKED={blocked}")
+PY
+)
+echo "$probe_report" | grep -v '^REACHABLE='
+reachable=$(sed -n 's/.*REACHABLE=\([0-9]*\).*/\1/p' <<<"$probe_report")
+blocked=$(sed -n 's/.*BLOCKED=\([0-9]*\)$/\1/p' <<<"$probe_report")
+
+if [[ -z "$reachable" || "$reachable" -eq 0 ]]; then
     cat >&2 <<EOF
-  FAILED: $PROBE did not answer with the proxy unset.
-  (curl exit $curl_rc, http_code "$code")
+
+  FAILED: no source host with outstanding work answered with the proxy unset.
 
 This node does not have direct egress, so running here buys nothing. Either use
 a node that does, or run the fetch on a compute node and accept the proxy's
@@ -131,7 +179,14 @@ is that this half runs without them.
 EOF
     exit 1
 fi
-echo "  reachable without a proxy (HTTP $code) - good"
+echo
+echo "  $reachable crops reachable from here without a proxy; $blocked blocked."
+if [[ "${blocked:-0}" -gt 0 ]]; then
+    echo "  The blocked hosts will time out, trip their breakers early and shed"
+    echo "  their crops as 'host_circuit_open'. That is not a loss: those sheds"
+    echo "  are never persisted, so a later pass from a node that CAN reach them"
+    echo "  picks them all up."
+fi
 
 # ── 3. fetch ─────────────────────────────────────────────────────────────────
 # --resume-fetched   reuse the pool discovery already built; do not re-discover

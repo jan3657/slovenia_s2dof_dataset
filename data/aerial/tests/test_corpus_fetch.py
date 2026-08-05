@@ -278,12 +278,17 @@ def test_a_driver_failure_is_recorded_not_raised(tmp_path):
         name = "boom"
 
         def read_native(self, req, *, transport):
-            raise OSError("connection reset")
+            # A fault of the FILE, deliberately: this test is about a driver
+            # raising being recorded rather than aborting the run, and its
+            # original "connection reset" message now classifies - correctly -
+            # as a host fault, which is not persisted. See
+            # `is_connect_failure`.
+            raise OSError("unsupported compression scheme 34925")
 
     out = fetch_crop(_entry("nowhere.tif"), raster=_Boom(),
                      transport=_LocalTransport(), out_root=tmp_path / "corpus")
     assert out.status == "rejected" and out.reason == "read_failed"
-    assert "connection reset" in out.detail
+    assert "unsupported compression" in out.detail
 
 
 def test_a_fully_valid_crop_writes_no_mask_sidecar(tmp_path):
@@ -1320,6 +1325,242 @@ def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(
     # a name that never resolved cost the host no WIDTH: the thread came back.
     assert report.host_permits_retired == {}
     assert list(root.rglob("*.reject.json")) == []
+
+
+class _RefusedConnectionRaster:
+    """A read whose TCP connection is refused - through the REAL transport.
+
+    Same discipline as `_ResolveTimeoutRaster`: raising
+    `requests.ConnectionError` here would pin nothing, because the question is
+    what the production stack actually DELIVERS to `fetch_crop`. So this opens
+    a socket, closes it, and drives `HttpsTransport.get` at the now-dead port.
+    No network leaves the machine - the peer is a closed loopback port.
+    """
+    name = "refused"
+
+    def __init__(self, port, attempts=None, lock=None):
+        self.port, self.attempts, self.lock = port, attempts, lock
+
+    def read_native(self, req, *, transport):
+        if self.attempts is not None:
+            with self.lock:
+                self.attempts.append(req.tile.tile_id)
+        transport.get(f"https://127.0.0.1:{self.port}/sheet.tif", timeout=5)
+        raise AssertionError("a closed port should have refused this")
+
+
+@pytest.fixture
+def dead_port():
+    """A loopback port with nothing listening on it."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def test_a_host_that_refuses_connections_does_not_retire_its_crops(
+        tmp_path, dead_port):
+    """A connection that never opened is a fact about the ENDPOINT, not about
+    the crop behind it, so it must not be persisted as a `.reject.json`.
+
+    Measured on 2026-08-05: fetching from `nsc-vfp002`, which has no route to
+    `nz-imagery`, wrote 84 `read_failed` sidecars in twenty minutes before the
+    breaker tripped. Every one of those crops is PERFECTLY GOOD and reachable
+    from a login node - but `fetch_crop` classifies any read exception as
+    `read_failed`, which persists, and `fetch_crop` skips a crop that already
+    has a reject sidecar. So a later run from a node that CAN reach the host
+    skips them forever. 165 crops across four products were retired this way
+    before it was caught.
+
+    Same shape as `resolve_timeout`, which is already handled: count it
+    against the host so the run sheds the host, and write nothing to disk.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+    from data.aerial.drivers.transport.https import HttpsTransport
+
+    attempts, lock = [], threading.Lock()
+    entries = _hosted_entries(tmp_path, "refusing.example", 5)
+    root = tmp_path / "corpus"
+
+    report = _run_bounded(
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (
+                               _RefusedConnectionRaster(dead_port, attempts, lock),
+                               HttpsTransport()),
+                           out_root=root, workers=1, max_in_flight=1,
+                           group_timeout_s=30.0, host_failure_limit=2),
+        seconds=60)
+
+    assert list(root.rglob("*.reject.json")) == [], (
+        "a refused connection retired these crops permanently; a later run "
+        "from a node that can reach the host will skip them")
+    assert report.rejections == {"connect_failed": 2, "host_circuit_open": 3}
+    assert len(attempts) == 2, f"the host was ground through, not shed: {attempts}"
+    assert report.breaker_trips == {"refusing.example": "consecutive_timeouts"}
+
+
+class _GdalCurlErrorRaster:
+    """GDAL's own HTTP client failing to connect.
+
+    A second, unrelated delivery path: GDAL does not use `requests`, so its
+    failures arrive as `RasterioIOError` carrying libcurl's message as TEXT,
+    with no typed cause anywhere in the chain. The message below is verbatim
+    from a sidecar the 2026-08-05 run wrote against `nz-imagery`.
+    """
+    name = "gdal-curl"
+
+    def __init__(self, message, attempts=None, lock=None):
+        self.message, self.attempts, self.lock = message, attempts, lock
+
+    def read_native(self, req, *, transport):
+        if self.attempts is not None:
+            with self.lock:
+                self.attempts.append(req.tile.tile_id)
+        from rasterio.errors import RasterioIOError
+        raise RasterioIOError(self.message)
+
+
+@pytest.mark.parametrize("message", [
+    "CURL error: Connection timed out after 30001 milliseconds",
+    "CURL error: Failed to connect to nz-imagery.s3.amazonaws.com port 443",
+    "CURL error: Recv failure: Connection reset by peer",
+])
+def test_gdals_curl_connection_errors_are_not_persisted_either(
+        tmp_path, message):
+    """The other half of the fault surface, and the reason this classifies on
+    text at all.
+
+    GDAL reports through `RasterioIOError` with libcurl's message in the
+    string and NOTHING typed in the chain, so the `isinstance` walk that
+    catches the `requests` family cannot see these. 40 of the 165 crops
+    retired on 2026-08-05 failed this way.
+    """
+    from data.aerial.corpus.fetch import fetch_pool
+
+    attempts, lock = [], threading.Lock()
+    entries = _hosted_entries(tmp_path, "gdalhost.example", 4)
+    root = tmp_path / "corpus"
+
+    report = _run_bounded(
+        lambda: fetch_pool(entries,
+                           driver_for=lambda e: (
+                               _GdalCurlErrorRaster(message, attempts, lock),
+                               _LocalTransport()),
+                           out_root=root, workers=1, max_in_flight=1,
+                           group_timeout_s=30.0, host_failure_limit=2),
+        seconds=60)
+
+    assert list(root.rglob("*.reject.json")) == [], (
+        f"{message!r} retired these crops permanently")
+    assert report.rejections == {"connect_failed": 2, "host_circuit_open": 2}
+
+
+# Every distinct failure recorded by the 2026-08-05 pilot50k run, verbatim from
+# its `.reject.json` sidecars, with the count that was actually observed. The
+# question each one has to answer is the same: did the endpoint deliver bytes?
+# If it never did, the crop is untouched and must stay retryable; if the server
+# ANSWERED - a 404, a blank image, a refusal in XML - that is the crop's own
+# fault and must persist, or every rerun re-fetches known-dead crops forever.
+_RECORDED_FAILURES = [
+    # (observed count, reason, exception text)
+    (12, "connect_failed",
+     "ChunkedEncodingError(ProtocolError('Connection broken: IncompleteRead("
+     "0 bytes read, 8192 more expected)', IncompleteRead(0 bytes read, 8192 "
+     "more expected)))"),
+    (6, "connect_failed",
+     "SSLError(MaxRetryError(\"HTTPSConnectionPool(host='www.ign.es', port=443)"
+     ": Max retries exceeded (Caused by SSLError(SSLEOFError(8, '[SSL: "
+     "UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol')))\"))"),
+    (2, "connect_failed",
+     "SSLError(MaxRetryError(\"HTTPSConnectionPool(host='ipi.eprostor.gov.si', "
+     "port=443): Max retries exceeded (Caused by SSLError(SSLEOFError(8, "
+     "'[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of "
+     "protocol (_ssl.c:1016)')))\"))"),
+    (1, "connect_failed",
+     "HTTPError('502 Server Error: Bad Gateway for url: "
+     "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS')"),
+    # --- the server answered: these stay the crop's fault ---
+    (60, "read_failed", "RasterioIOError('HTTP response code: 404')"),
+    (20, "read_failed",
+     "RasterioIOError(\"'/vsicurl/https://nz-imagery.s3-ap-southeast-2."
+     "amazonaws.com/auckland/BA31_5000_0504.tiff' does not exist in the file "
+     "system, and is not recognized as a supported dataset name.\")"),
+    (1, "read_failed",
+     "WmsBlankResponseError('WMS GetMap returned a blank image - per-band std "
+     "[0.0, 0.0, 0.0] below the 5.0 floor')"),
+    (1, "read_failed",
+     "WmsServiceExceptionError('WMS GetMap returned XML, not an image - the "
+     "service refused the request in-band')"),
+    (1, "read_failed",
+     "HTTPError('500 Server Error: Internal Server Error for url: "
+     "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS')"),
+    (7, "read_failed",
+     "RasterioIOError('Read failed. See previous exception for details.')"),
+]
+
+
+@pytest.mark.parametrize("count,expected,text", _RECORDED_FAILURES,
+                         ids=[f"{c}x-{r}-{t[:28]}"
+                              for c, r, t in _RECORDED_FAILURES])
+def test_every_failure_the_pilot_run_recorded_is_classified_by_whether_bytes_arrived(
+        tmp_path, count, expected, text):
+    """Regression table built from real sidecars, not from imagination.
+
+    The first four shapes are why a chain walk alone is not enough:
+    `requests.exceptions.SSLError` and `ChunkedEncodingError` are
+    `RequestException` -> `IOError`, NOT builtin `ConnectionError`, and their
+    causes bottom out in `SSLEOFError` and `IncompleteRead` - neither of which
+    is a connection error by type either. 21 crops were retired by those three
+    shapes alone.
+    """
+    class _Raiser:
+        name = "recorded"
+
+        def read_native(self, req, *, transport):
+            raise OSError(text)
+
+    root = tmp_path / "corpus"
+    out = fetch_crop(_entry("nowhere.tif"), raster=_Raiser(),
+                     transport=_LocalTransport(), out_root=root)
+
+    assert out.reason == expected, (
+        f"{count} crops failed this way in production; classifying it as "
+        f"{out.reason!r} instead of {expected!r} "
+        f"{'retires them permanently' if expected == 'connect_failed' else 'makes every rerun re-fetch dead crops'}")
+    persisted = list(root.rglob("*.reject.json"))
+    assert bool(persisted) == (expected == "read_failed"), (
+        f"reason {expected!r} should "
+        f"{'write' if expected == 'read_failed' else 'not write'} a sidecar")
+
+
+def test_a_source_that_answers_with_a_bad_raster_is_still_the_crops_own_fault(
+        tmp_path):
+    """The other side of the line, so the fix cannot quietly swallow real
+    rejects: if the server ANSWERED, the failure is about the crop and must
+    still be persisted. A classifier that called everything a host fault would
+    make every run retry genuinely dead crops forever."""
+    from data.aerial.corpus.fetch import fetch_pool
+    from rasterio.errors import RasterioIOError
+
+    class _NotARaster:
+        name = "answered"
+
+        def read_native(self, req, *, transport):
+            raise RasterioIOError(
+                "'/vsicurl/https://answered.example/x.tif' not recognized as "
+                "a supported file format")
+
+    entries = _hosted_entries(tmp_path, "answered.example", 2)
+    root = tmp_path / "corpus"
+    report = fetch_pool(entries,
+                        driver_for=lambda e: (_NotARaster(), _LocalTransport()),
+                        out_root=root, workers=1)
+
+    assert report.rejections == {"read_failed": 2}
+    assert len(list(root.rglob("*.reject.json"))) == 2, (
+        "a server that answered with junk is a fact about the crop and must "
+        "stay persisted, or every rerun re-fetches known-dead crops")
 
 
 def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):

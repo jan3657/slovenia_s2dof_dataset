@@ -49,6 +49,7 @@ from data.aerial.corpus.tile_cache import (
     tile_cache_key_for, window_native_read,
 )
 from data.aerial.drivers.raster.footprint import FootprintBandError, split_footprint
+from data.aerial.drivers.transport.faults import is_connect_failure
 from data.aerial.drivers.transport.resolver import (
     install_bounded_resolver, is_resolve_timeout,
 )
@@ -72,12 +73,13 @@ FETCH_REJECT_REASONS = (
     "missing_rgb_bands",
     "wrong_crop_size",
     "too_many_source_tiles",        # over MAX_TILES_PER_CROP; never truncated
-    # The three below are facts about an ENDPOINT, not about a crop, so unlike
+    # The four below are facts about an ENDPOINT, not about a crop, so unlike
     # every reason above they are NOT persisted as a `.reject.json`: a resumed
     # run must retry them. See `abandoned` inside `fetch_pool`.
     "fetch_timeout",                # the group blew its wall-clock budget
     "host_circuit_open",            # its host had already been taken out
     "resolve_timeout",              # the host's name stopped resolving
+    "connect_failed",               # the connection never carried bytes
 )
 
 
@@ -384,6 +386,15 @@ def fetch_crop(entry: PoolEntry, *, raster, transport, out_root: Path,
             # production path. See `is_resolve_timeout` for the measured
             # wrapping.
             return FetchOutcome(entry.crop_id, "rejected", "resolve_timeout",
+                                repr(exc))
+        if is_connect_failure(exc):
+            # The connection never carried bytes, so nothing was learned about
+            # the CROP - only about this node's route to the host. Persisting
+            # it as `read_failed` retired 165 good crops on 2026-08-05, because
+            # `fetch_crop` skips anything that already has a reject sidecar and
+            # a later run from a node with a route would never retry them.
+            # Not persisted, and counted against the host so the run sheds it.
+            return FetchOutcome(entry.crop_id, "rejected", "connect_failed",
                                 repr(exc))
         return _reject(entry, reject_path, "read_failed", repr(exc))
 
@@ -1009,7 +1020,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
             # would grind through that host's entire backlog one deadline at a
             # time - the failure mode the bounded resolver would otherwise
             # trade the original hang for.
-            if any(o.reason == "resolve_timeout" for o in outcomes):
+            if any(o.reason in ("resolve_timeout", "connect_failed")
+                   for o in outcomes):
                 breaker.record_timeout(host)
             else:
                 breaker.record_success(host)
