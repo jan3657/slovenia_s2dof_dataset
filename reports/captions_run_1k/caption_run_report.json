@@ -1,0 +1,248 @@
+{
+  "code_versions": {
+    "caption_policy_version": "captions_v2.1",
+    "ccr_schema": "ccr_v2",
+    "hr_texture_provenance": "hr_texture_v1",
+    "label_code_version": "ccr_v2_2026-08-07"
+  },
+  "contradictions": {
+    "captions_checked": 2000,
+    "examples": [],
+    "total": 0
+  },
+  "determinism": {
+    "columns": [
+      "ccr_v2",
+      "caption_tier0",
+      "caption_tier1",
+      "canonical_tuple",
+      "semantic_hash"
+    ],
+    "crops_rechecked": 50,
+    "detail": [],
+    "identical": true,
+    "mismatches": 0,
+    "subprocess_seconds": 21.0
+  },
+  "entropy": {
+    "all": {
+      "0": {
+        "canonical": {
+          "chao1": 789.7,
+          "distinct": 336,
+          "entropy_bits": 7.1223,
+          "n": 1000
+        },
+        "surface": {
+          "chao1": 895.0,
+          "distinct": 367,
+          "entropy_bits": 7.2731,
+          "mean_words": 16.14,
+          "median_words": 16.0,
+          "n": 1000
+        }
+      },
+      "1": {
+        "canonical": {
+          "chao1": 1947.6,
+          "distinct": 629,
+          "entropy_bits": 8.8247,
+          "n": 1000
+        },
+        "surface": {
+          "chao1": 500500.0,
+          "distinct": 1000,
+          "entropy_bits": 9.9658,
+          "mean_words": 30.43,
+          "median_words": 30.0,
+          "n": 1000
+        }
+      }
+    },
+    "eu_rest": {
+      "0": {
+        "canonical": {
+          "chao1": 249.2,
+          "distinct": 116,
+          "entropy_bits": 6.2339,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 295.1,
+          "distinct": 127,
+          "entropy_bits": 6.3644,
+          "mean_words": 16.16,
+          "median_words": 16.0,
+          "n": 250
+        }
+      },
+      "1": {
+        "canonical": {
+          "chao1": 687.3,
+          "distinct": 195,
+          "entropy_bits": 7.4252,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 31375.0,
+          "distinct": 250,
+          "entropy_bits": 7.9658,
+          "mean_words": 29.82,
+          "median_words": 30.0,
+          "n": 250
+        }
+      }
+    },
+    "naip": {
+      "0": {
+        "canonical": {
+          "chao1": 368.8,
+          "distinct": 156,
+          "entropy_bits": 6.8365,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 413.4,
+          "distinct": 161,
+          "entropy_bits": 6.8825,
+          "mean_words": 16.53,
+          "median_words": 17.0,
+          "n": 250
+        }
+      },
+      "1": {
+        "canonical": {
+          "chao1": 1097.0,
+          "distinct": 207,
+          "entropy_bits": 7.5652,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 31375.0,
+          "distinct": 250,
+          "entropy_bits": 7.9658,
+          "mean_words": 31.39,
+          "median_words": 31.0,
+          "n": 250
+        }
+      }
+    },
+    "si_neighbours": {
+      "0": {
+        "canonical": {
+          "chao1": 197.7,
+          "distinct": 103,
+          "entropy_bits": 5.953,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 272.0,
+          "distinct": 116,
+          "entropy_bits": 6.0995,
+          "mean_words": 16.6,
+          "median_words": 16.0,
+          "n": 250
+        }
+      },
+      "1": {
+        "canonical": {
+          "chao1": 576.2,
+          "distinct": 183,
+          "entropy_bits": 7.3102,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 31375.0,
+          "distinct": 250,
+          "entropy_bits": 7.9658,
+          "mean_words": 31.29,
+          "median_words": 31.0,
+          "n": 250
+        }
+      }
+    },
+    "southern": {
+      "0": {
+        "canonical": {
+          "chao1": 232.7,
+          "distinct": 85,
+          "entropy_bits": 5.3108,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 281.2,
+          "distinct": 89,
+          "entropy_bits": 5.4184,
+          "mean_words": 15.25,
+          "median_words": 16.0,
+          "n": 250
+        }
+      },
+      "1": {
+        "canonical": {
+          "chao1": 694.7,
+          "distinct": 150,
+          "entropy_bits": 6.6902,
+          "n": 250
+        },
+        "surface": {
+          "chao1": 31375.0,
+          "distinct": 250,
+          "entropy_bits": 7.9658,
+          "mean_words": 29.23,
+          "median_words": 29.0,
+          "n": 250
+        }
+      }
+    }
+  },
+  "failures": {
+    "by_stage": {},
+    "first_error_per_stage": {},
+    "pinned": 1000,
+    "rate": 0.0,
+    "total": 0
+  },
+  "generated": "2026-08-07T12:52:32",
+  "multi_tile": {
+    "cover_stage_failures": 0,
+    "multi_tile_crops_succeeded": 1
+  },
+  "pinned": 1000,
+  "rows": 1000,
+  "run": {
+    "corpus": "/ceph/grid/home/jd3099/corpus/pilot50k",
+    "mirror": "/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset/data/aerial/corpus/worldcover",
+    "seed": 1,
+    "selection": {
+      "mode": "sample",
+      "n": 1000,
+      "seed": 1
+    },
+    "shard_size": 5000,
+    "workers": 32
+  },
+  "shard_count": 1,
+  "throughput": {
+    "crops_per_second": 34.35,
+    "crops_processed_this_run": 1000,
+    "extrapolation_1m": {
+      "basis": "measured worker-seconds per crop, ideal scaling to 62 workers on one node",
+      "crops": 1000000,
+      "projected_hours": 3.87,
+      "projected_seconds": 13927,
+      "workers": 62
+    },
+    "parallel_efficiency": 0.927,
+    "wall_s_per_crop": 0.0291,
+    "wall_seconds": 29.12,
+    "worker_s_per_crop": 0.8634,
+    "worker_s_per_crop_by_stage": {
+      "cover": 0.0651,
+      "io": 0.2103,
+      "render": 0.0007,
+      "texture": 0.5873
+    },
+    "workers": 32
+  }
+}
