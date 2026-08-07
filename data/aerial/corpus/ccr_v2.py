@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Mapping, Optional
+from typing import Mapping
 
 from data.aerial.corpus.ccr import CANONICAL_GSD_M, CULTIVATED_PROPORTION, DENSITY_BINS
 from data.aerial.corpus.label_cover import (

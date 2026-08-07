@@ -1,0 +1,261 @@
+"""Caption rendering over ccr_v2 records, and the HR texture statistics.
+
+    python -m pytest data/aerial/tests/test_captions_v2.py -v
+
+The load-bearing property is ZERO CONTRADICTION on real data: over all 101
+shipped smoke records, both tiers, no cover noun (nor any of its synonyms)
+may appear unless the measured proportion clears its naming floor, and the
+v1 falsehoods ("fallow fields", the wrong-mode anchors) may appear in no
+caption at all. This operationalizes gate 0A.5's "unsupported-claim rate 0",
+which the audit found untestable against v1.
+"""
+from __future__ import annotations
+
+import json
+import random
+
+import numpy as np
+import pytest
+
+from data.aerial.corpus.captions_v2 import (
+    BANNED_SUBSTRINGS, COVER_MENTION_FLOOR, COVER_NOUNS, HEAD_FRAMES,
+    MAX_WORDS, SCENE_CONFIDENCE_T, caption_seed, render_caption,
+)
+from data.aerial.corpus.ccr_v2 import ccr_v2_from_v1
+from data.aerial.corpus.texture_stats import (
+    COHERENCE_GRID_T, EDGE_HIGH_T, EDGE_LOW_T, GREEN_LUSH_T,
+    HR_TEXTURE_PROVENANCE, SHADOW_PHRASE_T, texture_stats,
+)
+from data.aerial.tests.test_ccr_v2 import (
+    needs_release, release_rows, upgraded,
+)
+
+
+def upgraded_records() -> list[dict]:
+    return [upgraded(row) for row in release_rows()]
+
+
+def render_all(tier: int) -> list[tuple[dict, str]]:
+    return [(rec, render_caption(rec, tier=tier))
+            for rec in upgraded_records()]
+
+
+def assert_faithful(caption: str, record: dict) -> None:
+    """Every claim in `caption` is backed by `record`'s measurements."""
+    low = caption.lower()
+    vector = record["slots"]["cover_proportions"]["value"]
+    for cls, nouns in COVER_NOUNS.items():
+        floor = COVER_MENTION_FLOOR[cls]
+        for noun in nouns:
+            if noun in low:
+                assert vector.get(cls, 0.0) >= floor, \
+                    f"{noun!r} said with {cls}={vector.get(cls)} < {floor}: " \
+                    f"{caption!r}"
+    if "cultivated" in low:
+        assert vector.get("cropland", 0.0) >= 0.20, caption
+    for banned in BANNED_SUBSTRINGS:
+        assert banned not in low, caption
+    assert not any(ch.isdigit() for ch in caption), caption
+
+
+# --- zero contradiction on all real records, both tiers ---------------------
+@needs_release
+@pytest.mark.parametrize("tier", (0, 1))
+def test_no_caption_contradicts_its_cover_vector(tier):
+    rendered = render_all(tier)
+    assert len(rendered) == 101
+    for record, caption in rendered:
+        assert_faithful(caption, record)
+
+
+@needs_release
+@pytest.mark.parametrize("tier", (0, 1))
+def test_every_caption_is_a_bounded_nonempty_sentence(tier):
+    for record, caption in render_all(tier):
+        words = caption.split()
+        assert 4 <= len(words) <= MAX_WORDS, caption
+        assert caption.endswith(".")
+        assert caption[0].isupper()
+
+
+@needs_release
+def test_the_scene_family_head_stays_out_of_captions_until_validated():
+    """53%-accurate labels stay out of captions until per-block validation
+    exists. Measured here so the gate design stays honest: a 0.75 confidence
+    threshold ALONE would let the scene head into most captions (61/101 real
+    records clear it, because the posterior is renormalised over the
+    admissible set), which is why rendering sits behind an explicit switch
+    and not just the threshold."""
+    from data.aerial.corpus.captions_v2 import SCENE_RENDERING_ENABLED
+
+    assert SCENE_RENDERING_ENABLED is False
+    confident = [rec for rec in upgraded_records()
+                 if (rec["slots"]["scene_family"].get("confidence") or 0.0)
+                 >= SCENE_CONFIDENCE_T]
+    assert len(confident) == 61
+    for tier in (0, 1):
+        for _, caption in render_all(tier):
+            assert "likely" not in caption
+            assert "consistent with" not in caption
+
+
+# --- determinism ------------------------------------------------------------
+@needs_release
+@pytest.mark.parametrize("tier", (0, 1))
+def test_rendering_twice_yields_the_identical_string(tier):
+    for rec in upgraded_records():
+        assert render_caption(rec, tier=tier) == \
+            render_caption(rec, tier=tier)
+
+
+@needs_release
+def test_an_explicit_seed_is_reproducible_and_changes_the_surface_form():
+    rec = upgraded_records()[0]
+    a = render_caption(rec, tier=1, rng_seed=7)
+    b = render_caption(rec, tier=1, rng_seed=7)
+    assert a == b
+    variants = {render_caption(rec, tier=1, rng_seed=s) for s in range(12)}
+    assert len(variants) > 1
+
+
+def test_the_default_seed_is_a_stable_hash_of_the_crop_id():
+    assert caption_seed("x") == caption_seed("x")
+    assert caption_seed("x") != caption_seed("y")
+
+
+@needs_release
+def test_tier1_heads_vary_across_crops():
+    heads = set()
+    for _, caption in render_all(1):
+        for frame in HEAD_FRAMES:
+            if caption.lower().startswith(frame):
+                heads.add(frame)
+    assert len(heads) >= 3, heads
+
+
+@needs_release
+def test_tier1_is_richer_than_tier0():
+    """The paraphrase machinery must buy surface diversity: strictly more
+    distinct strings than the fixed template over the same 101 records."""
+    tier0 = {caption for _, caption in render_all(0)}
+    tier1 = {caption for _, caption in render_all(1)}
+    assert len(tier1) > len(tier0)
+
+
+# --- honest missingness -----------------------------------------------------
+def empty_record() -> dict:
+    return ccr_v2_from_v1(json.dumps({"crop_id": "empty", "slots": {},
+                                      "metadata": {}}), {}, 0.0)
+
+
+@pytest.mark.parametrize("tier", (0, 1))
+def test_an_empty_cover_record_still_renders_a_valid_minimal_caption(tier):
+    caption = render_caption(empty_record(), tier=tier)
+    assert caption.endswith(".")
+    assert 3 <= len(caption.split()) <= MAX_WORDS
+    low = caption.lower()
+    for nouns in COVER_NOUNS.values():
+        for noun in nouns:
+            assert noun not in low, caption
+
+
+def test_season_is_silent_below_day_or_month_precision():
+    rec = empty_record()
+    rec["slots"]["season_calendar"] = {"value": "summer",
+                                       "precision": "range",
+                                       "provenance": "acquisition_calendar"}
+    assert "summer" not in render_caption(rec, tier=1)
+    rec["slots"]["season_calendar"]["precision"] = "day"
+    assert "summer" in render_caption(rec, tier=1)
+
+
+def test_an_unknown_tier_is_refused_in_words():
+    with pytest.raises(ValueError):
+        render_caption(empty_record(), tier=2)
+
+
+# --- texture statistics on synthetic images ---------------------------------
+def checkerboard(size=256, cell=8) -> np.ndarray:
+    yy, xx = np.indices((size, size))
+    board = (((yy // cell) + (xx // cell)) % 2).astype(np.float64)
+    return np.stack([board, board, board], axis=2)
+
+
+def test_a_checkerboard_is_high_detail_on_a_regular_grid():
+    stats = texture_stats(checkerboard())
+    assert stats["provenance"] == HR_TEXTURE_PROVENANCE
+    assert stats["edge_density"]["value"] > EDGE_HIGH_T
+    assert stats["edge_density"]["category"] == "high_detail"
+    assert stats["orientation_coherence"]["value"] >= COHERENCE_GRID_T
+    assert stats["orientation_coherence"]["category"] == "regular_grid"
+
+
+def test_a_flat_image_is_low_detail_with_no_orientation_claim():
+    flat = np.full((64, 64, 3), 0.5)
+    stats = texture_stats(flat)
+    assert stats["edge_density"]["value"] < EDGE_LOW_T
+    assert stats["edge_density"]["category"] == "low_detail"
+    assert stats["orientation_coherence"]["category"] is None
+
+
+def test_a_green_image_over_vegetated_cover_reads_lush():
+    green = np.zeros((64, 64, 3))
+    green[:, :, 1] = 0.8
+    stats = texture_stats(green, {"grassland": 1.0})
+    assert stats["greenness"]["value"] > GREEN_LUSH_T
+    assert stats["greenness"]["category"] == "lush_vegetation"
+
+
+def test_greenness_is_never_phrased_without_vegetated_cover():
+    green = np.zeros((64, 64, 3))
+    green[:, :, 1] = 0.8
+    assert texture_stats(green, {"built_up": 1.0})["greenness"][
+        "category"] is None
+    assert texture_stats(green)["greenness"]["category"] is None
+
+
+def test_a_dark_image_earns_the_long_shadow_class_and_a_bright_one_does_not():
+    dark = np.full((64, 64, 3), 0.05)
+    bright = np.full((64, 64, 3), 0.8)
+    assert texture_stats(dark)["shadow_fraction"]["value"] > SHADOW_PHRASE_T
+    assert texture_stats(dark)["shadow_fraction"]["category"] == \
+        "long_shadows"
+    assert texture_stats(bright)["shadow_fraction"]["category"] is None
+
+
+def test_texture_phrases_flow_into_tier1_captions():
+    rec = empty_record()
+    rec["slots"]["hr_texture"] = {
+        "value": texture_stats(checkerboard()),
+        "provenance": HR_TEXTURE_PROVENANCE}
+    caption = render_caption(rec, tier=1)
+    assert "grid" in caption.lower()
+    assert_faithful(caption, rec)
+
+
+# --- the vocabulary itself is clean -----------------------------------------
+def test_no_pool_string_carries_a_digit_or_a_banned_substring():
+    from data.aerial.corpus import captions_v2 as module
+
+    pools = [n for nouns in COVER_NOUNS.values() for n in nouns]
+    pools += list(HEAD_FRAMES)
+    pools += [f for frames in module._SETTLEMENT_FRAMES.values()
+              for f in frames]
+    pools += [f for frames in module._TEXTURE_FRAMES.values() for f in frames]
+    pools += [p for p in module._SCENE_PHRASES.values()]
+    for text in pools:
+        assert not any(ch.isdigit() for ch in text), text
+        for banned in BANNED_SUBSTRINGS:
+            assert banned not in text.lower(), text
+
+
+def test_cover_synonyms_do_not_collide_across_classes():
+    """The zero-contradiction check tests substring presence, so no pool
+    string may be a substring of another CLASS's pool string."""
+    for cls_a, nouns_a in COVER_NOUNS.items():
+        for cls_b, nouns_b in COVER_NOUNS.items():
+            if cls_a == cls_b:
+                continue
+            for a in nouns_a:
+                for b in nouns_b:
+                    assert a not in b, (a, b)
