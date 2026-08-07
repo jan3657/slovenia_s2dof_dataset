@@ -1,6 +1,6 @@
 # captions_v2 demo measurement
 
-Generated 2026-08-07T09:36:30 by `scripts/captions_v2_demo.py` (caption policy `captions_v2.0`, seed 0, fresh `build_ccr_v2` path: live WorldCover mirror labels + calendar season + `hr_texture`, scene labelling not run).
+Generated 2026-08-07T10:12:24 by `scripts/captions_v2_demo.py` (caption policy `captions_v2.1`, seed 0, fresh `build_ccr_v2` path: live WorldCover mirror labels + calendar season + `hr_texture`, scene labelling not run).
 
 ## Sample
 
@@ -17,15 +17,24 @@ Generated 2026-08-07T09:36:30 by `scripts/captions_v2_demo.py` (caption policy `
 | block | tier | n | distinct | entropy (bits) | Chao1 | mean words | median words |
 |---|---|---|---|---|---|---|---|
 | naip | 0 | 250 | 152 | 6.78 | 385 | 16.8 | 17 |
-| naip | 1 | 250 | 250 | 7.97 | 31375 | 31.4 | 31 |
+| naip | 1 | 250 | 250 | 7.97 | 31375 | 31.8 | 32 |
 | si_neighbours | 0 | 248 | 106 | 5.74 | 376 | 16.3 | 16 |
-| si_neighbours | 1 | 248 | 248 | 7.95 | 30876 | 30.8 | 30 |
+| si_neighbours | 1 | 248 | 248 | 7.95 | 30876 | 31.0 | 31 |
 | eu_rest | 0 | 250 | 129 | 6.41 | 301 | 17.0 | 17 |
-| eu_rest | 1 | 250 | 250 | 7.97 | 31375 | 30.2 | 30 |
+| eu_rest | 1 | 250 | 250 | 7.97 | 31375 | 30.7 | 30 |
 | southern | 0 | 249 | 96 | 5.53 | 256 | 15.5 | 16 |
-| southern | 1 | 249 | 249 | 7.96 | 31125 | 29.1 | 29 |
+| southern | 1 | 249 | 249 | 7.96 | 31125 | 29.4 | 29 |
 | **all** | 0 | 997 | 349 | 7.23 | 842 | 16.4 | 16 |
-| **all** | 1 | 997 | 997 | 9.96 | 497503 | 30.4 | 30 |
+| **all** | 1 | 997 | 997 | 9.96 | 497503 | 30.7 | 30 |
+
+## Canonical semantic content vs surface strings
+
+The canonical tuple of one caption is the sorted set of (slot, category) atoms the renderer commits to BEFORE any paraphrase, synonym or ordering draw: per-class cover band names, the mix kind, the settlement band, the cropland flag, the season value and the texture category names. Surface entropy above canonical entropy is pure wording variety, not extra semantic content.
+
+| tier | n | distinct canonical | canonical entropy (bits) | canonical Chao1 | distinct surface | surface entropy (bits) |
+|---|---|---|---|---|---|---|
+| 0 | 997 | 318 | 7.06 | 687 | 349 | 7.23 |
+| 1 | 997 | 604 | 8.78 | 1901 | 997 | 9.96 |
 
 ## Forced-derangement dose
 
@@ -53,7 +62,7 @@ Over 500 within-block pairs, the dominant WorldCover class differs in **71.6%** 
 **dop20__epsg25832__424_5790** (eu_rest, dominant tree_cover, cover entropy 2.08 bits)
 
 - tier 0: Aerial photo of about a quarter tree cover, about a quarter grassland and some buildings and streets, with scattered buildings, in spring.
-- tier 1: Overhead view of an intricate mosaic of a quarter forest, roughly a quarter grassland and a fair amount of built-up area, finely detailed throughout, lightly settled, with no regular alignment, during spring, with thin vegetation.
+- tier 1: Overhead view of an intricate mosaic of a quarter forest, roughly a quarter grassland and a fair amount of built-up area, finely detailed throughout, lightly settled, with no regular alignment, during spring, with faded, low-green vegetation.
 
 **nz_imagery__epsg2193__1815_5702** (southern, dominant tree_cover, cover entropy 2.30 bits)
 
@@ -63,17 +72,17 @@ Over 500 within-block pairs, the dominant WorldCover class differs in **71.6%** 
 **naip_pc__epsg26910__738_3979** (naip, dominant tree_cover, cover entropy 2.27 bits)
 
 - tier 0: Aerial photo of about a quarter tree cover, about a quarter cropland and about a quarter grassland, in a sparsely settled area, in summer.
-- tier 1: Aerial image of a patchwork landscape of roughly a quarter woodland, a quarter cultivated fields and a quarter open grass, moderately green, in the summer season, with a regular grid layout, rich in fine detail, in open countryside.
+- tier 1: Aerial image of a patchwork landscape of roughly a quarter woodland, a quarter cultivated fields and a quarter open grass, moderately green, in the summer season, with linear features sharing a single alignment, rich in fine detail, in open countryside.
 
 **trueorto_1720__epsg32633__340_5018** (si_neighbours, dominant built_up, cover entropy 2.16 bits)
 
 - tier 0: Aerial photo of about a quarter buildings and streets, about a quarter water, patches of tree cover and patches of grassland, densely built.
-- tier 1: Bird's-eye view of a varied patchwork of a quarter urban fabric, about a quarter water, scattered patches of woodland and traces of grassland, with a moderate level of detail, irregularly laid out, with sparse, muted vegetation, heavily built up.
+- tier 1: Bird's-eye view of a varied patchwork of a quarter urban fabric, about a quarter water, scattered patches of woodland and traces of grassland, with a moderate level of detail, irregularly laid out, with muted, low-green vegetation, heavily built up.
 
 **pnoa_ma__epsg25830__1014_4278** (eu_rest, dominant built_up, cover entropy 2.06 bits)
 
 - tier 0: Aerial photo of about a quarter buildings and streets, about a quarter tree cover and patches of grassland, densely built.
-- tier 1: Nadir aerial photograph of a patchwork landscape of a quarter buildings and streets, roughly a quarter woodland and traces of meadows, densely built, with an organic, irregular layout, finely detailed throughout, sparsely vegetated.
+- tier 1: Nadir aerial photograph of a patchwork landscape of a quarter buildings and streets, roughly a quarter woodland and traces of meadows, with faded, low-green vegetation, densely built, finely detailed throughout, with an organic, irregular layout.
 
 **nz_imagery__epsg2193__1816_5719** (southern, dominant permanent_water, cover entropy 2.14 bits)
 
@@ -83,7 +92,7 @@ Over 500 within-block pairs, the dominant WorldCover class differs in **71.6%** 
 **naip_pc__epsg26912__356_3616** (naip, dominant built_up, cover entropy 2.21 bits)
 
 - tier 0: Aerial photo of about a quarter buildings and streets, about a quarter bare ground, some shrubland and some grassland, with scattered buildings.
-- tier 1: Aerial photo of a patchwork landscape of a quarter buildings and streets, roughly a quarter exposed ground, a share of shrubland and a share of grassland, with an organic, irregular layout, sparsely vegetated, with a loose scatter of buildings, with a moderate level of detail.
+- tier 1: Aerial photo of a patchwork landscape of a quarter buildings and streets, roughly a quarter exposed ground, a share of shrubland and a share of grassland, with a loose scatter of buildings, with an organic, irregular layout, with muted, low-green vegetation, with a moderate level of detail.
 
 **trueorto_1720__epsg32633__354_4965** (si_neighbours, dominant built_up, cover entropy 2.15 bits)
 

@@ -13,11 +13,17 @@ statistics from the PNG itself, `build_ccr_v2`, then both caption tiers.
 Everything is read-only against the corpus and the mirror; all outputs land
 in reports/captions_v2_demo/ in THIS repo:
 
-    captions_v2_demo.parquet   one row per crop: cover vector, both captions
+    captions_v2_demo.parquet   one row per crop: cover vector, both captions,
+                               both canonical semantic tuples
     captions_v2_demo.md        per block x tier: distinct captions, caption
                                entropy (bits), word counts; Chao1 support
-                               estimates; example tier-0 vs tier-1 pairs;
-                               the forced-derangement dose (fraction of
+                               estimates; the canonical SEMANTIC-CONTENT
+                               diversity per tier (distinct (slot, category)
+                               atom tuples BEFORE any paraphrase/synonym/
+                               order seeding - surface entropy measures
+                               wording, this measures what is actually said);
+                               example tier-0 vs tier-1 pairs; the
+                               forced-derangement dose (fraction of
                                within-block pairs whose dominant cover class
                                differs - the number the experiment-control
                                design needs); cover-label failure rates
@@ -46,7 +52,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from data.aerial.corpus.captions_v2 import (          # noqa: E402
-    CAPTION_POLICY_VERSION, render_caption,
+    _BAND_FRAMES, _RENDERABLE_SEASONS, _SEASON_RENDER_PRECISIONS,
+    _SETTLEMENT_FRAMES, _cover_mentions, _mix_kind, _scene_fragment,
+    _slot_value, CAPTION_POLICY_VERSION, render_caption,
 )
 from data.aerial.corpus.ccr_v2 import (               # noqa: E402
     CANONICAL_COVER_CLASSES, build_ccr_v2,
@@ -122,10 +130,58 @@ def build_row(sidecar: Path, opener) -> dict:
            "acquired_precision": shim.acquired_precision,
            "caption_tier0": tier0, "caption_tier1": tier1,
            "words_tier0": len(tier0.split()),
-           "words_tier1": len(tier1.split())}
+           "words_tier1": len(tier1.split()),
+           "canonical_tier0": "|".join(
+               f"{slot}={category}"
+               for slot, category in canonical_atoms(record, 0)),
+           "canonical_tier1": "|".join(
+               f"{slot}={category}"
+               for slot, category in canonical_atoms(record, 1))}
     for name in CANONICAL_COVER_CLASSES:
         row[f"cover_{name}"] = vector[name]
     return row
+
+
+_BAND_NAMES = ("mostly", "about_half", "quarter", "some", "patches")
+
+
+def _band_name(p: float) -> str:
+    for (threshold, _), name in zip(_BAND_FRAMES, _BAND_NAMES):
+        if p >= threshold:
+            return name
+    raise AssertionError(f"proportion {p} below the naming floor")
+
+
+def canonical_atoms(record: dict, tier: int) -> tuple[tuple[str, str], ...]:
+    """The canonical semantic content of one caption: the sorted tuple of
+    (slot, category) atoms the renderer commits to BEFORE any paraphrase,
+    synonym or ordering draw. Two captions with the same tuple say the same
+    thing in different words; surface entropy above canonical entropy is
+    pure wording."""
+    atoms: list[tuple[str, str]] = []
+    for name, p in _cover_mentions(record):
+        atoms.append((f"cover:{name}", _band_name(p)))
+    density = _slot_value(record, "settlement_density")
+    if density in _SETTLEMENT_FRAMES:
+        atoms.append(("settlement", density))
+    if _slot_value(record, "cropland_present") is True:
+        atoms.append(("cropland", "present"))
+    season_slot = (record.get("slots") or {}).get("season_calendar") or {}
+    if (season_slot.get("precision") in _SEASON_RENDER_PRECISIONS
+            and season_slot.get("value") in _RENDERABLE_SEASONS):
+        atoms.append(("season", season_slot["value"]))
+    if _scene_fragment(record, None) is not None:
+        atoms.append(("scene", str(_slot_value(record, "scene_family"))))
+    if tier == 1:
+        atoms.append(("mix", _mix_kind(record)))
+        stats = _slot_value(record, "hr_texture") or {}
+        for stat_name in ("edge_density", "orientation_coherence",
+                          "greenness", "shadow_fraction"):
+            stat = stats.get(stat_name)
+            category = stat.get("category") if isinstance(stat, dict) else None
+            if category:
+                atoms.append((f"texture:{stat_name}", category))
+    return tuple(sorted(atoms))
 
 
 def caption_entropy_bits(captions) -> float:
@@ -155,6 +211,13 @@ def tier_stats(rows: list[dict], tier: int) -> dict:
             "chao1": chao1(captions),
             "mean_words": statistics.mean(words),
             "median_words": statistics.median(words)}
+
+
+def canonical_stats(rows: list[dict], tier: int) -> dict:
+    tuples = [r[f"canonical_tier{tier}"] for r in rows]
+    return {"n": len(tuples), "distinct": len(set(tuples)),
+            "entropy_bits": caption_entropy_bits(tuples),
+            "chao1": chao1(tuples)}
 
 
 def derangement_dose(rows: list[dict], rng: random.Random,
@@ -247,6 +310,26 @@ def write_report(path: Path, rows: list[dict], failures: dict,
             f"| **all** | {tier} | {s['n']} | {s['distinct']} | "
             f"{s['entropy_bits']:.2f} | {s['chao1']:.0f} | "
             f"{s['mean_words']:.1f} | {s['median_words']:.0f} |")
+
+    lines += [
+        "", "## Canonical semantic content vs surface strings", "",
+        "The canonical tuple of one caption is the sorted set of (slot, "
+        "category) atoms the renderer commits to BEFORE any paraphrase, "
+        "synonym or ordering draw: per-class cover band names, the mix "
+        "kind, the settlement band, the cropland flag, the season value "
+        "and the texture category names. Surface entropy above canonical "
+        "entropy is pure wording variety, not extra semantic content.",
+        "",
+        "| tier | n | distinct canonical | canonical entropy (bits) | "
+        "canonical Chao1 | distinct surface | surface entropy (bits) |",
+        "|---|---|---|---|---|---|---|"]
+    for tier in (0, 1):
+        c = canonical_stats(rows, tier)
+        s = tier_stats(rows, tier)
+        lines.append(
+            f"| {tier} | {c['n']} | {c['distinct']} | "
+            f"{c['entropy_bits']:.2f} | {c['chao1']:.0f} | "
+            f"{s['distinct']} | {s['entropy_bits']:.2f} |")
 
     lines += ["", "## Forced-derangement dose", "",
               f"Over {dose['overall_pairs']} within-block pairs, the "
