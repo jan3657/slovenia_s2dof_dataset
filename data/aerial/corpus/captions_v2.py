@@ -24,6 +24,15 @@ so "cultivated" can only be said where a fifth of the ground measures as
 cropland. `scene_family` is rendered only at or above
 `SCENE_CONFIDENCE_T` - effectively off until per-block validation exists
 (roadmap §4.4), because the classifier measured 53-57% accurate.
+
+Determinism caveat: tier 1 draws through `random.Random.choice`/`shuffle`,
+whose outputs are stable for a fixed seed within an interpreter but are NOT
+guaranteed stable across Python versions by the stdlib (only the underlying
+Mersenne Twister `random()` stream is). Identical (record, seed, interpreter)
+always yields the identical string; an interpreter upgrade that changes any
+rendered caption is a caption-policy change and requires a
+`CAPTION_POLICY_VERSION` bump. The canary test in `test_captions_v2.py` pins
+one full caption string so such a drift fails loudly instead of silently.
 """
 from __future__ import annotations
 
@@ -34,7 +43,7 @@ from typing import Mapping, Optional
 from data.aerial.corpus.ccr import CULTIVATED_PROPORTION, PRESENT_PROPORTION
 from data.aerial.corpus.ccr_v2 import CANONICAL_COVER_CLASSES
 
-CAPTION_POLICY_VERSION = "captions_v2.0"
+CAPTION_POLICY_VERSION = "captions_v2.1"
 
 # --- continuous-proportion bands (descending; first match wins) -------------
 MOSTLY_T = 0.60
@@ -135,11 +144,16 @@ _TEXTURE_FRAMES = {
     "regular_grid": ("arranged in a regular grid",
                      "with a regular grid layout",
                      "laid out on a rectilinear grid"),
+    "aligned": ("with strongly aligned linear features",
+                "with linear features sharing a single alignment",
+                "with strongly aligned edges"),
     "organic_irregular": ("with an organic, irregular layout",
                           "irregularly laid out",
                           "with no regular alignment"),
-    "sparse_vegetation": ("with sparse, muted vegetation",
-                          "with thin vegetation", "sparsely vegetated"),
+    # Color claims, not density claims: excess-green measures how green the
+    # pixels are, not how much vegetation stands on the ground.
+    "sparse_vegetation": ("with muted, low-green vegetation",
+                          "with faded, low-green vegetation"),
     "moderate_vegetation": ("with moderate greenery", "moderately green",
                             "with moderate green cover"),
     "lush_vegetation": ("with lush green vegetation", "lush and green",
@@ -332,11 +346,25 @@ def render_caption(record_v2: Mapping, *, tier: int,
                    rng_seed: Optional[int] = None) -> str:
     """One caption for one `ccr_v2` record. Deterministic: the default seed
     is `caption_seed(crop_id)`, so re-rendering the corpus reproduces every
-    string without storing any of them."""
+    string without storing any of them.
+
+    Tier 1 therefore REFUSES a record without a `crop_id` unless an explicit
+    `rng_seed` is given: silently seeding every such record with
+    `str(None)` would make all of them share one surface form. Tier 0 uses
+    no randomness at all, so it stays permissive on a missing `crop_id` -
+    the caption is a pure function of the slots either way."""
     if tier not in (0, 1):
         raise ValueError(f"unknown caption tier {tier!r}")
     if tier == 0:
         return _render_tier0(record_v2)
-    seed = rng_seed if rng_seed is not None \
-        else caption_seed(record_v2.get("crop_id"))
+    if rng_seed is None:
+        crop_id = record_v2.get("crop_id")
+        if crop_id is None:
+            raise ValueError(
+                "tier-1 rendering needs a crop_id to derive its seed "
+                "(or an explicit rng_seed); refusing the shared str(None) "
+                "seed")
+        seed = caption_seed(crop_id)
+    else:
+        seed = rng_seed
     return _render_tier1(record_v2, random.Random(seed))

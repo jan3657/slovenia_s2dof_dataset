@@ -15,8 +15,15 @@ The four measurements:
     angle folded MODULO 90 degrees (`|sum w * exp(4i*theta)| / sum w`). A
     rectilinear street grid has edges in two perpendicular directions; the
     mod-90 fold maps both onto one angle, so a grid measures high whatever
-    its bearing while organic layouts cancel. Only phrased when there is
-    enough edge signal to carry an orientation at all.
+    its bearing while organic layouts cancel. The mod-90 fold alone cannot
+    tell a two-axis grid from a single dominant orientation (stripes, a
+    ploughing direction), so the mod-180 resultant
+    (`|sum w * exp(2i*theta)| / sum w`) ships alongside it: perpendicular
+    axes cancel under mod-180 while one axis survives. `regular_grid` is
+    only claimed when mod-90 is high AND mod-180 is low (a true two-axis
+    grid); high on both is the `aligned` category - strongly aligned linear
+    features, no grid claim. Only phrased when there is enough edge signal
+    to carry an orientation at all.
   * `greenness` - mean chromatic excess-green index (2g - r - b on
     chromaticity coordinates, i.e. 3G/(R+G+B) - 1). Only phrased when the
     cover vector says vegetation is actually present, so a green-painted
@@ -47,7 +54,8 @@ VEGETATION_GATE_PROPORTION = 0.10
 EDGE_LOW_T = 0.15        # below: low_detail   (smooth fields, open water)
 EDGE_HIGH_T = 0.30       # above: high_detail  (urban fabric, fine parcels)
 ORIENTATION_EDGE_FLOOR = 0.10   # no orientation phrase without edge signal
-COHERENCE_GRID_T = 0.35  # above: regular_grid; below: organic_irregular
+COHERENCE_GRID_T = 0.35  # mod-90 above: gridded or aligned; below: organic
+COHERENCE_AXIS_T = 0.35  # mod-180 at/above: one axis dominates (`aligned`)
 GREEN_MODERATE_T = 0.05  # mean chromatic ExG below this: sparse
 GREEN_LUSH_T = 0.12      # above: lush
 SHADOW_LUMA_T = 0.16     # a pixel darker than this luma counts as shadow
@@ -99,6 +107,20 @@ def orientation_coherence(gx: np.ndarray, gy: np.ndarray) -> float:
     return float(np.abs(resultant))
 
 
+def axis_coherence(gx: np.ndarray, gy: np.ndarray) -> float:
+    """Resultant length folded modulo 180 degrees. Two perpendicular axes of
+    comparable weight cancel here (a grid reads near 0.0) while a single
+    dominant orientation survives (stripes read near 1.0) - the
+    disambiguator the mod-90 fold cannot provide."""
+    mag = np.hypot(gx, gy)
+    weight = float(mag.sum())
+    if weight <= _EPS:
+        return 0.0
+    theta = np.arctan2(gy, gx)
+    resultant = (mag * np.exp(2j * theta)).sum() / weight
+    return float(np.abs(resultant))
+
+
 def greenness(rgb: np.ndarray) -> float:
     """Mean chromatic excess-green: 3G/(R+G+B) - 1, in [-1, 2]."""
     total = rgb.sum(axis=2)
@@ -121,11 +143,13 @@ def _edge_category(value: float) -> str:
     return "high_detail"
 
 
-def _orientation_category(coherence: float, edge: float) -> str | None:
+def _orientation_category(coherence: float, axis: float,
+                          edge: float) -> str | None:
     if edge < ORIENTATION_EDGE_FLOOR:
         return None
-    return "regular_grid" if coherence >= COHERENCE_GRID_T \
-        else "organic_irregular"
+    if coherence < COHERENCE_GRID_T:
+        return "organic_irregular"
+    return "aligned" if axis >= COHERENCE_AXIS_T else "regular_grid"
 
 
 def _green_category(value: float,
@@ -160,6 +184,7 @@ def texture_stats(image,
     gx, gy = _sobel(gray)
     edge = float(np.hypot(gx, gy).mean())
     coherence = orientation_coherence(gx, gy)
+    axis = axis_coherence(gx, gy)
     green = greenness(rgb)
     shadow = shadow_fraction(rgb)
     return {
@@ -167,8 +192,9 @@ def texture_stats(image,
         "edge_density": {"value": round(edge, 6),
                          "category": _edge_category(edge)},
         "orientation_coherence": {"value": round(coherence, 6),
-                                  "category": _orientation_category(coherence,
-                                                                    edge)},
+                                  "mod180_value": round(axis, 6),
+                                  "category": _orientation_category(
+                                      coherence, axis, edge)},
         "greenness": {"value": round(green, 6),
                       "category": _green_category(green, cover_proportions)},
         "shadow_fraction": {"value": round(shadow, 6),

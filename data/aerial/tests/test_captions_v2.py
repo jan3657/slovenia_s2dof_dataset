@@ -23,8 +23,8 @@ from data.aerial.corpus.captions_v2 import (
 )
 from data.aerial.corpus.ccr_v2 import ccr_v2_from_v1
 from data.aerial.corpus.texture_stats import (
-    COHERENCE_GRID_T, EDGE_HIGH_T, EDGE_LOW_T, GREEN_LUSH_T,
-    HR_TEXTURE_PROVENANCE, SHADOW_PHRASE_T, texture_stats,
+    COHERENCE_AXIS_T, COHERENCE_GRID_T, EDGE_HIGH_T, EDGE_LOW_T,
+    GREEN_LUSH_T, HR_TEXTURE_PROVENANCE, SHADOW_PHRASE_T, texture_stats,
 )
 from data.aerial.tests.test_ccr_v2 import (
     needs_release, release_rows, upgraded,
@@ -88,15 +88,23 @@ def test_the_scene_family_head_stays_out_of_captions_until_validated():
     and not just the threshold."""
     from data.aerial.corpus.captions_v2 import SCENE_RENDERING_ENABLED
 
+    from data.aerial.corpus import captions_v2 as module
+
     assert SCENE_RENDERING_ENABLED is False
     confident = [rec for rec in upgraded_records()
                  if (rec["slots"]["scene_family"].get("confidence") or 0.0)
                  >= SCENE_CONFIDENCE_T]
     assert len(confident) == 61
+    frame_stems = [frame.split("{")[0].strip()
+                   for frame in module._SCENE_FRAMES]
+    assert all(frame_stems)
     for tier in (0, 1):
         for _, caption in render_all(tier):
-            assert "likely" not in caption
-            assert "consistent with" not in caption
+            low = caption.lower()
+            for stem in frame_stems:
+                assert stem not in low, caption
+            for phrase in module._SCENE_PHRASES.values():
+                assert phrase not in low, caption
 
 
 # --- determinism ------------------------------------------------------------
@@ -123,6 +131,36 @@ def test_the_default_seed_is_a_stable_hash_of_the_crop_id():
     assert caption_seed("x") != caption_seed("y")
 
 
+def test_the_seed_value_itself_is_pinned():
+    """int(sha256("x").hexdigest()[:16], 16), hard-coded: the seed is part
+    of the caption policy and may not drift with a refactor."""
+    assert caption_seed("x") == 3274422879871479876
+
+
+def canary_record() -> dict:
+    return ccr_v2_from_v1(json.dumps({
+        "crop_id": "canary-0001", "slots": {},
+        "metadata": {"season": {"value": "summer"},
+                     "acquired_precision": {"value": "day"}}}),
+        {"cropland": 0.55, "grassland": 0.25, "built_up": 0.12}, 1.3)
+
+
+def test_the_canary_caption_is_pinned_word_for_word():
+    """Random.choice/shuffle stability across interpreter versions is not
+    stdlib-guaranteed (see the module docstring). If either of these strings
+    changes - an interpreter upgrade, a vocabulary edit, a frame reorder -
+    that is a caption-policy change and CAPTION_POLICY_VERSION must be
+    bumped, not just this test updated."""
+    assert render_caption(canary_record(), tier=0) == (
+        "Aerial photo of about half cropland, about a quarter grassland "
+        "and patches of buildings and streets, with scattered buildings, "
+        "in summer.")
+    assert render_caption(canary_record(), tier=1) == (
+        "Aerial photo of an area of about half cultivated fields, about a "
+        "quarter open grass and traces of built-up area, with a loose "
+        "scatter of buildings, in the summer season.")
+
+
 @needs_release
 def test_tier1_heads_vary_across_crops():
     heads = set()
@@ -144,12 +182,19 @@ def test_tier1_is_richer_than_tier0():
 
 # --- honest missingness -----------------------------------------------------
 def empty_record() -> dict:
+    """A MEASURED all-zero cover vector: the label ran and found nothing."""
     return ccr_v2_from_v1(json.dumps({"crop_id": "empty", "slots": {},
                                       "metadata": {}}), {}, 0.0)
 
 
+def gap_record() -> dict:
+    """No cover input at all: the honest-gap upgrade path."""
+    return ccr_v2_from_v1(json.dumps({"crop_id": "gap", "slots": {},
+                                      "metadata": {}}), None, 0.0)
+
+
 @pytest.mark.parametrize("tier", (0, 1))
-def test_an_empty_cover_record_still_renders_a_valid_minimal_caption(tier):
+def test_a_measured_zero_cover_record_renders_a_valid_minimal_caption(tier):
     caption = render_caption(empty_record(), tier=tier)
     assert caption.endswith(".")
     assert 3 <= len(caption.split()) <= MAX_WORDS
@@ -157,6 +202,28 @@ def test_an_empty_cover_record_still_renders_a_valid_minimal_caption(tier):
     for nouns in COVER_NOUNS.values():
         for noun in nouns:
             assert noun not in low, caption
+
+
+@pytest.mark.parametrize("tier", (0, 1))
+def test_an_absent_cover_input_yields_no_cover_settlement_or_crop_claim(tier):
+    """The gap record measured NOTHING, so unlike the measured-zeros record
+    it may not even claim sparseness: the caption carries no cover noun, no
+    settlement frame (the whole `_SETTLEMENT_FRAMES` vocabulary, not just
+    the nouns) and no cropland wording."""
+    from data.aerial.corpus import captions_v2 as module
+
+    caption = render_caption(gap_record(), tier=tier)
+    assert caption.endswith(".")
+    assert 3 <= len(caption.split()) <= MAX_WORDS
+    low = caption.lower()
+    for nouns in COVER_NOUNS.values():
+        for noun in nouns:
+            assert noun not in low, caption
+    for frames in module._SETTLEMENT_FRAMES.values():
+        for frame in frames:
+            assert frame not in low, caption
+    for word in ("cultivated", "cropland", "farm", "settle", "built"):
+        assert word not in low, caption
 
 
 def test_season_is_silent_below_day_or_month_precision():
@@ -174,6 +241,18 @@ def test_an_unknown_tier_is_refused_in_words():
         render_caption(empty_record(), tier=2)
 
 
+def test_tier1_refuses_a_missing_crop_id_rather_than_sharing_a_seed():
+    """Every crop_id-less record would otherwise seed from str(None) and
+    share one surface form. An explicit rng_seed sidesteps the default-seed
+    derivation, and tier 0 uses no randomness, so both stay permissive."""
+    anonymous = ccr_v2_from_v1("{}", {}, 0.0)
+    assert anonymous["crop_id"] is None
+    with pytest.raises(ValueError):
+        render_caption(anonymous, tier=1)
+    assert render_caption(anonymous, tier=1, rng_seed=3).endswith(".")
+    assert render_caption(anonymous, tier=0).endswith(".")
+
+
 # --- texture statistics on synthetic images ---------------------------------
 def checkerboard(size=256, cell=8) -> np.ndarray:
     yy, xx = np.indices((size, size))
@@ -181,13 +260,31 @@ def checkerboard(size=256, cell=8) -> np.ndarray:
     return np.stack([board, board, board], axis=2)
 
 
+def stripes(size=256, cell=8) -> np.ndarray:
+    yy = np.indices((size, size))[0]
+    band = ((yy // cell) % 2).astype(np.float64)
+    return np.stack([band, band, band], axis=2)
+
+
 def test_a_checkerboard_is_high_detail_on_a_regular_grid():
+    """Two perpendicular axes: high mod-90 coherence, low mod-180 - the only
+    combination that may claim a grid."""
     stats = texture_stats(checkerboard())
     assert stats["provenance"] == HR_TEXTURE_PROVENANCE
     assert stats["edge_density"]["value"] > EDGE_HIGH_T
     assert stats["edge_density"]["category"] == "high_detail"
     assert stats["orientation_coherence"]["value"] >= COHERENCE_GRID_T
+    assert stats["orientation_coherence"]["mod180_value"] < COHERENCE_AXIS_T
     assert stats["orientation_coherence"]["category"] == "regular_grid"
+
+
+def test_stripes_are_aligned_not_a_grid():
+    """One orientation only: mod-90 AND mod-180 both high, so the honest
+    claim is alignment, never a two-axis grid."""
+    stats = texture_stats(stripes())
+    assert stats["orientation_coherence"]["value"] >= COHERENCE_GRID_T
+    assert stats["orientation_coherence"]["mod180_value"] >= COHERENCE_AXIS_T
+    assert stats["orientation_coherence"]["category"] == "aligned"
 
 
 def test_a_flat_image_is_low_detail_with_no_orientation_claim():
@@ -233,6 +330,17 @@ def test_texture_phrases_flow_into_tier1_captions():
     assert_faithful(caption, rec)
 
 
+def test_aligned_phrasing_makes_no_grid_claim():
+    rec = empty_record()
+    rec["slots"]["hr_texture"] = {
+        "value": texture_stats(stripes()),
+        "provenance": HR_TEXTURE_PROVENANCE}
+    caption = render_caption(rec, tier=1)
+    assert "align" in caption.lower()
+    assert "grid" not in caption.lower()
+    assert_faithful(caption, rec)
+
+
 # --- the vocabulary itself is clean -----------------------------------------
 def test_no_pool_string_carries_a_digit_or_a_banned_substring():
     from data.aerial.corpus import captions_v2 as module
@@ -247,6 +355,18 @@ def test_no_pool_string_carries_a_digit_or_a_banned_substring():
         assert not any(ch.isdigit() for ch in text), text
         for banned in BANNED_SUBSTRINGS:
             assert banned not in text.lower(), text
+
+
+def test_low_greenness_frames_claim_color_not_density():
+    """Excess-green measures how green the pixels are, not how much
+    vegetation stands there; the frames may say muted/low-green, never
+    sparse/thin."""
+    from data.aerial.corpus import captions_v2 as module
+
+    for frame in module._TEXTURE_FRAMES["sparse_vegetation"]:
+        assert "low-green" in frame, frame
+        for density_word in ("sparse", "thin", "dense"):
+            assert density_word not in frame, frame
 
 
 def test_cover_synonyms_do_not_collide_across_classes():
