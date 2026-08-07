@@ -1749,3 +1749,53 @@ def test_the_read_request_carries_the_corpus_target_resolution(tmp_path):
     assert seen == [TARGET_GSD_M], (
         f"the read was asked for {seen}, so no driver can tell whether an "
         f"overview would satisfy the corpus")
+
+
+def test_a_host_that_tripped_on_timeouts_but_lost_all_its_permits_is_not_revived():
+    """The gap that wedged the 2026-08-07 08:00 run for three hours.
+
+    A host can trip on `consecutive_timeouts` AND have retired every permit -
+    that is exactly what swisstopo and nz-imagery did (8 timeouts, 8 of 8
+    permits retired). `_maybe_open` records whichever rule fired first, so the
+    REASON reads `consecutive_timeouts` while the WIDTH is nonetheless zero.
+
+    Reviving such a host is not merely useless, it hangs the run. `one_group`
+    waits for a permit with:
+
+        while not sem.acquire(timeout=_SLOT_POLL_S):
+            if breaker.is_open(host): return defer(...)
+
+    which is bounded only by the invariant that a waiter is eventually either
+    served or released by the breaker opening. Reopening a host with no permits
+    left breaks both halves at once: no permit can ever be released, and
+    `is_open` is now False, so the escape never fires and the loop polls
+    forever. Guarding on the trip REASON alone was not enough; the width has to
+    be checked too.
+    """
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=2, permits=2, cooldown_s=0.0)
+    # times out twice -> opens on consecutive_timeouts, and both timeouts also
+    # retired their permits, so the host has no width left either
+    for _ in range(2):
+        b.record_timeout("h")
+        b.record_retired_permit("h")
+
+    assert b.tripped == {"h": "consecutive_timeouts"}
+    assert b.reopen_if_cooled("h") is False, (
+        "revived a host with zero permits; every group would poll for a slot "
+        "that can never come back")
+    assert b.seconds_until_cooled("h") == -1.0, (
+        "the deferred phase would sleep waiting for a host it can never use")
+
+
+def test_a_host_with_width_left_is_still_revived():
+    """The guard must not close the door on the case it was built for: pdok and
+    ign tripped having retired NO permits at all."""
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=2, permits=8, cooldown_s=0.0)
+    b.record_timeout("h")
+    b.record_timeout("h")
+    assert b.tripped == {"h": "consecutive_timeouts"}
+    assert b.reopen_if_cooled("h") is True

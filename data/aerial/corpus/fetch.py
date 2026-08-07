@@ -663,6 +663,27 @@ class _HostBreaker:
         if host in self._open:
             self._ever_tripped.setdefault(host, self._open[host])
 
+    def _has_width(self, host: str) -> bool:
+        """Does this host still have a permit that can ever be acquired?
+
+        Checked SEPARATELY from the trip reason, because the two can disagree.
+        A host can be recorded `consecutive_timeouts` and ALSO have retired
+        every permit - swisstopo and nz-imagery did exactly that, 8 timeouts
+        and 8 of 8 permits - since `_maybe_open` keeps whichever rule fired
+        first.
+
+        Reviving one does not merely waste a trial, it HANGS THE RUN.
+        `one_group` waits for a slot with `while not sem.acquire(timeout=...)`,
+        bounded only by the guarantee that a waiter is eventually either served
+        or released by the breaker opening. A reopened host with no permits
+        left can do neither: no permit can come back, and `is_open` is now
+        False so the escape never fires. Measured 2026-08-07: three hours of
+        polling and zero crops.
+
+        Caller holds the lock.
+        """
+        return self._retired[host] < self._permits
+
     def reopen_if_cooled(self, host: str) -> bool:
         """Give a host that stopped answering one more chance, once.
 
@@ -689,6 +710,8 @@ class _HostBreaker:
                 return False
             if self._recoveries[host] >= self._max_recoveries:
                 return False
+            if not self._has_width(host):
+                return False
             if self._clock() - self._opened_at.get(host, 0.0) < self._cooldown:
                 return False
             del self._open[host]
@@ -709,6 +732,8 @@ class _HostBreaker:
             if self._open.get(host) != "consecutive_timeouts":
                 return -1.0
             if self._recoveries[host] >= self._max_recoveries:
+                return -1.0
+            if not self._has_width(host):
                 return -1.0
             left = self._cooldown - (self._clock() - self._opened_at.get(host, 0.0))
             return max(0.0, left)
