@@ -665,3 +665,36 @@ def test_parallel_qc_returns_exactly_what_serial_qc_returns(tmp_path):
 
     assert parallel == serial
     assert [c.crop_id for c in parallel] == [r.crop_id for r in records]
+
+
+# ── QC is total: an unreadable crop is a rejection, not a crash ────────────
+def test_a_truncated_png_is_a_reject_candidate_not_an_exception(tmp_path):
+    """V2.3 §4.1. `ordered_map` deliberately propagates worker exceptions, so
+    before this one corrupt PNG detonated the whole CPU chain - ~13 h of work
+    at 50k scale - with zero partial output. Unreadability is a fact about ONE
+    crop and is recorded the way every other rejection is: qc_status
+    "reject", reason "unreadable", and the run keeps going."""
+    records = _written_records(tmp_path, n=2)
+    png = tmp_path / records[0].png_path
+    png.write_bytes(png.read_bytes()[:200])   # valid header, truncated payload
+
+    out = ingest.qc_candidates(records, out_root=tmp_path, workers=1)
+
+    assert out[0].qc_status == "reject"
+    assert out[0].qc_reasons == ("unreadable",)
+    assert out[0].quality_score == 0.0
+    assert out[0].dedup_survivor is False
+    # the neighbouring crop is untouched by its sibling's corruption
+    assert out[1].qc_status == "pass"
+
+
+def test_a_missing_png_is_unreadable_too(tmp_path):
+    """A sidecar whose PNG vanished (partial rsync, disk fault) is the same
+    fact as a truncated one: this crop cannot be read."""
+    records = _written_records(tmp_path, n=1)
+    (tmp_path / records[0].png_path).unlink()
+
+    out = ingest.qc_candidates(records, out_root=tmp_path, workers=1)
+
+    assert out[0].qc_status == "reject"
+    assert out[0].qc_reasons == ("unreadable",)

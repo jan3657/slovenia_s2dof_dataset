@@ -73,10 +73,27 @@ class IngestResult:
 
 def _qc_one(args: tuple[Path, IngestRecord]) -> CropCandidate:
     """One crop's QC. Module-level and pure so it can cross a process
-    boundary."""
+    boundary.
+
+    TOTAL over its input (V2.3 §4.1): an unreadable or corrupt PNG comes back
+    as a REJECT candidate, `reasons=("unreadable",)`, never as an exception.
+    `ordered_map` deliberately propagates worker exceptions
+    (`parallel.py`), so before this the whole chain - today one ~13 h
+    in-memory transaction - was one truncated file from producing zero
+    output. A crop that cannot be read is a fact about that crop, recorded
+    the way every other rejection is; it is not evidence about the run.
+    `OSError` is PIL's family for unreadable files (UnidentifiedImageError
+    included) and `ValueError` its family for undecodable pixel payloads;
+    anything else is a bug and still propagates.
+    """
     out_root, record = args
-    rgb = load_rgb(out_root, record)
-    valid = load_valid_mask(out_root, record)
+    try:
+        rgb = load_rgb(out_root, record)
+        valid = load_valid_mask(out_root, record)
+    except (OSError, ValueError):
+        return record.to_candidate(
+            qc_status="reject", qc_reasons=("unreadable",),
+            quality_score=0.0, dedup_group="", dedup_survivor=False)
     # Both: `provenance` is the primary read, which is what the shipped
     # candidate table carries; `provenances` is every read the crop was
     # assembled from, which is what the orthorectification check has to
