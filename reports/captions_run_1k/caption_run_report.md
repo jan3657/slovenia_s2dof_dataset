@@ -1,14 +1,14 @@
 # caption run report
 
-Generated 2026-08-07T12:52:32 by `scripts/generate_captions.py` (caption policy `captions_v2.1`, label code `ccr_v2_2026-08-07`).
+Generated 2026-08-07T13:29:31 by `scripts/generate_captions.py` (caption policy `captions_v2.2`, label code `ccr_v2_2026-08-07`).
 
 Pinned 1000 crops; 1000 caption rows in 1 shard(s); 0 failures (0.00%).
 
 ## Throughput
 
-- 1000 crops in 29.12 s wall on 32 workers = 0.0291 s/crop wall (34.35 crops/s).
-- Worker time 0.8634 s/crop: io 0.2103, cover 0.0651, texture 0.5873, render 0.0007. Parallel efficiency 93%.
-- **1M extrapolation** at 62 workers, one node: 3.87 h (measured worker-seconds per crop, ideal scaling to 62 workers on one node).
+- 1000 crops in 27.62 s wall on 32 workers = 0.0276 s/crop wall (36.2 crops/s).
+- Worker time 0.8381 s/crop: io 0.0547, cover 0.0521, texture 0.7303, render 0.0009. Parallel efficiency 95%.
+- **1M extrapolation** at 62 workers, one node: 3.75 h (measured worker-seconds per crop, ideal scaling to 62 workers on one node).
 
 ## Caption diversity (surface strings vs canonical semantic content)
 
@@ -17,9 +17,9 @@ Canonical = the sorted (slot, category) atom tuple the renderer commits to befor
 | scope | tier | n | surface distinct | surface entropy (bits) | surface Chao1 | canonical distinct | canonical entropy (bits) | canonical Chao1 | mean words |
 |---|---|---|---|---|---|---|---|---|---|
 | all | 0 | 1000 | 367 | 7.27 | 895 | 336 | 7.12 | 790 | 16.1 |
-| all | 1 | 1000 | 1000 | 9.97 | 500500 | 629 | 8.82 | 1948 | 30.4 |
+| all | 1 | 1000 | 1000 | 9.97 | 500500 | 628 | 8.82 | 1941 | 30.4 |
 | eu_rest | 0 | 250 | 127 | 6.36 | 295 | 116 | 6.23 | 249 | 16.2 |
-| eu_rest | 1 | 250 | 250 | 7.97 | 31375 | 195 | 7.43 | 687 | 29.8 |
+| eu_rest | 1 | 250 | 250 | 7.97 | 31375 | 194 | 7.41 | 680 | 29.8 |
 | naip | 0 | 250 | 161 | 6.88 | 413 | 156 | 6.84 | 369 | 16.5 |
 | naip | 1 | 250 | 250 | 7.97 | 31375 | 207 | 7.57 | 1097 | 31.4 |
 | si_neighbours | 0 | 250 | 116 | 6.10 | 272 | 103 | 5.95 | 198 | 16.6 |
