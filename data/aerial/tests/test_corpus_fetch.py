@@ -1127,16 +1127,20 @@ def test_the_breaker_stops_scheduling_a_host_that_keeps_timing_out(tmp_path):
                                    _LocalTransport()),
                                out_root=tmp_path / "corpus", workers=4,
                                max_in_flight=1,
-                               group_timeout_s=0.3, host_failure_limit=2),
+                               group_timeout_s=0.3, host_failure_limit=2,
+                               breaker_cooldown_s=0.0),
             seconds=60)
     finally:
         gate.set()
 
-    assert len(attempts) == 2, f"the breaker let more groups through: {attempts}"
-    assert report.rejections == {"fetch_timeout": 2, "host_circuit_open": 4}
+    # 2 to trip, then exactly ONE trial group from the deferred phase - which
+    # also hangs, so the remaining 3 are shed. The trial is the whole cost of
+    # recovery on a host that never comes back; see `reopen_if_cooled`.
+    assert len(attempts) == 3, f"the breaker let more groups through: {attempts}"
+    assert report.rejections == {"fetch_timeout": 3, "host_circuit_open": 3}
     assert report.breaker_trips == {"dead.example": "consecutive_timeouts"}
-    assert report.host_timeouts == {"dead.example": 2}
-    assert report.host_permits_retired == {"dead.example": 2}
+    assert report.host_timeouts == {"dead.example": 3}
+    assert report.host_permits_retired == {"dead.example": 3}
 
 
 def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cancel(
@@ -1315,12 +1319,14 @@ def test_a_host_whose_names_never_resolve_is_shed_not_ground_through(
                                _ResolveTimeoutRaster(attempts, lock),
                                HttpsTransport()),
                            out_root=root, workers=1, max_in_flight=1,
-                           group_timeout_s=30.0, host_failure_limit=2),
+                           group_timeout_s=30.0, host_failure_limit=2,
+                           breaker_cooldown_s=0.0),
         seconds=60)
 
-    assert len(attempts) == 2, f"the host was ground through, not shed: {attempts}"
-    assert report.rejections == {"resolve_timeout": 2, "host_circuit_open": 3}
-    assert report.host_timeouts == {"unresolvable.example": 2}
+    # 2 to trip plus one trial group, never the backlog: 3 attempts, not 5.
+    assert len(attempts) == 3, f"the host was ground through, not shed: {attempts}"
+    assert report.rejections == {"resolve_timeout": 3, "host_circuit_open": 2}
+    assert report.host_timeouts == {"unresolvable.example": 3}
     assert report.breaker_trips == {"unresolvable.example": "consecutive_timeouts"}
     # a name that never resolved cost the host no WIDTH: the thread came back.
     assert report.host_permits_retired == {}
@@ -1389,14 +1395,15 @@ def test_a_host_that_refuses_connections_does_not_retire_its_crops(
                                _RefusedConnectionRaster(dead_port, attempts, lock),
                                HttpsTransport()),
                            out_root=root, workers=1, max_in_flight=1,
-                           group_timeout_s=30.0, host_failure_limit=2),
+                           group_timeout_s=30.0, host_failure_limit=2,
+                           breaker_cooldown_s=0.0),
         seconds=60)
 
     assert list(root.rglob("*.reject.json")) == [], (
         "a refused connection retired these crops permanently; a later run "
         "from a node that can reach the host will skip them")
-    assert report.rejections == {"connect_failed": 2, "host_circuit_open": 3}
-    assert len(attempts) == 2, f"the host was ground through, not shed: {attempts}"
+    assert report.rejections == {"connect_failed": 3, "host_circuit_open": 2}
+    assert len(attempts) == 3, f"the host was ground through, not shed: {attempts}"
     assert report.breaker_trips == {"refusing.example": "consecutive_timeouts"}
 
 
@@ -1448,12 +1455,13 @@ def test_gdals_curl_connection_errors_are_not_persisted_either(
                                _GdalCurlErrorRaster(message, attempts, lock),
                                _LocalTransport()),
                            out_root=root, workers=1, max_in_flight=1,
-                           group_timeout_s=30.0, host_failure_limit=2),
+                           group_timeout_s=30.0, host_failure_limit=2,
+                           breaker_cooldown_s=0.0),
         seconds=60)
 
     assert list(root.rglob("*.reject.json")) == [], (
         f"{message!r} retired these crops permanently")
-    assert report.rejections == {"connect_failed": 2, "host_circuit_open": 2}
+    assert report.rejections == {"connect_failed": 3, "host_circuit_open": 1}
 
 
 # Every distinct failure recorded by the 2026-08-05 pilot50k run, verbatim from
@@ -1573,3 +1581,147 @@ def test_a_run_in_which_nothing_times_out_reports_no_stall(tmp_path):
     assert report.host_timeouts == {}
     assert report.host_permits_retired == {}
     assert report.breaker_trips == {}
+
+
+class _FlakyThenHealthyRaster:
+    """A host that refuses connections for a while and then works again.
+
+    Models what PDOK and IGN actually did on 2026-08-05 and 2026-08-06: five
+    connection-level faults each under load, ZERO permits retired (every
+    thread came back), the breaker tripped, and the host was fine minutes
+    later. The endpoint was never broken - only briefly unreachable.
+    """
+    name = "flaky"
+
+    def __init__(self, fail_groups, real, attempts, lock):
+        self.remaining = fail_groups
+        self.real = real
+        self.attempts = attempts
+        self.lock = lock
+
+    def read_native(self, req, *, transport):
+        with self.lock:
+            self.attempts.append(req.tile.tile_id)
+            failing = self.remaining > 0
+            if failing:
+                self.remaining -= 1
+        if failing:
+            raise OSError("CURL error: Connection timed out after 30000 milliseconds")
+        return self.real.read_native(req, transport=transport)
+
+
+def test_a_host_that_recovers_gets_its_deferred_groups_fetched(tmp_path):
+    """The whole point of the change.
+
+    Before this, a tripped host shed every remaining group INSTANTLY - and
+    that is why a cooldown alone would have been useless: on 2026-08-06 the
+    breaker tripped and 26,177 crops were shed in the seconds that followed,
+    so by the time any host could have cooled down there was nothing left to
+    fetch and the run had already exited.
+
+    So the groups are deferred rather than shed, and a host that cools down
+    gets a second phase over them.
+    """
+    real = CogRaster()
+    attempts, lock = [], threading.Lock()
+    entries = _hosted_entries(tmp_path, "flaky.example", 6)
+    root = tmp_path / "corpus"
+
+    flaky = _FlakyThenHealthyRaster(2, real, attempts, lock)
+    report = _run_bounded(
+        lambda: fetch_pool(
+            entries,
+            driver_for=lambda e: (flaky, _LocalTransport()),
+            out_root=root, workers=1, max_in_flight=1,
+            group_timeout_s=30.0, host_failure_limit=2,
+            breaker_cooldown_s=0.0),
+        seconds=90)
+
+    assert report.written == 4, (
+        f"the four groups deferred behind the trip were not recovered: "
+        f"written={report.written}, rejections={report.rejections}")
+    assert report.rejections.get("host_circuit_open") is None, (
+        f"groups were shed instead of deferred: {report.rejections}")
+    assert report.rejections.get("connect_failed") == 2
+    assert report.breaker_recoveries == {"flaky.example": 1}
+
+
+def test_a_host_that_is_still_sick_sheds_its_deferred_groups_after_one_trial(
+        tmp_path):
+    """Recovery must not become its own grind. A host that fails its trial
+    group sheds the rest rather than spending a group budget on each - which
+    is the failure the breaker was built to prevent in the first place."""
+    real = CogRaster()
+    attempts, lock = [], threading.Lock()
+    entries = _hosted_entries(tmp_path, "sick.example", 6)
+    root = tmp_path / "corpus"
+
+    sick = _FlakyThenHealthyRaster(99, real, attempts, lock)  # never recovers
+    report = _run_bounded(
+        lambda: fetch_pool(
+            entries,
+            driver_for=lambda e: (sick, _LocalTransport()),
+            out_root=root, workers=1, max_in_flight=1,
+            group_timeout_s=30.0, host_failure_limit=2,
+            breaker_cooldown_s=0.0),
+        seconds=90)
+
+    # 2 to trip + exactly ONE trial group, never the whole deferred backlog
+    assert report.rejections.get("connect_failed") == 3, (
+        f"the trial was not limited to one group: {report.rejections}")
+    assert report.rejections.get("host_circuit_open") == 3
+    assert report.written == 0
+    assert list(root.rglob("*.reject.json")) == [], (
+        "a host fault must still never be persisted")
+
+
+def test_a_host_whose_permits_are_gone_is_not_revived(tmp_path):
+    """`permits_exhausted` stays terminal. Those permits are gone because the
+    threads holding them never returned, and they are still alive; minting
+    replacements would break the bound that at most `len(hosts) x workers`
+    body threads can ever exist - the one guarantee that keeps a wedged host
+    from consuming the process."""
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
+    b.record_retired_permit("h")
+    b.record_retired_permit("h")
+    assert b.is_open("h")
+    assert b.tripped == {"h": "permits_exhausted"}
+    assert b.reopen_if_cooled("h") is False, (
+        "a host with no width was revived; every group would queue forever")
+    assert b.is_open("h")
+
+
+def test_the_deferred_phase_waits_for_the_cooldown_instead_of_shedding(tmp_path):
+    """Without this the whole feature is decorative.
+
+    When every host trips, the main pass has nothing left to run and drains in
+    milliseconds - so the deferred phase arrives at the cooldown gate seconds
+    after the trip, finds it unexpired, and sheds exactly what it was built to
+    save. The phase has to be willing to WAIT for a cooldown it is already
+    holding work for.
+    """
+    real = CogRaster()
+    attempts, lock = [], threading.Lock()
+    flaky = _FlakyThenHealthyRaster(2, real, attempts, lock)
+    entries = _hosted_entries(tmp_path, "cooldown.example", 4)
+    root = tmp_path / "corpus"
+
+    started = time.monotonic()
+    report = _run_bounded(
+        lambda: fetch_pool(
+            entries,
+            driver_for=lambda e: (flaky, _LocalTransport()),
+            out_root=root, workers=1, max_in_flight=1,
+            group_timeout_s=30.0, host_failure_limit=2,
+            breaker_cooldown_s=1.5),
+        seconds=90)
+    elapsed = time.monotonic() - started
+
+    assert report.written == 2, (
+        f"the deferred groups were shed rather than waited for: "
+        f"written={report.written}, rejections={report.rejections}")
+    assert elapsed >= 1.5, (
+        f"the run returned in {elapsed:.2f}s, so it never waited out the "
+        f"1.5s cooldown - the recovery cannot have been real")

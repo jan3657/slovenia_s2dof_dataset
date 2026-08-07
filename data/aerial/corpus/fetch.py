@@ -31,11 +31,12 @@ import json
 import os
 import tempfile
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 from PIL import Image
@@ -516,6 +517,18 @@ DEFAULT_GROUP_TIMEOUT_S = 900.0
 # `host_failure_limit x group_timeout_s` of one thread before it fires.
 DEFAULT_HOST_FAILURE_LIMIT = 3
 
+# How long a host dropped for `consecutive_timeouts` waits before it is worth
+# one more try. Long enough that a source having a bad few minutes has actually
+# had them - the observed faults cleared well inside this - and short enough
+# that the deferred phase at the end of a run finds the host ready. Only ever
+# spent once per host; see `_HostBreaker.reopen_if_cooled`.
+DEFAULT_BREAKER_COOLDOWN_S = 300.0
+
+# Rejections that describe the ENDPOINT rather than the crop. A trial group
+# that comes back with any of these has not proved the host healthy.
+_HOST_FAULT_REASONS = frozenset(
+    {"fetch_timeout", "host_circuit_open", "resolve_timeout", "connect_failed"})
+
 # How often a group waiting for a host slot re-checks whether that host has
 # been taken out from under it. Not a deadline - see the wait loop in
 # `fetch_pool` - just the granularity at which a waiter notices the breaker.
@@ -590,13 +603,26 @@ class _HostBreaker:
     time.
     """
 
-    def __init__(self, limit: int, permits: int) -> None:
+    def __init__(self, limit: int, permits: int,
+                 cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S,
+                 max_recoveries: int = 1,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self._limit = max(1, int(limit))
         self._permits = max(1, int(permits))
+        self._cooldown = float(cooldown_s)
+        self._max_recoveries = int(max_recoveries)
+        self._clock = clock
         self._lock = threading.Lock()
         self._consecutive: Counter = Counter()
         self._timeouts: Counter = Counter()
         self._retired: Counter = Counter()
+        self._opened_at: dict[str, float] = {}
+        self._recoveries: Counter = Counter()
+        # Every trip that has EVER happened, in trip order. Separate from
+        # `_open` because a recovered host leaves `_open` but must not leave the
+        # report: "this host was dropped and came back" is the finding, and
+        # reporting only the currently-open set would erase it.
+        self._ever_tripped: dict[str, str] = {}
         # host -> which rule dropped it, in trip order. The reason is kept, not
         # just the name: the two rules describe different situations and an
         # operator's response to them differs. "consecutive_timeouts" is an
@@ -628,8 +654,67 @@ class _HostBreaker:
             return
         if self._consecutive[host] >= self._limit:
             self._open[host] = "consecutive_timeouts"
+            self._opened_at[host] = self._clock()
         elif self._retired[host] >= self._permits:
             self._open[host] = "permits_exhausted"
+            self._opened_at[host] = self._clock()
+        if host in self._open:
+            self._ever_tripped.setdefault(host, self._open[host])
+
+    def reopen_if_cooled(self, host: str) -> bool:
+        """Give a host that stopped answering one more chance, once.
+
+        ONLY for `consecutive_timeouts`, and the asymmetry is the point.
+        `permits_exhausted` is arithmetic: those permits are gone because the
+        threads holding them never returned, and they are STILL RUNNING.
+        Minting replacements would break the one guarantee that keeps a wedged
+        host from eating the process - that at most `len(hosts) x workers` body
+        threads can ever exist - so that trip stays terminal.
+
+        The rule this relaxes was justified by a measurement that no longer
+        holds. "Measured, the fault does not recover on its own" was taken from
+        runs wedged by the uncached `load_registry` on the per-group path; with
+        that fixed, the trips seen on 2026-08-05 and 2026-08-06 were transient
+        connection and resolve faults on hosts that answered normally minutes
+        later - PDOK and IGN tripped five times each having retired NO permits,
+        i.e. every thread came back.
+
+        Bounded by `max_recoveries` per host so a flapping endpoint cannot turn
+        the run into an unbounded retry loop.
+        """
+        with self._lock:
+            if self._open.get(host) != "consecutive_timeouts":
+                return False
+            if self._recoveries[host] >= self._max_recoveries:
+                return False
+            if self._clock() - self._opened_at.get(host, 0.0) < self._cooldown:
+                return False
+            del self._open[host]
+            self._opened_at.pop(host, None)
+            self._consecutive[host] = 0
+            self._recoveries[host] += 1
+            return True
+
+    def seconds_until_cooled(self, host: str) -> float:
+        """How long until this host is worth another try, 0 if it already is.
+
+        `-1.0` means never: the host is closed, or was dropped for
+        `permits_exhausted`, or has spent its recoveries. Callers use the sign
+        to decide between waiting and giving up, so the three cases must not
+        collapse into "0".
+        """
+        with self._lock:
+            if self._open.get(host) != "consecutive_timeouts":
+                return -1.0
+            if self._recoveries[host] >= self._max_recoveries:
+                return -1.0
+            left = self._cooldown - (self._clock() - self._opened_at.get(host, 0.0))
+            return max(0.0, left)
+
+    @property
+    def recoveries(self) -> dict[str, int]:
+        with self._lock:
+            return {h: n for h, n in self._recoveries.items() if n}
 
     def record_success(self, host: str) -> None:
         with self._lock:
@@ -650,8 +735,15 @@ class _HostBreaker:
 
     @property
     def tripped(self) -> dict[str, str]:
+        """Every host dropped during the run, whether or not it came back.
+
+        Deliberately NOT the currently-open set. A host that tripped, cooled
+        down and recovered has left `_open`, and reporting only `_open` would
+        show a clean run - erasing the one fact an operator most needs, that a
+        source went away mid-run. Pair with `recoveries` to tell the two apart.
+        """
         with self._lock:
-            return dict(self._open)
+            return dict(self._ever_tripped)
 
 
 @dataclass(frozen=True)
@@ -674,6 +766,15 @@ class FetchReport:
     # host -> which rule dropped it ("consecutive_timeouts" | "permits_exhausted"),
     # in trip order
     breaker_trips: dict = dataclasses.field(default_factory=dict)
+    # host -> how many times it was given another chance after cooling down.
+    # Reported because "the run finished" and "the run finished because a host
+    # came back" are different facts, and only the second one says the cooldown
+    # is earning its place.
+    breaker_recoveries: dict = dataclasses.field(default_factory=dict)
+    # groups held back from a tripped host and then fetched, versus held back
+    # and shed anyway because the host never recovered
+    deferred_retried: int = 0
+    deferred_shed: int = 0
 
 
 def registry_driver_factory(registry, **driver_kwargs):
@@ -720,7 +821,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                max_cache_bytes: int = DEFAULT_CACHE_BYTES,
                discard_after_group: bool = True,
                group_timeout_s: float = DEFAULT_GROUP_TIMEOUT_S,
-               host_failure_limit: int = DEFAULT_HOST_FAILURE_LIMIT) -> FetchReport:
+               host_failure_limit: int = DEFAULT_HOST_FAILURE_LIMIT,
+               breaker_cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S) -> FetchReport:
     """Ingest every entry, resumably and in parallel, ONE SOURCE TILE SET AT A TIME.
 
     Work is grouped by the crop's whole TILE SET and dispatched per group, not
@@ -911,7 +1013,27 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 sem = sems[host] = threading.Semaphore(max(1, workers))
             return sem
 
-    breaker = _HostBreaker(host_failure_limit, max(1, workers))
+    breaker = _HostBreaker(host_failure_limit, max(1, workers),
+                           cooldown_s=breaker_cooldown_s)
+
+    # Groups held back from a host that is currently open, per host.
+    #
+    # They are DEFERRED, not shed, and that distinction is the whole change.
+    # Shedding is instant: on 2026-08-06 the breaker tripped and 26,177 crops
+    # were shed in the seconds that followed, so the run was over before any
+    # cooldown could expire. A cooldown without somewhere to put the backlog
+    # would have recovered nothing.
+    #
+    # Deliberately NOT released here: `outstanding` is decremented exactly once
+    # per group, and a deferred group still owes that release - the deferred
+    # phase pays it through the ordinary path.
+    deferred: dict[str, list] = {}
+    deferred_lock = threading.Lock()
+
+    def defer(host: str, item) -> list[FetchOutcome]:
+        with deferred_lock:
+            deferred.setdefault(host, []).append(item)
+        return []
 
     def release_tiles(group: list[PoolEntry]) -> None:
         """Drop this group's claim on its tiles. Run by the SUPERVISOR, not by
@@ -948,10 +1070,9 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         key, group = item
         host = host_of(group[0])
         if breaker.is_open(host):
-            release_tiles(group)
-            return abandoned(group, "host_circuit_open",
-                             f"host {host!r} was dropped after "
-                             f"{host_failure_limit} consecutive timeouts")
+            # Held, not shed: the tiles stay claimed because the deferred phase
+            # still owes their single release.
+            return defer(host, item)
 
         sem = semaphore_for(host)
         # Wait for a slot for as long as the host still HAS slots, and not one
@@ -974,16 +1095,10 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         # released, and the poll is only there to notice the second case.
         while not sem.acquire(timeout=_SLOT_POLL_S):
             if breaker.is_open(host):
-                release_tiles(group)
-                return abandoned(group, "host_circuit_open",
-                                 f"host {host!r} was dropped while this group "
-                                 f"waited for a slot")
+                return defer(host, item)
         if breaker.is_open(host):        # tripped between the wait and the take
             sem.release()
-            release_tiles(group)
-            return abandoned(group, "host_circuit_open",
-                             f"host {host!r} was dropped while this group "
-                             f"waited for a slot")
+            return defer(host, item)
 
         box: dict = {}
         done = threading.Event()
@@ -1044,6 +1159,69 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
     with ThreadPoolExecutor(max_workers=threads) as pool:
         outcomes = [o for chunk in pool.map(one_group, dispatch_order) for o in chunk]
 
+    # ── the deferred phase ───────────────────────────────────────────────────
+    # Whatever was held back from a tripped host gets one more chance, once the
+    # host has cooled down. A host that never cools, or fails its trial, sheds
+    # exactly as it used to - so this can improve a run's yield and cannot make
+    # it worse.
+    deferred_retried = deferred_shed = 0
+
+    def shed_now(items, why: str) -> list[FetchOutcome]:
+        out: list[FetchOutcome] = []
+        for _key, grp in items:
+            release_tiles(grp)          # the release the deferral still owed
+            out.extend(abandoned(grp, "host_circuit_open", why))
+        return out
+
+    while True:
+        with deferred_lock:
+            pending = [h for h, items in deferred.items() if items]
+            if not pending:
+                break
+            host = pending[0]
+            items = deferred.pop(host)
+
+        # Wait the cooldown out rather than arriving early and shedding the
+        # very backlog this phase exists to save. When every host trips, the
+        # main pass has nothing left to run and drains in milliseconds, so
+        # without this the gate is always found unexpired.
+        wait = breaker.seconds_until_cooled(host)
+        if wait > 0:
+            time.sleep(wait)
+
+        if not breaker.reopen_if_cooled(host):
+            outcomes.extend(shed_now(
+                items, f"host {host!r} was dropped and had not recovered by the "
+                       f"end of the run"))
+            deferred_shed += len(items)
+            continue
+
+        # ONE trial group, never the whole backlog. A host that is still sick
+        # must cost one group budget, not one per deferred group - that grind is
+        # the exact failure the breaker exists to prevent, and re-creating it
+        # inside the recovery would be a poor trade.
+        trial, rest = items[0], items[1:]
+        trial_outcomes = one_group(trial)
+        outcomes.extend(trial_outcomes)
+        # Judged on the TRIAL's OWN outcome, not on whether the breaker happened
+        # to re-trip: one failure does not reach `host_failure_limit`, so asking
+        # `is_open` here would let a host that just failed its trial drag the
+        # whole deferred backlog through the same fault one group at a time.
+        if (not trial_outcomes
+                or any(o.reason in _HOST_FAULT_REASONS for o in trial_outcomes)
+                or breaker.is_open(host)):
+            outcomes.extend(shed_now(
+                rest, f"host {host!r} failed its trial group after cooling down"))
+            deferred_shed += len(rest)
+            continue
+
+        deferred_retried += 1
+        if rest:
+            with ThreadPoolExecutor(max_workers=threads) as pool:
+                for chunk in pool.map(one_group, rest):
+                    outcomes.extend(chunk)
+            deferred_retried += len(rest)
+
     outcomes.sort(key=lambda o: o.crop_id)
     rejections = Counter(o.reason for o in outcomes if o.status == "rejected")
     return FetchReport(
@@ -1056,4 +1234,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         cache_stats=tile_cache.stats,
         host_timeouts=breaker.timeouts,
         host_permits_retired=breaker.permits_retired,
-        breaker_trips=breaker.tripped)
+        breaker_trips=breaker.tripped,
+        breaker_recoveries=breaker.recoveries,
+        deferred_retried=deferred_retried,
+        deferred_shed=deferred_shed)
