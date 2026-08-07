@@ -649,3 +649,205 @@ def test_entropy_repair_budget_is_deterministic():
                      max_repair_attempts=1) for _ in range(3)]
     picked = [tuple(sorted(r.selected)) for r in runs]
     assert picked[0] == picked[1] == picked[2]
+
+
+# ── G1-c: the NAIP cap against the REALIZED total (V2.3 §4.8) ────────────────
+import random
+
+from data.aerial.corpus.allocate import (
+    BEST_EFFORT_BLOCKS, CAP_MODES, NAIP_CAPPED_BLOCK, realized_block_targets,
+)
+
+_NAIP_RATIO = Fraction(35, 65)  # naip_share / (1 - naip_share)
+
+
+def test_the_cap_modes_are_the_two_ratified_semantics():
+    assert CAP_MODES == ("nominal", "realized")
+    assert NAIP_CAPPED_BLOCK == "naip"
+    assert BEST_EFFORT_BLOCKS == frozenset({"southern"})
+
+
+def test_the_default_cap_mode_is_todays_behaviour():
+    """G1-a stays byte-identical: no caller changes until it asks for
+    `realized` explicitly."""
+    cands, cover, scene = pool(20)
+    kw = dict(cover=cover, scene=scene,
+              quotas=quotas({("naip", "agriculture"): 5}),
+              family_shares=FAMILY_SHARES, caps=LOOSE)
+    default = allocate(cands, **kw)
+    nominal = allocate(cands, cap_mode="nominal", **kw)
+    assert default.selected == nominal.selected
+    assert default.cap_mode == "nominal"
+    assert default.realized is None
+
+
+def test_an_unknown_cap_mode_is_refused():
+    cands, cover, scene = pool(3)
+    with pytest.raises(ValueError, match="cap_mode"):
+        allocate(cands, cover=cover, scene=scene,
+                 quotas=quotas({("naip", "agriculture"): 2}),
+                 family_shares=FAMILY_SHARES, caps=LOOSE, cap_mode="strict")
+
+
+# --- the regression pins: the §4.8 options-table numbers -----------------
+def test_realized_targets_reproduce_todays_measured_supply():
+    """{naip 38,473, si 5,214, eu 4,148, southern 507} at limit 50k is the
+    measured post-fetch pool; G1-c's row in the options table says 15,183
+    total with NAIP 5,314. These exact integers are the ruling the user
+    ratified, so they are pinned, not approximated."""
+    rt = realized_block_targets(50_000, {"naip": 38_473, "si_neighbours": 5_214,
+                                         "eu_rest": 4_148, "southern": 507})
+    assert rt.non_naip_filled == 9_869
+    assert rt.targets["naip"] == 5_314
+    assert rt.projected_total == 15_183
+    # supply binds every non-NAIP block, so each fills to what exists
+    assert rt.fills["si_neighbours"] == 5_214
+    assert rt.fills["eu_rest"] == 4_148
+    assert rt.fills["southern"] == 507
+    # ...and southern's TARGET stays at its demand, so the deficit reports
+    assert rt.demands["southern"] == 7_500
+    assert rt.targets["southern"] == 7_500
+
+
+def test_realized_targets_reproduce_the_post_a2_projection():
+    """{naip 38,473, si 10,939, eu 19,892, southern 4,993}: non-NAIP supply
+    covers 65% of the limit, so the limit is what binds - 50,000 at exactly
+    35% NAIP, southern's shortfall absorbed by si/eu, never by NAIP."""
+    rt = realized_block_targets(50_000, {"naip": 38_473, "si_neighbours": 10_939,
+                                         "eu_rest": 19_892, "southern": 4_993})
+    assert rt.non_naip_filled == 32_500
+    assert rt.targets["naip"] == 17_500
+    assert rt.projected_total == 50_000
+    # southern gave what it had; si absorbed to exhaustion, eu took the rest
+    assert rt.fills["southern"] == 4_993
+    assert rt.fills["si_neighbours"] == 10_939
+    assert rt.fills["eu_rest"] == 16_568
+    assert rt.demands["southern"] == 7_500
+
+
+# --- the properties the ruling states ------------------------------------
+def _random_supply(rng):
+    return {b: rng.randrange(0, 60_000) for b in BLOCKS}
+
+
+def test_the_naip_share_of_the_realized_total_never_exceeds_the_cap():
+    """The cap is the DEFINITION of the mode, so it holds on every supply,
+    floor rounding included - not only when non-NAIP supply is generous."""
+    rng = random.Random(20260807)
+    for _ in range(300):
+        limit = rng.randrange(1, 120_000)
+        rt = realized_block_targets(limit, _random_supply(rng))
+        assert rt.targets["naip"] <= int(_NAIP_RATIO * rt.non_naip_filled)
+        if rt.projected_total:
+            assert (Fraction(rt.targets["naip"], rt.projected_total)
+                    <= BLOCK_SHARES["naip"])
+
+
+def test_the_realized_total_is_monotone_in_supply():
+    """More supply anywhere never shrinks the corpus."""
+    rng = random.Random(4_1)
+    for _ in range(200):
+        limit = rng.randrange(1, 120_000)
+        supply = _random_supply(rng)
+        rt = realized_block_targets(limit, supply)
+        grown = dict(supply)
+        block = rng.choice(BLOCKS)
+        grown[block] += rng.randrange(1, 20_000)
+        rt2 = realized_block_targets(limit, grown)
+        assert rt2.projected_total >= rt.projected_total
+        assert rt2.non_naip_filled >= rt.non_naip_filled
+
+
+def test_the_limit_is_a_global_ceiling_on_the_realized_total():
+    rng = random.Random(99)
+    for _ in range(200):
+        limit = rng.randrange(1, 60_000)
+        rt = realized_block_targets(limit, _random_supply(rng))
+        assert 0 <= rt.projected_total <= limit
+        assert all(t >= 0 for t in rt.fills.values())
+
+
+def test_a_zero_or_negative_limit_is_refused():
+    with pytest.raises(ValueError, match="positive"):
+        realized_block_targets(0, {})
+
+
+# --- the mode through `allocate` itself ----------------------------------
+def _block_pools(supplies: dict, *, family="agriculture"):
+    """One `pool` per block, shifted apart so the separation cap never
+    couples blocks, with `supplies[block]` eligible crops each."""
+    parts, dlon = [], 0.0
+    for block, n in supplies.items():
+        if n:
+            parts.append(_shifted(pool(n, block=block, family=family),
+                                  dlon=dlon))
+        dlon += 8.0
+    return merge(*parts)
+
+
+def test_realized_mode_caps_naip_against_what_actually_ships():
+    """Supply {naip 100, si 10, eu 30, southern 0} at limit 100. Nominal
+    demand would let NAIP fill 35 and reapportionment would not save it;
+    realized fills the non-NAIP blocks to their 40 available and NAIP to
+    floor(40 x 35/65) = 21."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+
+    cands, cover, scene = _block_pools(
+        {"naip": 100, "si_neighbours": 10, "eu_rest": 30})
+    cells = quota_table(100, QUOTA_FAMILY_SHARES)
+    res = allocate(cands, cover=cover, scene=scene, quotas=cells,
+                   family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE,
+                   cap_mode="realized")
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["si_neighbours"].filled == 10
+    assert blocks["eu_rest"].filled == 30
+    assert blocks["naip"].filled == 21
+    assert len(res.selected) == 61
+    assert res.cap_mode == "realized"
+    assert res.realized.projected_total == 61
+    naip_share = blocks["naip"].filled / len(res.selected)
+    assert naip_share <= 0.35
+
+
+def test_realized_mode_reports_southerns_shortfall_without_starving_anyone():
+    """Southern's target stays at its renormalized demand, so the existing
+    deficit reporting carries the shortfall - while si/eu still fill from
+    their own supply and NAIP is capped off what filled, not off southern's
+    absence."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+
+    cands, cover, scene = _block_pools(
+        {"naip": 60, "si_neighbours": 20, "eu_rest": 30, "southern": 2})
+    cells = quota_table(100, QUOTA_FAMILY_SHARES)
+    res = allocate(cands, cover=cover, scene=scene, quotas=cells,
+                   family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE,
+                   cap_mode="realized")
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["southern"].filled == 2
+    assert blocks["southern"].target == 15          # demand, not supply
+    assert blocks["southern"].deficit == 13         # the recorded shortfall
+    assert blocks["si_neighbours"].filled == 20
+    assert blocks["eu_rest"].filled == 30
+    # non-NAIP filled 52 -> NAIP ceiling floor(52 x 35/65) = 28
+    assert blocks["naip"].filled == 28
+    assert res.realized.demands["southern"] == 15
+
+
+def test_nominal_mode_at_todays_supply_shape_violates_the_cap_realized_keeps():
+    """The reason G1-c exists, demonstrated at test scale: same pool, both
+    modes. Nominal leaves NAIP dominating what ships; realized holds it to
+    35% of the realized total."""
+    from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
+
+    cands, cover, scene = _block_pools(
+        {"naip": 80, "si_neighbours": 6, "eu_rest": 6})
+    cells = quota_table(100, QUOTA_FAMILY_SHARES)
+    kw = dict(cover=cover, scene=scene, quotas=cells,
+              family_shares=QUOTA_FAMILY_SHARES, caps=LOOSE)
+    nominal = allocate(cands, cap_mode="nominal", **kw)
+    realized = allocate(cands, cap_mode="realized", **kw)
+    naip_nom = {b.block: b.filled for b in nominal.blocks}["naip"]
+    naip_real = {b.block: b.filled for b in realized.blocks}["naip"]
+    assert naip_nom / len(nominal.selected) > 0.35
+    assert naip_real / len(realized.selected) <= 0.35
+    assert naip_real == int(_NAIP_RATIO * 12)

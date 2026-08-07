@@ -26,7 +26,7 @@ keeps its ten-family label, in the parquet and in `ccr_v1`.
 from __future__ import annotations
 
 import hashlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from types import MappingProxyType
@@ -93,6 +93,115 @@ def quota_table(total: int, family_shares: Mapping[str, Fraction]
     cells: list[QuotaCell] = []
     for block in BLOCKS:
         per_family = largest_remainder(per_block[block], dict(family_shares))
+        for family in family_shares:
+            cells.append(QuotaCell(block, family, per_family[family]))
+    return tuple(cells)
+
+
+# --- G1-c: the NAIP cap read against the REALIZED total (V2.3 §4.8) ---------
+#
+# `quota_table` computes targets as shares of the NOMINAL `--limit`, which is
+# G1-a: with today's supply (9,869 non-NAIP crops against a 50k limit) the
+# within-block reapportionment leaves NAIP at 63.9% of what actually ships,
+# and the 35% figure describes a corpus that was never built. G1-c, the
+# ratified default, reads the cap against the realized total instead: fill
+# every non-NAIP block from its available supply, then let NAIP fill only up
+# to 35% of the total that fill implies - the two-pass fixed point
+# total ~= non_naip_filled / 0.65. `cap_mode="nominal"` is byte-identical to
+# the code before this existed; nothing changes unless "realized" is asked
+# for explicitly.
+CAP_MODES = ("nominal", "realized")
+NAIP_CAPPED_BLOCK = "naip"
+# Southern is best-effort (V2.3 §4.8): its per-block target stays at its full
+# renormalized demand so its shortfall is REPORTED through the ordinary
+# deficit machinery, while its missing supply is reapportioned to the other
+# non-NAIP blocks rather than shrinking the corpus - recorded, never
+# hostage-taking.
+BEST_EFFORT_BLOCKS = frozenset({"southern"})
+
+
+@dataclass(frozen=True)
+class RealizedTargets:
+    """The G1-c two-pass fill over per-block supply, as block targets.
+
+    `demands` are the renormalized non-NAIP shares of the non-NAIP portion of
+    the limit; `fills` are those demands clamped to supply, with any shortfall
+    reapportioned within the non-NAIP blocks, plus the resulting NAIP ceiling;
+    `targets` are what the fill machinery is then run to - equal to `fills`
+    except for best-effort blocks, which keep their demand so the deficit
+    surfaces in the block and cell reports.
+    """
+    targets: Mapping[str, int]
+    demands: Mapping[str, int]
+    fills: Mapping[str, int]
+    non_naip_filled: int
+    projected_total: int
+
+
+def realized_block_targets(limit: int, supply: Mapping[str, int]
+                           ) -> RealizedTargets:
+    """G1-c block targets from realized supply (V2.3 §4.8, ratified default).
+
+    Two passes. First every non-NAIP block fills with min(its supply, its
+    renormalized demand), a shortfall reapportioned to non-NAIP blocks that
+    still have supply - so the fixed point is min(non-NAIP supply, 65% of the
+    limit), distributed by the block shares. Then NAIP fills up to
+    `0.35 x total_filled`, which via the two-pass formula is
+    `non_naip_filled x 35/65` (floored, so the cap is an upper bound even
+    after rounding), still under `limit` as a global ceiling.
+
+    At today's measured supply {naip 38,473, si 5,214, eu 4,148, southern 507}
+    this lands at 15,183 total with NAIP 5,314; at the post-A2 projection it
+    is 50,000 limit-capped - the §4.8 options-table numbers, pinned by the
+    regression tests.
+    """
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    nominal = largest_remainder(limit, dict(BLOCK_SHARES))
+    non_naip = [b for b in BLOCKS if b != NAIP_CAPPED_BLOCK]
+    demand_total = limit - nominal[NAIP_CAPPED_BLOCK]
+    demands = largest_remainder(demand_total,
+                                {b: BLOCK_SHARES[b] for b in non_naip})
+    fills = {b: min(int(supply.get(b, 0)), demands[b]) for b in non_naip}
+    deficit = demand_total - sum(fills.values())
+    while deficit > 0:
+        spare = {b: int(supply.get(b, 0)) - fills[b] for b in non_naip}
+        absorbers = [b for b in non_naip if spare[b] > 0]
+        if not absorbers:
+            break
+        extra = largest_remainder(deficit,
+                                  {b: BLOCK_SHARES[b] for b in absorbers})
+        for b in absorbers:
+            got = min(spare[b], extra[b])
+            fills[b] += got
+            deficit -= got
+        # Progress is guaranteed: largest_remainder hands out the WHOLE
+        # deficit, so some absorber with spare receives at least one.
+
+    non_naip_filled = sum(fills.values())
+    share = BLOCK_SHARES[NAIP_CAPPED_BLOCK]
+    ceiling = int(share / (1 - share) * non_naip_filled)
+    naip = max(0, min(int(supply.get(NAIP_CAPPED_BLOCK, 0)), ceiling,
+                      limit - non_naip_filled))
+    targets = {b: (max(demands[b], fills[b]) if b in BEST_EFFORT_BLOCKS
+                   else fills[b])
+               for b in non_naip}
+    targets[NAIP_CAPPED_BLOCK] = naip
+    fills = {**fills, NAIP_CAPPED_BLOCK: naip}
+    return RealizedTargets(targets=targets, demands=dict(demands),
+                           fills=fills, non_naip_filled=non_naip_filled,
+                           projected_total=non_naip_filled + naip)
+
+
+def realized_quota_table(realized: RealizedTargets,
+                         family_shares: Mapping[str, Fraction]
+                         ) -> tuple[QuotaCell, ...]:
+    """`quota_table`'s second level over G1-c block targets: families inside
+    each block by largest remainder, so each block's marginal is exact."""
+    cells: list[QuotaCell] = []
+    for block in BLOCKS:
+        per_family = largest_remainder(realized.targets.get(block, 0),
+                                       dict(family_shares))
         for family in family_shares:
             cells.append(QuotaCell(block, family, per_family[family]))
     return tuple(cells)
@@ -267,6 +376,11 @@ class AllocationResult:
     transition_swaps: int
     transition_repair_exhausted: bool
     caps: Caps
+    # Which G1 cap semantics produced the targets, and - in realized mode -
+    # the supply-derived projection they came from. Defaulted so a result
+    # built before the mode existed reads as what it was: nominal.
+    cap_mode: str = "nominal"
+    realized: RealizedTargets | None = None
 
     @property
     def shortfall_cells(self) -> tuple[CellReport, ...]:
@@ -428,7 +542,8 @@ class _Allocation:
         self.repair_exhausted = attempts >= max_attempts and have < need
         return swaps
 
-    def result(self, swaps: int) -> AllocationResult:
+    def result(self, swaps: int, *, cap_mode: str = "nominal",
+               realized: RealizedTargets | None = None) -> AllocationResult:
         cells = tuple(CellReport(
             block=q.block, family=q.family, target=q.target,
             filled=self.filled[q.key], absorbed=self.absorbed[q.key],
@@ -452,18 +567,37 @@ class _Allocation:
             transition_fraction=(self.transition_count() / total) if total else 0.0,
             transition_swaps=swaps,
             transition_repair_exhausted=getattr(self, "repair_exhausted", False),
-            caps=self.caps)
+            caps=self.caps, cap_mode=cap_mode, realized=realized)
 
 
 def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
              quotas: Sequence[QuotaCell], family_shares: Mapping[str, Fraction],
              caps: Caps | None = None, seed: str = "pilot-v1",
              min_transition_fraction: Fraction = MIN_TRANSITION_FRACTION,
-             max_repair_attempts: int | None = None
+             max_repair_attempts: int | None = None,
+             cap_mode: str = "nominal"
              ) -> AllocationResult:
+    """`cap_mode="nominal"` (the default) runs `quotas` exactly as given -
+    today's behaviour, G1-a. `cap_mode="realized"` (G1-c, V2.3 §4.8) keeps
+    only `sum(q.target)` from `quotas` as the limit and recomputes the block
+    targets from the ELIGIBLE pool's per-block supply via
+    `realized_block_targets`, so the 35% NAIP share is a share of what
+    actually ships. The within-block quota machinery is unchanged in both."""
+    if cap_mode not in CAP_MODES:
+        raise ValueError(f"cap_mode {cap_mode!r} not in {CAP_MODES}")
+    realized = None
+    if cap_mode == "realized":
+        # Supply is the pool the fill will actually draw from - post-QC,
+        # post-dedup, labelled and undisputed - which `eligibility` defines in
+        # exactly one place. `_Allocation` re-runs it; it is a linear pass.
+        eligible, _ = eligibility(candidates, cover, scene)
+        supply = Counter(c.block for c in eligible)
+        limit = sum(q.target for q in quotas)
+        realized = realized_block_targets(limit, supply)
+        quotas = realized_quota_table(realized, family_shares)
     state = _Allocation(candidates, cover, scene, quotas, family_shares,
                         caps or Caps(), seed)
     state.run_fill()
     state.run_reapportion()
     swaps = state.run_entropy_repair(min_transition_fraction, max_repair_attempts)
-    return state.result(swaps)
+    return state.result(swaps, cap_mode=cap_mode, realized=realized)
