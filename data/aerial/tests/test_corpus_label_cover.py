@@ -264,13 +264,204 @@ def test_read_cover_window_uses_only_the_injected_opener():
     assert label.proportion("tree_cover") == pytest.approx(1.0)
 
 
-def test_a_crop_spanning_two_worldcover_tiles_is_refused_not_guessed():
-    def opener(key: str):  # pragma: no cover - must never be called
-        raise AssertionError("a multi-tile crop must be refused before opening")
+# -- the multi-tile mosaic (V2.3 §4.4) ------------------------------------
+#
+# 0.31% of crops sit on a 3-degree tile seam (9 of 2,907 on the measured
+# subsample) and used to be refused with NotImplementedError. The WorldCover
+# grid is global and fixed - 1/12000-degree cells, tile origins at whole
+# multiples of 3 degrees - so a window crossing a seam is the same array read
+# piecewise from each tile.
 
-    with pytest.raises(NotImplementedError, match="WorldCover tiles"):
-        read_cover_window((14.999, 46.0, 15.001, 46.002), "EPSG:4326",
+class _Tile:
+    """A synthetic WorldCover tile of one uniform class code.
+
+    Generates each requested window instead of holding the 36000 x 36000
+    array a real tile decodes to; what the mosaic needs from a dataset is its
+    transform, its pixel extent and a windowed read, and those are exact here.
+    """
+
+    def __init__(self, code: int, transform: Affine,
+                 width: int = 36000, height: int = 36000):
+        self.code = code
+        self.transform = transform
+        self.width = width
+        self.height = height
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, band: int, window):
+        assert window.col_off >= 0 and window.row_off >= 0
+        assert window.col_off + window.width <= self.width
+        assert window.row_off + window.height <= self.height
+        return np.full((int(window.height), int(window.width)), self.code,
+                       dtype=np.uint8)
+
+
+def _mosaic_opener(codes_by_tile: dict):
+    """key -> synthetic tile on the real WorldCover grid; a tile not in the
+    mapping raises `WorldCoverTileAbsent`, the same refusal
+    `LocalFirstTileOpener` gives for a tile the bucket does not publish."""
+    from data.aerial.corpus.label_cover import (
+        WorldCoverTileAbsent, tile_name_of_key,
+    )
+
+    opened: list[str] = []
+
+    def opener(key: str):
+        tile = tile_name_of_key(key)
+        opened.append(tile)
+        if tile not in codes_by_tile:
+            raise WorldCoverTileAbsent(f"tile {tile} is not published")
+        lat_sw = int(tile[1:3]) * (1 if tile[0] == "N" else -1)
+        lon_sw = int(tile[4:7]) * (1 if tile[3] == "E" else -1)
+        return _Tile(codes_by_tile[tile],
+                     from_origin(lon_sw, lat_sw + 3, DEG, DEG))
+
+    opener.opened = opened
+    return opener
+
+
+def test_a_crop_on_a_vertical_seam_is_mosaicked_from_both_tiles():
+    """Two tiles east-west of the lon 15 seam, half the crop in each."""
+    opener = _mosaic_opener({"N45E012": 10, "N45E015": 40})
+    bbox = (14.994, 46.004, 15.006, 46.016)
+    codes, transform, keys = read_cover_window(bbox, "EPSG:4326",
+                                               version="v200-2021",
+                                               open_dataset=opener)
+    assert len(keys) == 2
+    assert sorted(opener.opened) == ["N45E012", "N45E015"]
+    label = cover_label("seam_v", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=bbox, version="v200-2021", keys=keys)
+    assert label.usable is True
+    assert label.covered_fraction == pytest.approx(1.0, abs=1e-6)
+    assert label.proportion("tree_cover") == pytest.approx(0.5, abs=0.01)
+    assert label.proportion("cropland") == pytest.approx(0.5, abs=0.01)
+
+
+def test_a_crop_on_a_horizontal_seam_is_mosaicked_from_both_tiles():
+    """Two tiles north-south of the lat 45 seam."""
+    opener = _mosaic_opener({"N42E015": 10, "N45E015": 40})
+    bbox = (15.004, 44.994, 15.016, 45.006)
+    codes, transform, keys = read_cover_window(bbox, "EPSG:4326",
+                                               version="v200-2021",
+                                               open_dataset=opener)
+    assert len(keys) == 2
+    label = cover_label("seam_h", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=bbox, version="v200-2021", keys=keys)
+    assert label.usable is True
+    assert label.covered_fraction == pytest.approx(1.0, abs=1e-6)
+    # The two halves differ only by cos(lat) across 0.012 degrees.
+    assert label.proportion("tree_cover") == pytest.approx(0.5, abs=0.01)
+    assert label.proportion("cropland") == pytest.approx(0.5, abs=0.01)
+
+
+def test_a_crop_on_a_tile_corner_is_mosaicked_from_all_four_tiles():
+    opener = _mosaic_opener({"N42E012": 10, "N42E015": 40,
+                             "N45E012": 50, "N45E015": 80})
+    bbox = (14.994, 44.994, 15.006, 45.006)
+    codes, transform, keys = read_cover_window(bbox, "EPSG:4326",
+                                               version="v200-2021",
+                                               open_dataset=opener)
+    assert len(keys) == 4
+    label = cover_label("corner", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=bbox, version="v200-2021", keys=keys)
+    assert label.usable is True
+    assert label.covered_fraction == pytest.approx(1.0, abs=1e-6)
+    for name in ("tree_cover", "cropland", "built_up", "permanent_water"):
+        assert label.proportion(name) == pytest.approx(0.25, abs=0.01)
+
+
+def test_a_missing_tile_is_a_missing_portion_not_a_guess():
+    """One of the two tiles is not published. The half that exists is read;
+    the other half stays no-data, so `covered_fraction` says exactly how much
+    ground the label is standing on and `usable` refuses the fragment."""
+    opener = _mosaic_opener({"N45E012": 10})
+    bbox = (14.994, 46.004, 15.006, 46.016)
+    codes, transform, keys = read_cover_window(bbox, "EPSG:4326",
+                                               version="v200-2021",
+                                               open_dataset=opener)
+    assert len(keys) == 2
+    label = cover_label("partial", codes, transform, crop_crs="EPSG:4326",
+                        crop_bbox=bbox, version="v200-2021", keys=keys)
+    assert label.covered_fraction == pytest.approx(0.5, abs=0.01)
+    assert label.usable is False
+    # ...and the labelled half is labelled from what was actually read.
+    assert label.proportion("tree_cover") == pytest.approx(1.0)
+
+
+def test_a_window_whose_every_tile_is_absent_raises_like_the_single_tile_path():
+    from data.aerial.corpus.label_cover import WorldCoverTileAbsent
+
+    opener = _mosaic_opener({})
+    with pytest.raises(WorldCoverTileAbsent):
+        read_cover_window((14.994, 46.004, 15.006, 46.016), "EPSG:4326",
                           version="v200-2021", open_dataset=opener)
+
+
+def test_a_transport_error_on_one_tile_still_fails_the_crop():
+    """Only `WorldCoverTileAbsent` is a missing portion. Anything else is
+    evidence about the endpoint and must propagate, not fade into a low
+    covered_fraction."""
+    good = _mosaic_opener({"N45E012": 10, "N45E015": 40})
+
+    def opener(key: str):
+        if "N45E015" in key:
+            raise OSError("bucket said no")
+        return good(key)
+
+    with pytest.raises(OSError, match="bucket said no"):
+        read_cover_window((14.994, 46.004, 15.006, 46.016), "EPSG:4326",
+                          version="v200-2021", open_dataset=opener)
+
+
+def test_a_two_tile_crop_now_gets_a_label_through_label_crops():
+    """The stage-level path: what used to be a counted failure is a label."""
+    opener = _mosaic_opener({"N45E012": 10, "N45E015": 40})
+    crops = [_Crop("crop_seam", bbox=(14.994, 46.004, 15.006, 46.016))]
+    report = label_crops(crops, open_dataset=opener, version="v200-2021",
+                         timeout_s=None)
+    assert report.failures == {}
+    assert report.labels["crop_seam"].usable is True
+
+
+# One of the 9 real seam crops the 2,907-crop subsample measured
+# (round-2 T2). Reads the true tiles off the local mirror, so it runs only
+# where `scripts/fetch_worldcover_tiles.py` has put them (or
+# AERIAL_WORLDCOVER_DIR points at a mirror that has).
+_REAL_SEAM_CROP = "naip_pc__epsg26915__458_4866"
+_REAL_SEAM_TILES = ("N42W096", "N45W096")
+
+
+def _mirror_has(tiles) -> bool:
+    from data.aerial.corpus.label_cover import worldcover_tiles_dir
+
+    root = worldcover_tiles_dir()
+    return all(any(root.glob(f"*_{t}_Map.tif")) for t in tiles)
+
+
+@pytest.mark.skipif(not _mirror_has(_REAL_SEAM_TILES),
+                    reason=f"local WorldCover mirror lacks {_REAL_SEAM_TILES}")
+def test_a_real_seam_crop_from_the_measured_nine_labels_off_the_mirror():
+    from data.aerial.corpus.label_cover import LocalFirstTileOpener
+    from data.aerial.corpus.lattice import cell_bbox, crop_cell_from_id
+
+    _, cell = crop_cell_from_id(_REAL_SEAM_CROP)
+    bbox = cell_bbox(cell)
+    opener = LocalFirstTileOpener(remote_opener=_never)
+    codes, transform, keys = read_cover_window(bbox, cell.crs,
+                                               open_dataset=opener)
+    assert len(keys) == 2
+    assert sorted(tile.rsplit("_", 2)[-2] for tile in keys) == \
+        sorted(_REAL_SEAM_TILES)
+    label = cover_label(_REAL_SEAM_CROP, codes, transform, crop_crs=cell.crs,
+                        crop_bbox=bbox, keys=keys)
+    assert label.usable is True
+    assert label.covered_fraction == pytest.approx(1.0, abs=0.01)
+    assert sum(p for _, p in label.proportions) == pytest.approx(1.0)
 
 
 # ── a stalled window read must not stall the stage ───────────────────────────

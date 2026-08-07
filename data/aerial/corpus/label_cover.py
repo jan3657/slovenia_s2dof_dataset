@@ -216,9 +216,10 @@ class WorldCoverTileAbsent(LookupError):
 
     WorldCover ships LAND only. A tile list derived from a footprint's
     geometry necessarily names some tiles that are all ocean, and those 404
-    forever. Distinguished from every other read failure for the same reason
-    the tile-seam refusal is: it says nothing whatever about whether the
-    endpoint is alive, so it must not spend the stall budget that sheds a pass.
+    forever. Distinguished from every other read failure because it says
+    nothing whatever about whether the endpoint is alive, so it must not spend
+    the stall budget that sheds a pass - and because the mosaic path treats it
+    as a missing PORTION of a multi-tile window rather than a failed read.
     """
 
 
@@ -522,15 +523,78 @@ def _read_cover_window(crop_bbox: tuple[float, float, float, float], crop_crs: s
     pad = 2 * WORLDCOVER_DEG_PER_PIXEL
     envelope = (min(lons) - pad, min(lats) - pad, max(lons) + pad, max(lats) + pad)
     keys = worldcover_keys_for_bbox(envelope, version)
-    if len(keys) != 1:
-        raise NotImplementedError(
-            f"crop spans {len(keys)} WorldCover tiles {keys}; mosaic the window "
-            f"before calling cover_label")
-    with open_dataset(keys[0]) as ds:  # type: ignore[union-attr]
-        win = rasterio.windows.from_bounds(*envelope, transform=ds.transform)
-        win = win.round_offsets().round_lengths()
-        codes = ds.read(1, window=win)
-        transform = ds.window_transform(win)
+    if len(keys) == 1:
+        with open_dataset(keys[0]) as ds:  # type: ignore[union-attr]
+            win = rasterio.windows.from_bounds(*envelope, transform=ds.transform)
+            win = win.round_offsets().round_lengths()
+            codes = ds.read(1, window=win)
+            transform = ds.window_transform(win)
+        return codes, transform, keys
+    return _read_mosaic_window(envelope, keys, open_dataset=open_dataset)
+
+
+def _read_mosaic_window(envelope: tuple[float, float, float, float],
+                        keys: tuple[str, ...], *,
+                        open_dataset: Callable[[str], object],
+                        ) -> tuple[np.ndarray, Affine, tuple[str, ...]]:
+    """One window composited from every WorldCover tile it touches (V2.3 §4.4).
+
+    The WorldCover grid is global and FIXED: 1/12000-degree cells, 3-degree
+    tiles whose origins are whole multiples of `TILE_DEG`, so every tile's
+    pixels sit on one worldwide lattice and a window that crosses a seam is
+    the same array read piecewise. 0.31% of crops sit on a seam (measured on
+    the 2,907-crop subsample: 9 of 2,907, two tiles each; four is possible at
+    a corner) and used to be refused outright.
+
+    Cells no tile delivered stay 0, WorldCover's own no-data code:
+    `cover_label` counts only mapped classes, so a truly-missing portion
+    lowers `covered_fraction` instead of being guessed at, and
+    `MIN_COVERED_FRACTION` refuses the crop the usual way if too much is gone.
+    A tile the bucket does not publish (`WorldCoverTileAbsent`, e.g. all
+    ocean) is exactly such a missing portion - unless EVERY tile is absent, in
+    which case there is no window at all and the last refusal propagates, the
+    same outcome the single-tile path gives. Any other per-tile error
+    propagates untouched: a transport failure is evidence about the endpoint
+    and must fail the crop, not fade into a low covered_fraction.
+    """
+    import rasterio.windows
+
+    west, south, east, north = envelope
+    inv = 1.0 / WORLDCOVER_DEG_PER_PIXEL
+    # Global pixel indices: columns east from lon 0, rows south from lat 0.
+    # Both may be negative; only differences reach an array.
+    col0, col1 = math.floor(west * inv), math.ceil(east * inv)
+    row0, row1 = math.floor(-north * inv), math.ceil(-south * inv)
+    codes = np.zeros((row1 - row0, col1 - col0), dtype=np.uint8)
+    transform = Affine(WORLDCOVER_DEG_PER_PIXEL, 0.0,
+                       col0 * WORLDCOVER_DEG_PER_PIXEL,
+                       0.0, -WORLDCOVER_DEG_PER_PIXEL,
+                       -row0 * WORLDCOVER_DEG_PER_PIXEL)
+    absent: WorldCoverTileAbsent | None = None
+    tiles_read = 0
+    for key in keys:
+        try:
+            opened = open_dataset(key)
+        except WorldCoverTileAbsent as exc:
+            absent = exc
+            continue
+        with opened as ds:  # type: ignore[union-attr]
+            t = ds.transform
+            # Tile origins are exact multiples of the cell size; round only
+            # guards float representation, never moves a tile.
+            tile_col0 = round(t.c * inv)
+            tile_row0 = round(-t.f * inv)
+            c0, r0 = max(col0, tile_col0), max(row0, tile_row0)
+            c1 = min(col1, tile_col0 + ds.width)
+            r1 = min(row1, tile_row0 + ds.height)
+            if c1 <= c0 or r1 <= r0:
+                continue
+            win = rasterio.windows.Window(c0 - tile_col0, r0 - tile_row0,
+                                          c1 - c0, r1 - r0)
+            codes[r0 - row0:r1 - row0, c0 - col0:c1 - col0] = ds.read(1, window=win)
+            tiles_read += 1
+    if tiles_read == 0 and absent is not None:
+        raise absent
     return codes, transform, keys
 
 
