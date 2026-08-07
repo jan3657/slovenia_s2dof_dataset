@@ -33,6 +33,10 @@ always yields the identical string; an interpreter upgrade that changes any
 rendered caption is a caption-policy change and requires a
 `CAPTION_POLICY_VERSION` bump. The canary test in `test_captions_v2.py` pins
 one full caption string so such a drift fails loudly instead of silently.
+
+captions_v2.2: the shadow slot is dropped (never reworded) when the record's
+own cover measures water+wetland at or above `SHADOW_WATER_GATE_T` - the dark
+pixels there are open water, not sun geometry.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ from typing import Mapping, Optional
 from data.aerial.corpus.ccr import CULTIVATED_PROPORTION, PRESENT_PROPORTION
 from data.aerial.corpus.ccr_v2 import CANONICAL_COVER_CLASSES
 
-CAPTION_POLICY_VERSION = "captions_v2.1"
+CAPTION_POLICY_VERSION = "captions_v2.2"
 
 # --- continuous-proportion bands (descending; first match wins) -------------
 MOSTLY_T = 0.60
@@ -63,6 +67,16 @@ SCENE_CONFIDENCE_T = 0.75
 SCENE_RENDERING_ENABLED = False
 ENTROPY_UNIFORM_T = 0.9             # at most a light 80/20 mix
 ENTROPY_PATCHWORK_T = 1.8           # a genuine multi-class mosaic
+
+# `shadow_fraction` counts dark pixels; open water is dark, so on a watery
+# crop the statistic measures the water surface, not sun geometry
+# (verification example: a crop 0.94 water carried shadow_fraction 0.90 and
+# said "long shadows"). At or above this combined water+wetland proportion
+# the shadow slot is DROPPED from rendering and from the canonical atoms -
+# honest missingness, applied at render time from the record's own cover
+# because `texture_stats` does not gate this category itself.
+SHADOW_WATER_CLASSES = ("permanent_water", "herbaceous_wetland")
+SHADOW_WATER_GATE_T = 0.30
 
 MAX_WORDS = 70
 
@@ -283,6 +297,22 @@ def _mix_kind(record: Mapping) -> str:
     return "plain"
 
 
+def _shadow_gated_by_water(record: Mapping) -> bool:
+    """True when the record's own cover says the dark pixels are water: the
+    shadow slot must then be dropped, in the caption AND its canonical
+    atoms, so the two can never disagree about what was said."""
+    vector = _slot_value(record, "cover_proportions")
+    if not isinstance(vector, Mapping):
+        return False
+    water = 0.0
+    for cls in SHADOW_WATER_CLASSES:
+        try:
+            water += float(vector.get(cls, 0.0))
+        except (TypeError, ValueError):
+            continue
+    return water >= SHADOW_WATER_GATE_T
+
+
 def _texture_fragments(record: Mapping, rng: random.Random) -> list[str]:
     stats = _slot_value(record, "hr_texture")
     if not isinstance(stats, Mapping):
@@ -290,6 +320,8 @@ def _texture_fragments(record: Mapping, rng: random.Random) -> list[str]:
     fragments = []
     for stat_name in ("edge_density", "orientation_coherence", "greenness",
                       "shadow_fraction"):
+        if stat_name == "shadow_fraction" and _shadow_gated_by_water(record):
+            continue
         stat = stats.get(stat_name)
         if not isinstance(stat, Mapping):
             continue
@@ -383,6 +415,9 @@ def canonical_atoms(record: Mapping, tier: int) -> tuple[tuple[str, str], ...]:
         stats = _slot_value(record, "hr_texture") or {}
         for stat_name in ("edge_density", "orientation_coherence",
                           "greenness", "shadow_fraction"):
+            if (stat_name == "shadow_fraction"
+                    and _shadow_gated_by_water(record)):
+                continue
             stat = stats.get(stat_name)
             category = stat.get("category") if isinstance(stat, Mapping) \
                 else None

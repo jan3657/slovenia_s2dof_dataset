@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import random
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -332,6 +333,107 @@ def test_aligned_phrasing_makes_no_grid_claim():
     assert "align" in caption.lower()
     assert "grid" not in caption.lower()
     assert_faithful(caption, rec)
+
+
+# --- the shadow-on-water gate -----------------------------------------------
+def _dark_texture(cover: dict | None) -> dict:
+    """hr_texture measured on an almost-black image: shadow_fraction ~1.0,
+    category `long_shadows` - the raw statistic never knows about water."""
+    dark = np.full((64, 64, 3), 0.05)
+    stats = texture_stats(dark, cover)
+    assert stats["shadow_fraction"]["category"] == "long_shadows"
+    return stats
+
+
+def shadowed_record(cover: dict, crop_id: str = "shadowy") -> dict:
+    rec = ccr_v2_from_v1(json.dumps({"crop_id": crop_id, "slots": {},
+                                     "metadata": {}}), cover, 0.5)
+    rec["slots"]["hr_texture"] = {"value": _dark_texture(cover),
+                                  "provenance": HR_TEXTURE_PROVENANCE}
+    return rec
+
+
+SHADOW_STEMS = ("shadow", "low sun")
+
+
+@pytest.mark.parametrize("tier", (0, 1))
+@pytest.mark.parametrize("cover", (
+    {"permanent_water": 0.95},
+    {"permanent_water": 0.60, "herbaceous_wetland": 0.34},
+    {"permanent_water": 0.16, "herbaceous_wetland": 0.14},  # sums to gate
+))
+def test_no_shadow_phrase_over_water_or_wetland(tier, cover):
+    """Dark pixels on a watery crop are open water, not sun geometry: at or
+    above SHADOW_WATER_GATE_T combined water+wetland cover the shadow SLOT is
+    dropped (honest missingness), never reworded."""
+    from data.aerial.corpus.captions_v2 import SHADOW_WATER_GATE_T
+
+    assert sum(cover.values()) >= SHADOW_WATER_GATE_T - 1e-9
+    rec = shadowed_record(cover)
+    caption = render_caption(rec, tier=tier).lower()
+    for stem in SHADOW_STEMS:
+        assert stem not in caption, caption
+    for slot, _ in canonical_atoms(rec, tier):
+        assert slot != "texture:shadow_fraction"
+
+
+def test_a_dry_crop_keeps_its_shadow_phrase():
+    rec = shadowed_record({"built_up": 0.7, "grassland": 0.29})
+    assert "long shadows" in render_caption(rec, tier=1).lower()
+    assert ("texture:shadow_fraction", "long_shadows") in \
+        canonical_atoms(rec, 1)
+
+
+def test_the_water_gate_is_inclusive_at_its_threshold():
+    from data.aerial.corpus.captions_v2 import SHADOW_WATER_GATE_T
+
+    just_below = shadowed_record(
+        {"permanent_water": SHADOW_WATER_GATE_T - 0.01, "built_up": 0.6})
+    assert "long shadows" in render_caption(just_below, tier=1).lower()
+    at_gate = shadowed_record(
+        {"permanent_water": SHADOW_WATER_GATE_T, "built_up": 0.6})
+    assert "shadow" not in render_caption(at_gate, tier=1).lower()
+
+
+RUN_1K_DIR = Path(__file__).resolve().parents[3] / "reports/captions_run_1k"
+
+
+@pytest.mark.skipif(not list(RUN_1K_DIR.glob("captions-*.parquet"))
+                    if RUN_1K_DIR.exists() else True,
+                    reason="1k caption run parquet not present")
+def test_the_real_watery_crops_of_the_1k_run_render_shadow_free():
+    """The two crops the adversarial verification caught (pnoa_ma 190_4174,
+    190_4175: water+wetland 0.94/0.73, shadow_fraction 0.90/0.54) plus every
+    other gated record in the run: re-rendered from their shipped ccr_v2
+    JSON, no shadow wording survives in either tier."""
+    import pandas as pd
+
+    from data.aerial.corpus.captions_v2 import (
+        SHADOW_WATER_CLASSES, SHADOW_WATER_GATE_T,
+    )
+
+    frame = pd.concat([pd.read_parquet(p) for p in
+                       sorted(RUN_1K_DIR.glob("captions-*.parquet"))],
+                      ignore_index=True)
+    gated_ids = []
+    for _, row in frame.iterrows():
+        rec = json.loads(row["ccr_v2"])
+        cover = (rec["slots"].get("cover_proportions") or {}).get("value") \
+            or {}
+        water = sum(float(cover.get(c, 0.0)) for c in SHADOW_WATER_CLASSES)
+        texture = (rec["slots"].get("hr_texture") or {}).get("value") or {}
+        category = (texture.get("shadow_fraction") or {}).get("category")
+        if category != "long_shadows" or water < SHADOW_WATER_GATE_T:
+            continue
+        gated_ids.append(row["crop_id"])
+        for tier in (0, 1):
+            caption = render_caption(rec, tier=tier).lower()
+            for stem in SHADOW_STEMS:
+                assert stem not in caption, (row["crop_id"], caption)
+    for known in ("pnoa_ma__epsg25830__190_4174",
+                  "pnoa_ma__epsg25830__190_4175"):
+        if known in set(frame["crop_id"]):
+            assert known in gated_ids
 
 
 # --- the shared checker and the canonical atoms -----------------------------
