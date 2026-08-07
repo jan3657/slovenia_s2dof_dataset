@@ -75,7 +75,12 @@ def raster_for_route(product, route, **kw):
     """
     opts = dict(route.raster.model_dump(exclude_none=True))
     opts.pop("driver", None)
-    opts.pop("overview_fidelity", None)
+    # Measured, recorded - and until 2026-08-07 dropped here, so no route could
+    # ever use an overview however well it measured. Only `cog` knows what to
+    # do with it; every other driver would reject the keyword.
+    fidelity = opts.pop("overview_fidelity", None)
+    if route.raster.driver == "cog" and fidelity is not None:
+        opts["overview_fidelity"] = fidelity
     opts["band_order"] = tuple(product.bands)
     opts.update(kw)
     return get_driver("raster", route.raster.driver, **opts)

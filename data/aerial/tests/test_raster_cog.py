@@ -122,3 +122,81 @@ def test_read_native_marks_nodata_pixels_invalid(tmp_path):
     read = CogRaster(band_order=("R",)).read_native(req, transport=_LocalTransport())
     assert not read.valid[:32, :].any()
     assert read.valid[32:, :].all()
+
+
+def _request(cog_path, **kw):
+    tile = SourceTile(source_id="s", product_id="p", tile_id="t",
+                      bbox=(500000.0, 100896.0, 500128.0, 101024.0),
+                      tile_crs="EPSG:3794", native_gsd_m=0.5,
+                      acquired_start=None, acquired_end=None,
+                      acquired_precision="range", href=str(cog_path))
+    return NativeRequest(tile=tile,
+                         bbox_native=(500000.0, 100896.0, 500128.0, 101024.0),
+                         delivered_gsd_m=0.5, **kw)
+
+
+def test_a_measured_overview_is_read_instead_of_full_resolution(cog_path):
+    """The saving that is sitting unused.
+
+    `choose_overview_level` has existed since the driver was written and NOTHING
+    ever called it: every call site passes `level=None`, so every crop reads
+    full resolution and throws away what it does not need. Measured 2026-08-07,
+    per 1024 m crop: swissimage 104.9 Mpx, nz_imagery 16.8 Mpx, naip 2.9 Mpx -
+    all downsampled to the same 1024 x 1024 output.
+
+    A 0.5 m source against a 1.0 m target should read the 2x overview, which is
+    a quarter of the pixels.
+    """
+    full = CogRaster().read_native(_request(cog_path), transport=_LocalTransport())
+    coarse = CogRaster(overview_fidelity="lossy").read_native(
+        _request(cog_path, target_gsd_m=1.0), transport=_LocalTransport())
+
+    assert full.pixels.shape[0] == 256, "the baseline was not a full-resolution read"
+    assert coarse.pixels.shape[0] == 128, (
+        f"read {coarse.pixels.shape[0]} rows, so the 2x overview was not used; "
+        f"the driver is still paying for pixels it discards")
+
+
+def test_an_unusable_overview_is_never_read(cog_path):
+    """swissimage_dop10's overviews are recorded `unusable`. Reading them would
+    ship degraded pixels into the corpus to save bandwidth, which is not a
+    trade this code gets to make on its own."""
+    out = CogRaster(overview_fidelity="unusable").read_native(
+        _request(cog_path, target_gsd_m=1.0), transport=_LocalTransport())
+    assert out.pixels.shape[0] == 256, "an unusable overview was read"
+
+
+def test_an_unmeasured_overview_is_never_read(cog_path):
+    """`unknown` means the fidelity probe has not run. Absence of evidence is
+    not evidence of fidelity."""
+    out = CogRaster().read_native(_request(cog_path, target_gsd_m=1.0),
+                                  transport=_LocalTransport())
+    assert out.pixels.shape[0] == 256, "an unmeasured overview was read"
+
+
+def test_an_overview_coarser_than_the_target_is_refused(cog_path):
+    """NEVER UPSAMPLE, the module's first rule. With a 0.25 m target no
+    overview of a 0.5 m source qualifies, and full resolution must be read
+    rather than the nearest coarser level."""
+    out = CogRaster(overview_fidelity="lossy").read_native(
+        _request(cog_path, target_gsd_m=0.25), transport=_LocalTransport())
+    assert out.pixels.shape[0] == 256
+
+
+def test_the_registry_fidelity_verdict_reaches_the_driver(tmp_path):
+    """It was measured, recorded, and then dropped on the floor:
+    `raster_for_route` popped `overview_fidelity` and never passed it on, so no
+    route could ever have used an overview however well it measured."""
+    from data.aerial.drivers.registry import raster_for_route
+    from data.aerial.sources.schema import AccessRoute, Product
+
+    product = Product.model_construct(id="p", bands=["R", "G", "B"])
+    route = AccessRoute.model_construct(
+        id="r", raster=type("R", (), {
+            "driver": "cog",
+            "model_dump": lambda self, **k: {"driver": "cog",
+                                             "overview_fidelity": "lossy"},
+        })())
+    driver = raster_for_route(product, route)
+    assert driver.overview_fidelity == "lossy", (
+        "the measured verdict never reaches the driver")

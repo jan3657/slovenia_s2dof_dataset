@@ -75,6 +75,11 @@ class NativeRequest:
     bbox_native: tuple[float, float, float, float]
     delivered_gsd_m: float
     level: int | None = None
+    # What the corpus wants, as opposed to what the tile holds. Needed so a
+    # driver can decide whether a coarser overview would still satisfy the
+    # target; None means "do not choose one", which keeps every existing caller
+    # reading full resolution.
+    target_gsd_m: float | None = None
 
     def __post_init__(self) -> None:
         if self.delivered_gsd_m <= 0:

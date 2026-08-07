@@ -1725,3 +1725,27 @@ def test_the_deferred_phase_waits_for_the_cooldown_instead_of_shedding(tmp_path)
     assert elapsed >= 1.5, (
         f"the run returned in {elapsed:.2f}s, so it never waited out the "
         f"1.5s cooldown - the recovery cannot have been real")
+
+
+def test_the_read_request_carries_the_corpus_target_resolution(tmp_path):
+    """Wiring, but load-bearing wiring: a driver cannot choose a coarser
+    overview without knowing what the corpus is targeting, and `NativeRequest`
+    carried only what the TILE holds. Without this the overview path is
+    unreachable from production however well a route measured."""
+    seen = []
+    real = CogRaster()
+
+    class _Recording:
+        name = "recording"
+
+        def read_native(self, req, *, transport):
+            seen.append(req.target_gsd_m)
+            return real.read_native(req, transport=transport)
+
+    href = _write_tif(tmp_path / "src.tif", _checkerboard())
+    fetch_crop(_entry(href), raster=_Recording(), transport=_LocalTransport(),
+               out_root=tmp_path / "corpus")
+
+    assert seen == [TARGET_GSD_M], (
+        f"the read was asked for {seen}, so no driver can tell whether an "
+        f"overview would satisfy the corpus")

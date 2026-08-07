@@ -331,14 +331,16 @@ def _read_crop(entry: PoolEntry, raster, transport,
         if not whole_file:
             reads.append(raster.read_native(
                 NativeRequest(tile=tile, bbox_native=window,
-                              delivered_gsd_m=entry.delivered_gsd_m, level=None),
+                              delivered_gsd_m=entry.delivered_gsd_m, level=None,
+                              target_gsd_m=TARGET_GSD_M),
                 transport=transport))
             continue
 
         def load(t=tile):
             return raster.read_native(
                 NativeRequest(tile=t, bbox_native=t.bbox,
-                              delivered_gsd_m=entry.delivered_gsd_m, level=None),
+                              delivered_gsd_m=entry.delivered_gsd_m, level=None,
+                              target_gsd_m=TARGET_GSD_M),
                 transport=transport)
 
         key = tile_cache_key_for(entry, tile)
