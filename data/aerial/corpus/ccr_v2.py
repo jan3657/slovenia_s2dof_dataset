@@ -56,7 +56,8 @@ CANONICAL_COVER_CLASSES: tuple[str, ...] = tuple(sorted(WORLDCOVER_CLASSES.value
 
 SLOT_FIELDS_V2 = ("scene_family", "secondary_families", "settlement_density",
                   "season_calendar", "cropland_present", "cover_proportions",
-                  "covered_fraction", "usable", "entropy_bits", "hr_texture")
+                  "worldcover_keys", "covered_fraction", "usable",
+                  "entropy_bits", "hr_texture")
 # v1 slots that do not exist in v2. The first three were fake or constant;
 # the last two are threshold restatements of `cover_proportions`, which now
 # ships in full precision, so keeping them would be a second, coarser copy.
@@ -69,6 +70,14 @@ METADATA_FIELDS_V2 = ("native_gsd_m", "delivered_gsd_m", "effective_gsd_m",
 
 SEASON_PRECISIONS = ("day", "month", "range", "year", "unknown")
 MISSING_NOT_SHIPPED_IN_V1 = "not_shipped_in_v1"
+MISSING_INPUT_OR_MALFORMED = "input_missing_or_malformed"
+
+
+def _as_dict(x) -> Mapping:
+    """Totality helper for the upgrade path: any slot, field or metadata
+    subtree that is not a mapping reads as an empty one, so every `.get`
+    downstream is safe on arbitrarily malformed input."""
+    return x if isinstance(x, Mapping) else {}
 
 
 def _field(value, provenance: str, confidence: float | None = None,
@@ -160,6 +169,7 @@ def build_ccr_v2(crop_meta: Mapping, cover, season_info,
         "cropland_present": _field(
             vector["cropland"] >= CULTIVATED_PROPORTION, wc_prov),
         "cover_proportions": _field(vector, wc_prov),
+        "worldcover_keys": _field(tuple(cover.worldcover_keys), wc_prov),
         "covered_fraction": _field(float(cover.covered_fraction), wc_prov),
         "usable": _field(bool(cover.usable), wc_prov),
         "entropy_bits": _field(float(cover.entropy_bits), wc_prov),
@@ -195,10 +205,11 @@ def _iso(value) -> str | None:
 
 def _worldcover_version_of(slots: Mapping) -> str:
     """Recover the version from any v1 worldcover provenance string; a record
-    that carries none gets the registry default rather than an error."""
+    that carries none gets the registry default rather than an error. Total:
+    a non-mapping slot or a non-string provenance reads as absent."""
     for name in ("settlement_density", "land_cover_nouns", "crop_cultivated"):
-        provenance = (slots.get(name) or {}).get("provenance") or ""
-        if provenance.startswith("worldcover_"):
+        provenance = _as_dict(slots.get(name)).get("provenance")
+        if isinstance(provenance, str) and provenance.startswith("worldcover_"):
             version = provenance[len("worldcover_"):]
             if version in WORLDCOVER_VERSIONS:
                 return version
@@ -214,40 +225,64 @@ def ccr_v2_from_v1(ccr_v1_json: str, cover_proportions, entropy_bits) -> dict:
     `covered_fraction` and `usable` were computed by the v1 producer but not
     shipped; they are recorded as None with `missing_reason` rather than
     recomputed, because the WorldCover window they came from is not part of
-    the input."""
+    the input.
+
+    An ABSENT or unparseable `cover_proportions` input is not the same thing
+    as a measured all-zero vector: the former ships `cover_proportions`,
+    `settlement_density` and `cropland_present` as None with
+    `missing_reason="input_missing_or_malformed"` and no worldcover
+    provenance stamp, so a renderer stays silent instead of asserting a
+    rural, crop-free landscape nobody measured."""
     try:
         v1 = json.loads(ccr_v1_json) if isinstance(ccr_v1_json, str) \
             else dict(ccr_v1_json or {})
     except (TypeError, ValueError):
         v1 = {}
-    if not isinstance(v1, dict):
-        v1 = {}
-    slots_v1 = v1.get("slots") if isinstance(v1.get("slots"), dict) else {}
-    metadata = v1.get("metadata") if isinstance(v1.get("metadata"), dict) else {}
+    v1 = _as_dict(v1)
+    slots_v1 = _as_dict(v1.get("slots"))
+    metadata = _as_dict(v1.get("metadata"))
 
     if isinstance(cover_proportions, str):
         try:
             cover_proportions = json.loads(cover_proportions)
         except (TypeError, ValueError):
-            cover_proportions = {}
-    if not isinstance(cover_proportions, Mapping):
-        cover_proportions = {}
-    vector = canonical_cover_vector(cover_proportions)
+            cover_proportions = None
+    proportions_measured = isinstance(cover_proportions, Mapping)
 
     wc_version = _worldcover_version_of(slots_v1)
     wc_prov = "worldcover_" + wc_version
 
+    if proportions_measured:
+        vector = canonical_cover_vector(cover_proportions)
+        cover_field = _field(vector, wc_prov)
+        settlement_field = _field(_density(vector["built_up"]), wc_prov)
+        cropland_field = _field(
+            vector["cropland"] >= CULTIVATED_PROPORTION, wc_prov)
+    else:
+        gap = dict(missing_reason=MISSING_INPUT_OR_MALFORMED)
+        cover_field = _field(None, "not_available", **gap)
+        settlement_field = _field(None, "not_available", **gap)
+        cropland_field = _field(None, "not_available", **gap)
+
     def passthrough(name: str, default_value=None) -> dict:
         source = slots_v1.get(name)
-        if not isinstance(source, dict):
+        if not isinstance(source, Mapping):
             return _field(default_value, "not_run")
+        try:
+            confidence = float(source.get("confidence"))
+            if not math.isfinite(confidence):
+                confidence = None
+        except (TypeError, ValueError):
+            confidence = None
+        provenance = source.get("provenance")
         return _field(source.get("value", default_value),
-                      source.get("provenance", "not_run"),
-                      source.get("confidence"))
+                      provenance if isinstance(provenance, str) and provenance
+                      else "not_run",
+                      confidence)
 
-    season = (metadata.get("season") or {}).get("value") or "unknown"
+    season = _as_dict(metadata.get("season")).get("value") or "unknown"
     precision = _season_precision(
-        (metadata.get("acquired_precision") or {}).get("value"))
+        _as_dict(metadata.get("acquired_precision")).get("value"))
 
     try:
         entropy = float(entropy_bits)
@@ -260,12 +295,13 @@ def ccr_v2_from_v1(ccr_v1_json: str, cover_proportions, entropy_bits) -> dict:
     slots = {
         "scene_family": passthrough("scene_family"),
         "secondary_families": passthrough("secondary_families"),
-        "settlement_density": _field(_density(vector["built_up"]), wc_prov),
+        "settlement_density": settlement_field,
         "season_calendar": _field(season, "acquisition_calendar",
                                   precision=precision),
-        "cropland_present": _field(
-            vector["cropland"] >= CULTIVATED_PROPORTION, wc_prov),
-        "cover_proportions": _field(vector, wc_prov),
+        "cropland_present": cropland_field,
+        "cover_proportions": cover_field,
+        "worldcover_keys": _field(None, wc_prov,
+                                  missing_reason=MISSING_NOT_SHIPPED_IN_V1),
         "covered_fraction": _field(None, wc_prov,
                                    missing_reason=MISSING_NOT_SHIPPED_IN_V1),
         "usable": _field(None, wc_prov,

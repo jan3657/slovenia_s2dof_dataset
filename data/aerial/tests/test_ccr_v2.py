@@ -19,9 +19,9 @@ import pytest
 
 from data.aerial.corpus.ccr_v2 import (
     CANONICAL_COVER_CLASSES, CCR_V2_SCHEMA, DROPPED_V1_SLOTS,
-    LABEL_CODE_VERSION, MISSING_NOT_SHIPPED_IN_V1, SEASON_PRECISIONS,
-    SLOT_FIELDS_V2, build_ccr_v2, canonical_cover_vector, ccr_v2_from_v1,
-    ccr_v2_to_json,
+    LABEL_CODE_VERSION, MISSING_INPUT_OR_MALFORMED,
+    MISSING_NOT_SHIPPED_IN_V1, SEASON_PRECISIONS, SLOT_FIELDS_V2,
+    build_ccr_v2, canonical_cover_vector, ccr_v2_from_v1, ccr_v2_to_json,
 )
 from data.aerial.corpus.label_cover import WORLDCOVER_CLASSES, CoverLabel
 from data.aerial.tests.corpus_factory import make_candidate
@@ -229,7 +229,7 @@ def test_the_upgrade_never_relabels_phenology_as_a_season():
 def test_unshipped_v1_measurements_are_gaps_with_a_reason():
     for row in release_rows():
         slots = upgraded(row)["slots"]
-        for name in ("covered_fraction", "usable"):
+        for name in ("covered_fraction", "usable", "worldcover_keys"):
             assert slots[name]["value"] is None
             assert slots[name]["missing_reason"] == MISSING_NOT_SHIPPED_IN_V1
         assert isinstance(slots["entropy_bits"]["value"], float)
@@ -280,12 +280,68 @@ def test_upgraded_records_serialise_and_carry_no_fallow_concept():
 
 # --- the upgrade path may never raise, even on garbage ----------------------
 def test_the_upgrade_survives_garbage_without_raising():
-    for junk in ("", "not json", "[]", "{}", None,
-                 json.dumps({"slots": None, "metadata": None})):
+    adversarial = (
+        "", "not json", "[]", "{}", None,
+        json.dumps({"slots": None, "metadata": None}),
+        # a truthy non-dict slot value
+        json.dumps({"slots": {"settlement_density": "x"}}),
+        # a non-string provenance
+        json.dumps({"slots": {"settlement_density": {"provenance": 7}}}),
+        # non-dict metadata.season / metadata.acquired_precision
+        json.dumps({"metadata": {"season": "summer"}}),
+        json.dumps({"metadata": {"acquired_precision": "day"}}),
+        # truthy non-dict slots / metadata subtrees
+        json.dumps({"slots": "x"}),
+        json.dumps({"metadata": "x"}),
+    )
+    for junk in adversarial:
         rec = ccr_v2_from_v1(junk, None, None)
-        assert rec["schema"] == "ccr_v2"
-        assert tuple(rec["slots"]["cover_proportions"]["value"]) == \
-            CANONICAL_COVER_CLASSES
+        assert rec["schema"] == "ccr_v2", junk
+        assert set(rec["slots"]) == set(SLOT_FIELDS_V2), junk
+        ccr_v2_to_json(rec)
     rec = ccr_v2_from_v1("{}", '{"cropland": "oops"}', "not a float")
     assert rec["slots"]["cover_proportions"]["value"]["cropland"] == 0.0
     assert rec["slots"]["entropy_bits"]["value"] is None
+
+
+def test_an_absent_or_malformed_proportions_input_is_an_honest_gap():
+    """"Gave nothing / unparseable" is not "measured zeros": the cover-backed
+    slots ship as None with a reason and carry NO worldcover provenance
+    stamp, so nothing downstream can claim a rural, crop-free landscape
+    nobody measured."""
+    for bad in (None, "", "not json", "[]", 3):
+        rec = ccr_v2_from_v1("{}", bad, 1.0)
+        for name in ("cover_proportions", "settlement_density",
+                     "cropland_present"):
+            slot = rec["slots"][name]
+            assert slot["value"] is None, (bad, name)
+            assert slot["missing_reason"] == MISSING_INPUT_OR_MALFORMED
+            assert not slot["provenance"].startswith("worldcover_")
+
+
+def test_measured_zero_proportions_keep_the_canonical_vector():
+    for zeros in ({}, "{}", {"cropland": 0.0}):
+        rec = ccr_v2_from_v1("{}", zeros, 0.0)
+        vec = rec["slots"]["cover_proportions"]["value"]
+        assert tuple(vec) == CANONICAL_COVER_CLASSES
+        assert sum(vec.values()) == 0.0
+        assert rec["slots"]["settlement_density"]["value"] == "rural"
+        assert rec["slots"]["cropland_present"]["value"] is False
+        assert rec["slots"]["cover_proportions"]["provenance"].startswith(
+            "worldcover_")
+
+
+# --- worldcover_keys ---------------------------------------------------------
+def test_worldcover_keys_ship_on_the_fresh_path():
+    rec = build_ccr_v2(crop_meta(), cover({"cropland": 0.9}), "summer")
+    slot = rec["slots"]["worldcover_keys"]
+    assert slot["value"] == ("k",)
+    assert slot["provenance"] == "worldcover_v200-2021"
+    assert "worldcover_keys" in SLOT_FIELDS_V2
+
+
+def test_worldcover_keys_are_an_honest_gap_on_the_upgrade_path():
+    rec = ccr_v2_from_v1("{}", {}, 0.0)
+    slot = rec["slots"]["worldcover_keys"]
+    assert slot["value"] is None
+    assert slot["missing_reason"] == MISSING_NOT_SHIPPED_IN_V1
