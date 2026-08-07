@@ -342,6 +342,94 @@ def _render_tier1(record: Mapping, rng: random.Random) -> str:
     return _finish(head, subject, fragments)
 
 
+# --- canonical semantic content and the zero-contradiction check ------------
+# Shared by the test suite and `scripts/generate_captions.py`, so the checker
+# that gates a production run is the same code the tests run - not a copy
+# that can drift.
+
+_BAND_NAMES = ("mostly", "about_half", "quarter", "some", "patches")
+
+
+def band_name(p: float) -> str:
+    """The canonical name of the proportion band `p` renders under."""
+    for (threshold, _), name in zip(_BAND_FRAMES, _BAND_NAMES):
+        if p >= threshold:
+            return name
+    raise AssertionError(f"proportion {p} below the naming floor")
+
+
+def canonical_atoms(record: Mapping, tier: int) -> tuple[tuple[str, str], ...]:
+    """The canonical semantic content of one caption: the sorted tuple of
+    (slot, category) atoms the renderer commits to BEFORE any paraphrase,
+    synonym or ordering draw. Two captions with the same tuple say the same
+    thing in different words; surface entropy above canonical entropy is
+    pure wording."""
+    atoms: list[tuple[str, str]] = []
+    for name, p in _cover_mentions(record):
+        atoms.append((f"cover:{name}", band_name(p)))
+    density = _slot_value(record, "settlement_density")
+    if density in _SETTLEMENT_FRAMES:
+        atoms.append(("settlement", density))
+    if _slot_value(record, "cropland_present") is True:
+        atoms.append(("cropland", "present"))
+    season_slot = (record.get("slots") or {}).get("season_calendar") or {}
+    if (season_slot.get("precision") in _SEASON_RENDER_PRECISIONS
+            and season_slot.get("value") in _RENDERABLE_SEASONS):
+        atoms.append(("season", season_slot["value"]))
+    if _scene_fragment(record, None) is not None:
+        atoms.append(("scene", str(_slot_value(record, "scene_family"))))
+    if tier == 1:
+        atoms.append(("mix", _mix_kind(record)))
+        stats = _slot_value(record, "hr_texture") or {}
+        for stat_name in ("edge_density", "orientation_coherence",
+                          "greenness", "shadow_fraction"):
+            stat = stats.get(stat_name)
+            category = stat.get("category") if isinstance(stat, Mapping) \
+                else None
+            if category:
+                atoms.append((f"texture:{stat_name}", category))
+    return tuple(sorted(atoms))
+
+
+def caption_contradictions(caption: str, record: Mapping) -> tuple[str, ...]:
+    """Every claim in `caption` that `record`'s measurements do not back.
+
+    Empty means faithful. The checks are exactly gate 0A.5's operational
+    reading: no cover noun (nor any synonym) without its measured proportion
+    clearing the naming floor, no "cultivated" below the cropland threshold,
+    no banned substring, no digits. A record whose cover input is an honest
+    gap (`value` None) backs NO cover claim at all."""
+    low = caption.lower()
+    slot = (record.get("slots") or {}).get("cover_proportions")
+    vector = slot.get("value") if isinstance(slot, Mapping) else None
+    if not isinstance(vector, Mapping):
+        vector = {}
+    out: list[str] = []
+
+    def proportion(cls: str) -> float:
+        try:
+            return float(vector.get(cls, 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    for cls, nouns in COVER_NOUNS.items():
+        floor = COVER_MENTION_FLOOR[cls]
+        for noun in nouns:
+            if noun in low and proportion(cls) < floor:
+                out.append(f"{noun!r} said with {cls}={vector.get(cls)!r} "
+                           f"< {floor}")
+    if "cultivated" in low and proportion("cropland") < CULTIVATED_PROPORTION:
+        out.append(f"'cultivated' said with "
+                   f"cropland={vector.get('cropland')!r} "
+                   f"< {CULTIVATED_PROPORTION}")
+    for banned in BANNED_SUBSTRINGS:
+        if banned in low:
+            out.append(f"banned substring {banned!r}")
+    if any(ch.isdigit() for ch in caption):
+        out.append("caption carries a digit")
+    return tuple(out)
+
+
 def render_caption(record_v2: Mapping, *, tier: int,
                    rng_seed: Optional[int] = None) -> str:
     """One caption for one `ccr_v2` record. Deterministic: the default seed

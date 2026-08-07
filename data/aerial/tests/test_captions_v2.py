@@ -18,8 +18,9 @@ import numpy as np
 import pytest
 
 from data.aerial.corpus.captions_v2 import (
-    BANNED_SUBSTRINGS, COVER_MENTION_FLOOR, COVER_NOUNS, HEAD_FRAMES,
-    MAX_WORDS, SCENE_CONFIDENCE_T, caption_seed, render_caption,
+    BANNED_SUBSTRINGS, COVER_NOUNS, HEAD_FRAMES, MAX_WORDS,
+    SCENE_CONFIDENCE_T, canonical_atoms, caption_contradictions,
+    caption_seed, render_caption,
 )
 from data.aerial.corpus.ccr_v2 import ccr_v2_from_v1
 from data.aerial.corpus.texture_stats import (
@@ -41,21 +42,13 @@ def render_all(tier: int) -> list[tuple[dict, str]]:
 
 
 def assert_faithful(caption: str, record: dict) -> None:
-    """Every claim in `caption` is backed by `record`'s measurements."""
-    low = caption.lower()
-    vector = record["slots"]["cover_proportions"]["value"]
-    for cls, nouns in COVER_NOUNS.items():
-        floor = COVER_MENTION_FLOOR[cls]
-        for noun in nouns:
-            if noun in low:
-                assert vector.get(cls, 0.0) >= floor, \
-                    f"{noun!r} said with {cls}={vector.get(cls)} < {floor}: " \
-                    f"{caption!r}"
-    if "cultivated" in low:
-        assert vector.get("cropland", 0.0) >= 0.20, caption
-    for banned in BANNED_SUBSTRINGS:
-        assert banned not in low, caption
-    assert not any(ch.isdigit() for ch in caption), caption
+    """Every claim in `caption` is backed by `record`'s measurements.
+
+    Delegates to `caption_contradictions`, the SAME checker
+    `scripts/generate_captions.py` sweeps every production caption with, so
+    the test property and the production gate cannot drift apart."""
+    found = caption_contradictions(caption, record)
+    assert not found, f"{caption!r}: {found}"
 
 
 # --- zero contradiction on all real records, both tiers ---------------------
@@ -339,6 +332,35 @@ def test_aligned_phrasing_makes_no_grid_claim():
     assert "align" in caption.lower()
     assert "grid" not in caption.lower()
     assert_faithful(caption, rec)
+
+
+# --- the shared checker and the canonical atoms -----------------------------
+def test_the_checker_flags_an_unbacked_cover_noun_and_a_banned_substring():
+    rec = canary_record()   # cropland 0.55, grassland 0.25, built_up 0.12
+    assert caption_contradictions(
+        "Aerial photo of mostly water.", rec)
+    assert caption_contradictions(
+        "Satellite imagery of fallow fields.", rec)
+    assert caption_contradictions("A scene of 3 fields.", rec)
+    assert not caption_contradictions(
+        render_caption(rec, tier=1), rec)
+
+
+def test_a_gap_record_backs_no_cover_claim_at_all():
+    assert caption_contradictions("Aerial photo of open water.",
+                                  gap_record())
+
+
+def test_canonical_atoms_name_what_the_renderer_commits_to():
+    atoms0 = canonical_atoms(canary_record(), 0)
+    assert ("cover:cropland", "about_half") in atoms0
+    assert ("cover:grassland", "quarter") in atoms0
+    assert ("cropland", "present") in atoms0
+    assert ("season", "summer") in atoms0
+    atoms1 = canonical_atoms(canary_record(), 1)
+    assert set(atoms0) < set(atoms1)
+    assert ("mix", "plain") in atoms1
+    assert atoms1 == tuple(sorted(atoms1))
 
 
 # --- the vocabulary itself is clean -----------------------------------------
