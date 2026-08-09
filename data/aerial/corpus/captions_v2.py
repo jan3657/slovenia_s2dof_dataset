@@ -37,6 +37,15 @@ one full caption string so such a drift fails loudly instead of silently.
 captions_v2.2: the shadow slot is dropped (never reworded) when the record's
 own cover measures water+wetland at or above `SHADOW_WATER_GATE_T` - the dark
 pixels there are open water, not sun geometry.
+
+captions_v2.3: the orientation slot renders POSITIVE detections only
+(`regular_grid`, `aligned`); the `organic_irregular` class is dropped from
+captions and canonical atoms alike. The gold_labels_v1 study measured it
+wrong 18% of the times it fired (17/92), always the same direction - real
+street grids, orchard rows and strip fields captioned "organic, irregular
+layout", because whole-crop orientation coherence cannot see block-scale
+structure. Low coherence is absence of detected structure, not evidence of
+irregularity: honest missingness, so the slot stays silent.
 """
 from __future__ import annotations
 
@@ -47,7 +56,7 @@ from typing import Mapping, Optional
 from data.aerial.corpus.ccr import CULTIVATED_PROPORTION, PRESENT_PROPORTION
 from data.aerial.corpus.ccr_v2 import CANONICAL_COVER_CLASSES
 
-CAPTION_POLICY_VERSION = "captions_v2.2"
+CAPTION_POLICY_VERSION = "captions_v2.3"
 
 # --- continuous-proportion bands (descending; first match wins) -------------
 MOSTLY_T = 0.60
@@ -77,6 +86,14 @@ ENTROPY_PATCHWORK_T = 1.8           # a genuine multi-class mosaic
 # because `texture_stats` does not gate this category itself.
 SHADOW_WATER_CLASSES = ("permanent_water", "herbaceous_wetland")
 SHADOW_WATER_GATE_T = 0.30
+
+# The orientation slot may only claim structure it POSITIVELY detected. The
+# `organic_irregular` category (low whole-crop coherence) measured 18% wrong
+# on gold labels - block-scale grids read as incoherent at crop scale - so it
+# renders nothing: absence of detected structure is not evidence of
+# irregularity. Applied in `_texture_fragments` AND `canonical_atoms`, and
+# the irregularity phrases are gone from `_TEXTURE_FRAMES` entirely.
+ORIENTATION_RENDERED_CATEGORIES = ("regular_grid", "aligned")
 
 MAX_WORDS = 70
 
@@ -161,9 +178,8 @@ _TEXTURE_FRAMES = {
     "aligned": ("with strongly aligned linear features",
                 "with linear features sharing a single alignment",
                 "with strongly aligned edges"),
-    "organic_irregular": ("with an organic, irregular layout",
-                          "irregularly laid out",
-                          "with no regular alignment"),
+    # `organic_irregular` has NO entry: the negative orientation class is
+    # dropped, not reworded (see ORIENTATION_RENDERED_CATEGORIES).
     # Color claims, not density claims: excess-green measures how green the
     # pixels are, not how much vegetation stands on the ground.
     "sparse_vegetation": ("with muted, low-green vegetation",
@@ -325,7 +341,11 @@ def _texture_fragments(record: Mapping, rng: random.Random) -> list[str]:
         stat = stats.get(stat_name)
         if not isinstance(stat, Mapping):
             continue
-        frames = _TEXTURE_FRAMES.get(stat.get("category"))
+        category = stat.get("category")
+        if (stat_name == "orientation_coherence"
+                and category not in ORIENTATION_RENDERED_CATEGORIES):
+            continue
+        frames = _TEXTURE_FRAMES.get(category)
         if frames:
             fragments.append(rng.choice(frames))
     return fragments
@@ -421,6 +441,9 @@ def canonical_atoms(record: Mapping, tier: int) -> tuple[tuple[str, str], ...]:
             stat = stats.get(stat_name)
             category = stat.get("category") if isinstance(stat, Mapping) \
                 else None
+            if (stat_name == "orientation_coherence"
+                    and category not in ORIENTATION_RENDERED_CATEGORIES):
+                continue
             if category:
                 atoms.append((f"texture:{stat_name}", category))
     return tuple(sorted(atoms))

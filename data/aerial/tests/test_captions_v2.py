@@ -395,6 +395,88 @@ def test_the_water_gate_is_inclusive_at_its_threshold():
     assert "shadow" not in render_caption(at_gate, tier=1).lower()
 
 
+# --- the orientation positive-only gate -------------------------------------
+# The gold_labels_v1 study measured the orientation atom wrong 18% of the
+# times it fired (17/92), always the same direction: real street grids,
+# orchard rows and strip fields captioned "organic, irregular layout",
+# because whole-crop orientation coherence cannot see block-scale structure.
+# Low coherence is therefore absence of DETECTED structure, not evidence of
+# irregularity: the negative claim class is dropped from captions and atoms.
+
+IRREGULARITY_STEMS = ("organic", "irregular", "no regular alignment")
+
+
+def organic_record(crop_id: str = "organic") -> dict:
+    """A record whose measured orientation category is `organic_irregular`:
+    white noise has strong edges with no shared bearing."""
+    rng = np.random.default_rng(7)
+    stats = texture_stats(rng.random((256, 256, 3)))
+    assert stats["orientation_coherence"]["category"] == "organic_irregular"
+    rec = ccr_v2_from_v1(json.dumps({"crop_id": crop_id, "slots": {},
+                                     "metadata": {}}),
+                         {"grassland": 0.9}, 0.4)
+    rec["slots"]["hr_texture"] = {"value": stats,
+                                  "provenance": HR_TEXTURE_PROVENANCE}
+    return rec
+
+
+@pytest.mark.parametrize("tier", (0, 1))
+def test_an_organic_irregular_record_makes_no_irregularity_claim(tier):
+    """`organic_irregular` renders NOTHING - no irregularity wording in the
+    caption and no orientation atom, in either tier."""
+    rec = organic_record()
+    caption = render_caption(rec, tier=tier).lower()
+    for stem in IRREGULARITY_STEMS:
+        assert stem not in caption, caption
+    for slot, _ in canonical_atoms(rec, tier):
+        assert slot != "texture:orientation_coherence"
+
+
+def test_grid_and_aligned_records_keep_their_orientation_atoms():
+    """The positive detections are untouched by the gate: phrase AND atom."""
+    grid = empty_record()
+    grid["crop_id"] = "grid"
+    grid["slots"]["hr_texture"] = {"value": texture_stats(checkerboard()),
+                                   "provenance": HR_TEXTURE_PROVENANCE}
+    assert "grid" in render_caption(grid, tier=1).lower()
+    assert ("texture:orientation_coherence", "regular_grid") in \
+        canonical_atoms(grid, 1)
+    lined = empty_record()
+    lined["crop_id"] = "lined"
+    lined["slots"]["hr_texture"] = {"value": texture_stats(stripes()),
+                                    "provenance": HR_TEXTURE_PROVENANCE}
+    assert "align" in render_caption(lined, tier=1).lower()
+    assert ("texture:orientation_coherence", "aligned") in \
+        canonical_atoms(lined, 1)
+
+
+def test_the_irregularity_vocabulary_is_gone():
+    """Not merely gated: the phrases no longer exist in the module, so no
+    code path can ever emit an orientation-irregularity claim."""
+    from data.aerial.corpus import captions_v2 as module
+
+    assert set(module.ORIENTATION_RENDERED_CATEGORIES) == \
+        {"regular_grid", "aligned"}
+    assert "organic_irregular" not in module._TEXTURE_FRAMES
+    for frames in module._TEXTURE_FRAMES.values():
+        for frame in frames:
+            for stem in IRREGULARITY_STEMS:
+                assert stem not in frame.lower(), frame
+
+
+def test_the_entropy_backed_uniform_wording_stays():
+    """"largely uniform landscape"/"unbroken expanse" are `_SUBJECT_FRAMES`
+    driven by the measured `entropy_bits` mix slot, NOT by orientation
+    coherence - the gate must not touch them."""
+    from data.aerial.corpus import captions_v2 as module
+
+    assert "uniform" in module._SUBJECT_FRAMES
+    rec = ccr_v2_from_v1(json.dumps({"crop_id": "flatland", "slots": {},
+                                     "metadata": {}}),
+                         {"grassland": 0.95}, 0.2)
+    assert ("mix", "uniform") in canonical_atoms(rec, 1)
+
+
 RUN_1K_DIR = Path(__file__).resolve().parents[3] / "reports/captions_run_1k"
 
 
@@ -434,6 +516,38 @@ def test_the_real_watery_crops_of_the_1k_run_render_shadow_free():
                   "pnoa_ma__epsg25830__190_4175"):
         if known in set(frame["crop_id"]):
             assert known in gated_ids
+
+
+@pytest.mark.skipif(not list(RUN_1K_DIR.glob("captions-*.parquet"))
+                    if RUN_1K_DIR.exists() else True,
+                    reason="1k caption run parquet not present")
+def test_the_real_organic_irregular_crops_of_the_1k_run_render_clean():
+    """Every record of the 1k run whose measured orientation category is
+    `organic_irregular`, re-rendered from its shipped ccr_v2 JSON: no
+    irregularity wording in either tier, no orientation atom - the 18%-wrong
+    negative class is silent on the real data it used to fire on."""
+    import pandas as pd
+
+    frame = pd.concat([pd.read_parquet(p) for p in
+                       sorted(RUN_1K_DIR.glob("captions-*.parquet"))],
+                      ignore_index=True)
+    organic = 0
+    for _, row in frame.iterrows():
+        rec = json.loads(row["ccr_v2"])
+        texture = (rec["slots"].get("hr_texture") or {}).get("value") or {}
+        category = (texture.get("orientation_coherence") or {}) \
+            .get("category")
+        if category != "organic_irregular":
+            continue
+        organic += 1
+        for tier in (0, 1):
+            low = render_caption(rec, tier=tier).lower()
+            for stem in IRREGULARITY_STEMS:
+                assert stem not in low, (row["crop_id"], low)
+            for slot, _ in canonical_atoms(rec, tier):
+                assert slot != "texture:orientation_coherence", \
+                    row["crop_id"]
+    assert organic > 0, "the 1k run should carry organic_irregular records"
 
 
 # --- the shared checker and the canonical atoms -----------------------------
