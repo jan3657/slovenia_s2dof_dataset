@@ -1,6 +1,6 @@
 {
   "code_versions": {
-    "caption_policy_version": "captions_v2.2",
+    "caption_policy_version": "captions_v2.3",
     "ccr_schema": "ccr_v2",
     "hr_texture_provenance": "hr_texture_v1",
     "label_code_version": "ccr_v2_2026-08-07"
@@ -22,7 +22,7 @@
     "detail": [],
     "identical": true,
     "mismatches": 0,
-    "subprocess_seconds": 20.46
+    "subprocess_seconds": 20.34
   },
   "entropy": {
     "all": {
@@ -44,17 +44,17 @@
       },
       "1": {
         "canonical": {
-          "chao1": 1941.1,
-          "distinct": 628,
-          "entropy_bits": 8.8184,
+          "chao1": 1936.6,
+          "distinct": 609,
+          "entropy_bits": 8.7519,
           "n": 1000
         },
         "surface": {
           "chao1": 500500.0,
           "distinct": 1000,
           "entropy_bits": 9.9658,
-          "mean_words": 30.42,
-          "median_words": 30.0,
+          "mean_words": 26.9,
+          "median_words": 27.0,
           "n": 1000
         }
       }
@@ -78,17 +78,17 @@
       },
       "1": {
         "canonical": {
-          "chao1": 680.2,
-          "distinct": 194,
-          "entropy_bits": 7.4064,
+          "chao1": 628.1,
+          "distinct": 184,
+          "entropy_bits": 7.295,
           "n": 250
         },
         "surface": {
           "chao1": 31375.0,
           "distinct": 250,
           "entropy_bits": 7.9658,
-          "mean_words": 29.77,
-          "median_words": 30.0,
+          "mean_words": 26.71,
+          "median_words": 26.0,
           "n": 250
         }
       }
@@ -112,17 +112,17 @@
       },
       "1": {
         "canonical": {
-          "chao1": 1097.0,
-          "distinct": 207,
-          "entropy_bits": 7.5652,
+          "chao1": 1148.4,
+          "distinct": 206,
+          "entropy_bits": 7.5458,
           "n": 250
         },
         "surface": {
           "chao1": 31375.0,
           "distinct": 250,
           "entropy_bits": 7.9658,
-          "mean_words": 31.39,
-          "median_words": 31.0,
+          "mean_words": 27.67,
+          "median_words": 28.0,
           "n": 250
         }
       }
@@ -146,17 +146,17 @@
       },
       "1": {
         "canonical": {
-          "chao1": 576.2,
-          "distinct": 183,
-          "entropy_bits": 7.3102,
+          "chao1": 550.2,
+          "distinct": 182,
+          "entropy_bits": 7.3022,
           "n": 250
         },
         "surface": {
           "chao1": 31375.0,
           "distinct": 250,
           "entropy_bits": 7.9658,
-          "mean_words": 31.29,
-          "median_words": 31.0,
+          "mean_words": 27.6,
+          "median_words": 27.0,
           "n": 250
         }
       }
@@ -180,17 +180,17 @@
       },
       "1": {
         "canonical": {
-          "chao1": 694.7,
-          "distinct": 150,
-          "entropy_bits": 6.6902,
+          "chao1": 735.7,
+          "distinct": 145,
+          "entropy_bits": 6.6131,
           "n": 250
         },
         "surface": {
           "chao1": 31375.0,
           "distinct": 250,
           "entropy_bits": 7.9658,
-          "mean_words": 29.23,
-          "median_words": 29.0,
+          "mean_words": 25.61,
+          "median_words": 25.5,
           "n": 250
         }
       }
@@ -203,7 +203,7 @@
     "rate": 0.0,
     "total": 0
   },
-  "generated": "2026-08-07T13:29:31",
+  "generated": "2026-08-09T23:48:13",
   "multi_tile": {
     "cover_stage_failures": 0,
     "multi_tile_crops_succeeded": 1
@@ -224,24 +224,24 @@
   },
   "shard_count": 1,
   "throughput": {
-    "crops_per_second": 36.2,
+    "crops_per_second": 36.31,
     "crops_processed_this_run": 1000,
     "extrapolation_1m": {
       "basis": "measured worker-seconds per crop, ideal scaling to 62 workers on one node",
       "crops": 1000000,
-      "projected_hours": 3.75,
-      "projected_seconds": 13517,
+      "projected_hours": 3.78,
+      "projected_seconds": 13617,
       "workers": 62
     },
-    "parallel_efficiency": 0.948,
-    "wall_s_per_crop": 0.0276,
-    "wall_seconds": 27.62,
-    "worker_s_per_crop": 0.8381,
+    "parallel_efficiency": 0.958,
+    "wall_s_per_crop": 0.0275,
+    "wall_seconds": 27.54,
+    "worker_s_per_crop": 0.8442,
     "worker_s_per_crop_by_stage": {
-      "cover": 0.0521,
-      "io": 0.0547,
-      "render": 0.0009,
-      "texture": 0.7303
+      "cover": 0.0794,
+      "io": 0.1612,
+      "render": 0.0007,
+      "texture": 0.6029
     },
     "workers": 32
   }

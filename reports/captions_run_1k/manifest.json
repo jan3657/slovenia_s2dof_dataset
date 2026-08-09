@@ -1,11 +1,11 @@
 {
   "code_versions": {
-    "caption_policy_version": "captions_v2.2",
+    "caption_policy_version": "captions_v2.3",
     "ccr_schema": "ccr_v2",
     "hr_texture_provenance": "hr_texture_v1",
     "label_code_version": "ccr_v2_2026-08-07"
   },
-  "created": "2026-08-07T13:29:03",
+  "created": "2026-08-09T23:47:45",
   "pinned": {
     "count": 1000,
     "file": "pinned_crop_ids.txt",
@@ -28,7 +28,7 @@
       "failures": [],
       "index": 0,
       "rows": 1000,
-      "sha256": "73e9b23b2ff1ce88ba44f74ed2cad67360241ade572172a002dd216a56cb3b52"
+      "sha256": "bf3939fbcffb22ac596efe1d6a283ee593c815084ce4a026ecf56ad996ddd4ec"
     }
   }
 }
