@@ -33,6 +33,24 @@ from shapely.geometry import box, mapping
 import scripts.smoke_build as sb
 
 
+def _fake_fetch() -> SimpleNamespace:
+    """A stand-in FetchReport for tests that are about the POOL half of the
+    report.
+
+    Must carry every field `write_ingest_report` reads. The writer accesses
+    them directly rather than through `getattr` defaults on purpose: a default
+    would let a field that never reaches disk look like a zero, which is
+    exactly how `breaker_recoveries` went unnoticed through three production
+    passes. So this breaking when a field is added is the intended behaviour,
+    not friction to route around.
+    """
+    return SimpleNamespace(
+        cache_stats=None, rejections={}, host_timeouts={},
+        host_permits_retired={}, breaker_trips={},
+        breaker_recoveries={}, deferred_retried=0, deferred_shed=0,
+        written=0, skipped=0, rejected=0)
+
+
 # --- synthetic boundary layers ----------------------------------------------
 def _feature(unit: str, geom, iso: str | None = None) -> dict:
     props = {"unit": unit}
@@ -185,9 +203,7 @@ def test_deferred_caps_reach_the_ingest_report(tmp_path):
 
     result = SimpleNamespace(
         pool=_result(), stopped_after="",
-        fetch=SimpleNamespace(cache_stats=None, rejections={}, host_timeouts={},
-                              host_permits_retired={}, breaker_trips={},
-                              written=0, skipped=0, rejected=0),
+        fetch=_fake_fetch(),
         qc_rejections={}, candidates=(), dedup=None)
     path = write_ingest_report(result, tmp_path / "ingest_report.json")
     payload = json.loads(path.read_text())
@@ -208,9 +224,7 @@ def test_a_pool_with_every_cap_enforced_reports_no_deferral(tmp_path):
         pool=PoolResult(entries=(), refusals=(),
                         cap_binds={"source_tile": 0}, shortfalls={}),
         stopped_after="",
-        fetch=SimpleNamespace(cache_stats=None, rejections={}, host_timeouts={},
-                              host_permits_retired={}, breaker_trips={},
-                              written=0, skipped=0, rejected=0),
+        fetch=_fake_fetch(),
         qc_rejections={}, candidates=(), dedup=None)
     payload = json.loads(
         write_ingest_report(result, tmp_path / "r.json").read_text())

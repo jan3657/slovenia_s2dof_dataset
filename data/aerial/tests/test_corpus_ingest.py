@@ -219,6 +219,37 @@ def test_a_stalled_hosts_counters_survive_into_the_report_file(tmp_path):
         "swisstopo.example": "consecutive_timeouts"}
 
 
+def test_the_breaker_recovery_counters_survive_into_the_report_file(tmp_path):
+    """`FetchReport` carries these; the report file did not.
+
+    They were added to the dataclass on 2026-08-07 and never plumbed into the
+    payload, so three consecutive production passes were judged on fields that
+    do not exist on disk - and the question they were added to answer ("did the
+    deferred phase recover anything?") stayed unanswerable while looking like a
+    null result. `write_ingest_report` copies named keys, so a new field on the
+    dataclass is invisible here until someone adds it, and nothing fails.
+    """
+    res = _run(tmp_path)
+    recovered = dataclasses.replace(
+        res.fetch,
+        breaker_trips={"ign.example": "consecutive_timeouts"},
+        breaker_recoveries={"ign.example": 1},
+        deferred_retried=412,
+        deferred_shed=37)
+    path = ingest.write_ingest_report(dataclasses.replace(res, fetch=recovered),
+                                      tmp_path / "recovered_report.json")
+    payload = json.loads(path.read_text())
+
+    assert payload["fetch_breaker_recoveries"] == {"ign.example": 1}, (
+        "a host that was dropped and came back is not recorded, so the "
+        "cooldown cannot be judged from the report")
+    assert payload["fetch_deferred_retried"] == 412
+    assert payload["fetch_deferred_shed"] == 37
+    # trips must still be reported alongside: "dropped" and "dropped then
+    # recovered" are different facts and one must not hide the other
+    assert payload["fetch_breaker_trips"] == {"ign.example": "consecutive_timeouts"}
+
+
 def test_ingest_is_resumable_and_reproducible(tmp_path):
     root = tmp_path / "corpus"
     first = _run(tmp_path, out_root=root)

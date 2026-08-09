@@ -134,6 +134,15 @@ def write_ingest_report(result: IngestResult, path: Path) -> Path:
         "fetch_host_timeouts": dict(result.fetch.host_timeouts),
         "fetch_permits_retired": dict(result.fetch.host_permits_retired),
         "fetch_breaker_trips": dict(result.fetch.breaker_trips),
+        # Whether a dropped host came back, and what that bought. "The run
+        # finished" and "the run finished because a host recovered" are
+        # different facts, and only the second says the cooldown earns its
+        # place. Omitted when these were added, which left three production
+        # passes judged on fields that were not on disk - and an absent field
+        # reads exactly like a zero.
+        "fetch_breaker_recoveries": dict(result.fetch.breaker_recoveries),
+        "fetch_deferred_retried": int(result.fetch.deferred_retried),
+        "fetch_deferred_shed": int(result.fetch.deferred_shed),
         "qc_rejections": dict(result.qc_rejections),
         "qc_gaps": list(QC_GAPS),
         # Which stage barrier the run stopped at, "" for none. A fetch-only run
