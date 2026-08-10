@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from data.aerial.corpus.crop_index import load_index  # noqa: E402
 from data.aerial.corpus.dem_terrain import read_terrain  # noqa: E402
 from data.aerial.corpus.osm_vectors import osm_slots  # noqa: E402
 from data.aerial.corpus.s2in_io import apply_gdal_env  # noqa: E402
@@ -57,19 +58,25 @@ def load_crop_ids(path: Path) -> list[tuple[str, str | None]]:
     return out
 
 
+_INDEX: dict[str, str] = {}
+
+
 def find_meta(corpus: Path, crop_id: str, block: str | None) -> dict | None:
-    roots = [corpus / "crops" / block] if block else [corpus / "crops"]
-    for root in roots:
-        for path in root.rglob(f"{crop_id}.json"):
-            try:
-                return json.loads(path.read_text())
-            except (OSError, ValueError):
-                return None
-    return None
+    path = _INDEX.get(crop_id)
+    if path is None:
+        return None
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def build_one(crop_id: str, block: str | None, corpus: Path,
-              out: Path, sources: tuple[str, ...] = ("osm", "dem")) -> dict:
+              out: Path, sources: tuple[str, ...] = ("osm", "dem"),
+              index: dict | None = None) -> dict:
+    global _INDEX
+    if index is not None and not _INDEX:
+        _INDEX = index
     target = out / f"{crop_id}.json"
     meta = find_meta(corpus, crop_id, block)
     if meta is None:
@@ -100,6 +107,9 @@ def main() -> int:
     args = parser.parse_args()
     apply_gdal_env()
 
+    global _INDEX
+    _INDEX = load_index(args.corpus)
+    log(f"crop index: {len(_INDEX)} sidecars")
     sources = tuple(s.strip() for s in args.sources.split(",") if s.strip())
     cap = MAX_WORKERS if "osm" in sources else 32   # only Overpass needs care
     workers = max(1, min(args.workers, cap))
@@ -114,7 +124,7 @@ def main() -> int:
     started = time.time()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(build_one, c, b, args.corpus, args.out,
-                               sources): c for c, b in todo}
+                               sources, _INDEX): c for c, b in todo}
         for future in as_completed(futures):
             done += 1
             try:

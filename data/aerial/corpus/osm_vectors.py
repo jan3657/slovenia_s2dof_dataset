@@ -43,6 +43,19 @@ OVERPASS_ENDPOINT = os.environ.get(
     "OVERPASS_ENDPOINT", "https://overpass.kumi.systems/api/interpreter")
 OVERPASS_TIMEOUT_S = 180
 OSM_SNAPSHOT_NOTE = "overpass_live"     # a live query has no frozen snapshot
+OSM_LOCAL_SNAPSHOT = "geofabrik_extract"
+
+
+def local_store_available() -> bool:
+    from data.aerial.corpus.osm_local import store_is_populated
+
+    return store_is_populated()
+
+
+def local_elements(bbox_lonlat):
+    from data.aerial.corpus.osm_local import load_elements
+
+    return load_elements(bbox_lonlat)
 
 BEARING_BINS = 18                       # 10 degrees each, modulo 180
 GRID_ORTHOGONALITY_TOL_DEG = 15.0
@@ -474,8 +487,12 @@ def osm_slots(crop_meta, elements=None, *, fetch=None) -> dict:
     from data.aerial.corpus.ccr_v3 import slot
     from data.aerial.corpus.s2in_io import lonlat_bbox
 
-    source = {"product": "openstreetmap", "version": "overpass",
-              "epoch": "live", "snapshot": OSM_SNAPSHOT_NOTE}
+    use_local = elements is None and fetch is None and local_store_available()
+    source = {"product": "openstreetmap",
+              "version": "geofabrik" if use_local else "overpass",
+              "epoch": "extract" if use_local else "live",
+              "snapshot": OSM_LOCAL_SNAPSHOT if use_local
+              else OSM_SNAPSHOT_NOTE}
     deploy = {"reproducible": "conditional", "requires": ["geolocation"]}
     lag = {"crop_window": [crop_meta.get("acquired_start"),
                            crop_meta.get("acquired_end")],
@@ -483,7 +500,8 @@ def osm_slots(crop_meta, elements=None, *, fetch=None) -> dict:
 
     if elements is None:
         try:
-            elements = (fetch or fetch_overpass)(lonlat_bbox(crop_meta))
+            reader = fetch or (local_elements if use_local else fetch_overpass)
+            elements = reader(lonlat_bbox(crop_meta))
         except Exception as error:
             gap = f"osm_fetch_failed:{type(error).__name__}"
             return {name: slot(measurement=None, interpretation=None,

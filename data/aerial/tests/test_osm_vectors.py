@@ -304,6 +304,51 @@ def test_no_water_yields_no_nouns_and_no_denial():
 
 
 # --------------------------------------------------------------------------
+# where the elements come from
+# --------------------------------------------------------------------------
+def test_the_local_store_is_preferred_when_it_is_populated(tmp_path,
+                                                           monkeypatch):
+    """Overpass answers about three crops a minute. When the local index
+    exists it must be the source, or the scale round quietly becomes a
+    three-day queue against a shared public service."""
+    import data.aerial.corpus.osm_vectors as osm
+
+    called = []
+    monkeypatch.setattr(osm, "fetch_overpass",
+                        lambda *a, **k: called.append("overpass") or [])
+    monkeypatch.setattr(osm, "local_elements",
+                        lambda *a, **k: called.append("local") or [])
+    monkeypatch.setattr(osm, "local_store_available", lambda: True)
+    osm.osm_slots({"crop_id": "c", "crs": "EPSG:3794",
+                   "bbox": [500000.0, 100000.0, 501024.0, 101024.0]})
+    assert called == ["local"]
+
+
+def test_overpass_is_used_when_there_is_no_local_store(tmp_path, monkeypatch):
+    import data.aerial.corpus.osm_vectors as osm
+
+    called = []
+    monkeypatch.setattr(osm, "fetch_overpass",
+                        lambda *a, **k: called.append("overpass") or [])
+    monkeypatch.setattr(osm, "local_store_available", lambda: False)
+    osm.osm_slots({"crop_id": "c", "crs": "EPSG:3794",
+                   "bbox": [500000.0, 100000.0, 501024.0, 101024.0]})
+    assert called == ["overpass"]
+
+
+def test_the_source_is_recorded_on_every_slot(monkeypatch):
+    """Two sources with different snapshot semantics - a live query has no
+    frozen snapshot, an extract does - so the record says which it was."""
+    import data.aerial.corpus.osm_vectors as osm
+
+    monkeypatch.setattr(osm, "local_store_available", lambda: True)
+    monkeypatch.setattr(osm, "local_elements", lambda *a, **k: [])
+    slots = osm.osm_slots({"crop_id": "c", "crs": "EPSG:3794",
+                           "bbox": [500000.0, 100000.0, 501024.0, 101024.0]})
+    assert slots["roads"]["source"]["snapshot"] == osm.OSM_LOCAL_SNAPSHOT
+
+
+# --------------------------------------------------------------------------
 # live
 # --------------------------------------------------------------------------
 live = pytest.mark.skipif(os.environ.get("OSM_LIVE") != "1",

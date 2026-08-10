@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from data.aerial.corpus.crop_index import load_index  # noqa: E402
 from data.aerial.corpus.osm_local import (  # noqa: E402
     CELL_DEG, KEEP_TAGS, cell_of, cell_path, wanted,
 )
@@ -36,17 +37,13 @@ def corpus_cells(corpus: Path, crops: Path | None = None) -> set:
     crawl, so the list is the default path and the walk is the fallback.
     """
     cells = set()
+    index = load_index(corpus)
     if crops is not None and crops.exists():
-        wanted = [line.strip() for line in crops.read_text().splitlines()
-                  if line.strip()]
-        paths = []
-        for crop_id in wanted:
-            found = list((corpus / "crops").rglob(f"{crop_id}.json"))
-            if found:
-                paths.append(found[0])
+        wanted_ids = [line.strip() for line in crops.read_text().splitlines()
+                      if line.strip()]
+        paths = [Path(index[c]) for c in wanted_ids if c in index]
     else:
-        paths = [p for p in (corpus / "crops").rglob("*.json")
-                 if not p.name.endswith(".reject.json")]
+        paths = [Path(p) for p in index.values()]
     for path in paths:
         try:
             meta = json.loads(path.read_text())
