@@ -117,6 +117,16 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(args.out / "ladder_captions.parquet", index=False)
 
+    # determinism: re-render a subsample and compare. The renderer draws
+    # through random.Random, whose stream is stable for a fixed seed within an
+    # interpreter but is not guaranteed across versions - so an interpreter
+    # upgrade that silently changes a caption fails here instead of shipping.
+    recheck = []
+    for row in rows[::max(len(rows) // 50, 1)][:50]:
+        record = json.loads(row["ccr_v3"])
+        again = render_hr(record, render_seed=0)["text"]
+        recheck.append(again == row["caption_e1"])
+
     tuples = Counter(frame.canonical_tuple)
     total = sum(tuples.values())
     import math
@@ -138,6 +148,12 @@ def main() -> int:
         "shuffled_donor_is_self": int(
             (frame.crop_id == frame.shuffled_from).sum()),
         "blocks": dict(Counter(frame.block)),
+        "determinism": {"rechecked": len(recheck),
+                        "identical": int(sum(recheck)),
+                        "ok": bool(recheck) and all(recheck)},
+        "slot_coverage_fraction": {
+            name: round(count / max(len(frame), 1), 4)
+            for name, count in coverage.most_common()},
     }
     (args.out / "ladder_captions_report.json").write_text(
         json.dumps(report, indent=1))

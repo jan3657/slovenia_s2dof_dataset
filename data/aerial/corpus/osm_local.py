@@ -54,6 +54,16 @@ def cell_of(lon: float, lat: float) -> tuple[int, int]:
     return (math.floor(lon / CELL_DEG), math.floor(lat / CELL_DEG))
 
 
+def cells_spanned(west: float, south: float, east: float,
+                  north: float) -> list[tuple[int, int]]:
+    """Every cell an extent touches. A way is stored in all of them, because
+    a long way belongs to every crop it crosses and not only to the one
+    nearest its midpoint."""
+    x0, y0 = cell_of(west, south)
+    x1, y1 = cell_of(east, north)
+    return [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
+
+
 def cells_for(bbox_lonlat) -> list[tuple[int, int]]:
     west, south, east, north = bbox_lonlat
     x0, y0 = cell_of(west, south)

@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.aerial.corpus.crop_index import load_index  # noqa: E402
 from data.aerial.corpus.osm_local import (  # noqa: E402
-    CELL_DEG, KEEP_TAGS, WANTED_KEYS, cell_of, cell_path, wanted,
+    CELL_DEG, KEEP_TAGS, WANTED_KEYS, cell_of, cell_path, cells_spanned,
+    wanted,
 )
 
 FLUSH_EVERY = 200_000
@@ -124,16 +125,25 @@ def main() -> int:
                 continue
             if len(lons) < 2:
                 continue
-            cell = cell_of(sum(lons) / len(lons), sum(lats) / len(lats))
-            if cell not in cells:
+            # every cell the way's extent touches, not just its centroid's.
+            # A motorway's centroid can be tens of kilometres from the crop it
+            # crosses, and roads are the enrichment priority - indexing by
+            # centroid alone would drop exactly the long linear features the
+            # slot exists to measure.
+            touched = {c for c in cells_spanned(min(lons), min(lats),
+                                                max(lons), max(lats))
+                       if c in cells}
+            if not touched:
                 continue
             keep = {k: v for k, v in tags.items() if k in KEEP_TAGS}
-            buckets[cell].append({
+            record = {
                 "osm_id": way.id,
                 "tag_keys": list(keep), "tag_values": list(keep.values()),
                 "lons": lons, "lats": lats,
                 "minx": min(lons), "maxx": max(lons),
-                "miny": min(lats), "maxy": max(lats)})
+                "miny": min(lats), "maxy": max(lats)}
+            for cell in touched:
+                buckets[cell].append(record)
             kept += 1
             if kept % FLUSH_EVERY == 0:
                 print(f"  {pbf.name}: {kept} kept / {seen} ways", flush=True)
