@@ -48,11 +48,16 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--captions-run", required=True, type=Path)
-    parser.add_argument("--enrichment", type=Path, default=None)
+    parser.add_argument("--enrichment", default=None,
+                        help="comma-separated slot directories, later ones "
+                             "winning; the DEM and OSM halves run as separate "
+                             "stages so they arrive separately")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
+    enrichment_dirs = [Path(d) for d in (args.enrichment or "").split(",")
+                       if d.strip()]
     frames = [pd.read_parquet(p)
               for p in sorted(args.captions_run.glob("captions-*.parquet"))]
     source = pd.concat(frames, ignore_index=True)
@@ -64,13 +69,14 @@ def main() -> int:
         crop_id = record["crop_id"]
         v3 = ccr_v3_from_v2(json.loads(record["ccr_v2"]))
         slots = dict(v3["slots"])
-        if args.enrichment:
-            path = args.enrichment / f"{crop_id}.json"
-            if path.exists():
-                extra = json.loads(path.read_text())["slots"]
-                for name, made in extra.items():
-                    if made.get("measurement") is not None:
-                        slots[name] = made
+        for directory in enrichment_dirs:
+            path = directory / f"{crop_id}.json"
+            if not path.exists():
+                continue
+            extra = json.loads(path.read_text()).get("slots") or {}
+            for name, made in extra.items():
+                if made.get("measurement") is not None:
+                    slots[name] = made
         v3 = build_record(crop_id, slots)
         for name in slots:
             coverage[name] += 1
