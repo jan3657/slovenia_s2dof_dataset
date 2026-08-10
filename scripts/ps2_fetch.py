@@ -36,8 +36,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.aerial.corpus.s2in_io import (  # noqa: E402
-    S2_GRID_PX, apply_gdal_env, crop_window, lonlat_bbox, make_probe,
-    read_frame_bands, search_scenes, search_window_for,
+    S2_GRID_PX, apply_gdal_env, crop_window, frame_is_complete, lonlat_bbox,
+    make_probe, read_frame_bands, search_scenes, search_window_for,
 )
 from data.aerial.corpus.s2in_v1 import (  # noqa: E402
     ANCHOR_MAX_LAG_DAYS, BANDS, DEFAULT_CLOUD_THRESHOLD, MISSING_PRE_S2_EPOCH,
@@ -125,11 +125,14 @@ def build_one(crop: dict, out: Path, *, cloud_threshold: float,
                     read_slot, range(len(stack.frames))):
                 if cube is None:
                     continue
+                if not frame_is_complete(failures):
+                    # a partly-read frame is masked, not carried: zeros in a
+                    # band are not a measurement (s2in_io.frame_is_complete)
+                    read_failures[str(index)] = failures + ["frame_masked"]
+                    continue
                 bands[index] = cube
                 scl[index] = plane
                 valid[index] = True
-                if failures:
-                    read_failures[str(index)] = failures
 
         manifest = {
             "crop_id": crop["crop_id"], "block": crop["block"],

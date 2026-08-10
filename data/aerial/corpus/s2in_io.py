@@ -212,6 +212,20 @@ class ReadFailed(RuntimeError):
     """A COG read did not complete. Carried, not raised into a batch job."""
 
 
+READ_ATTEMPTS = 3
+
+
+def frame_is_complete(failures) -> bool:
+    """A frame is a frame only if every band and the SCL plane read.
+
+    A failed read ships as zeros, and zeros are not a measurement: NDVI over
+    a zeroed B08 is -1 everywhere and reads as open water. S2IN-v1 §1 says a
+    missing frame is explicit and never imputed, so a partial frame is
+    masked rather than averaged into the trajectories.
+    """
+    return not failures
+
+
 def read_asset(href: str, window: Window, *, resampling: str,
                dtype=None) -> np.ndarray:
     import rasterio
@@ -219,15 +233,19 @@ def read_asset(href: str, window: Window, *, resampling: str,
     from rasterio.vrt import WarpedVRT
 
     method = getattr(Resampling, resampling)
-    try:
-        with rasterio.open(href) as src:
-            with WarpedVRT(src, crs=window.crs, transform=window.transform,
-                           width=window.width, height=window.height,
-                           resampling=method) as vrt:
-                array = vrt.read(1)
-    except Exception as error:                       # rasterio raises broadly
-        raise ReadFailed(f"{href}: {type(error).__name__}: {error}") from error
-    return array.astype(dtype) if dtype is not None else array
+    last = None
+    for _ in range(READ_ATTEMPTS):
+        try:
+            with rasterio.open(href) as src:
+                with WarpedVRT(src, crs=window.crs,
+                               transform=window.transform,
+                               width=window.width, height=window.height,
+                               resampling=method) as vrt:
+                    array = vrt.read(1)
+            return array.astype(dtype) if dtype is not None else array
+        except Exception as error:                   # rasterio raises broadly
+            last = error
+    raise ReadFailed(f"{href}: {type(last).__name__}: {last}") from last
 
 
 def make_probe(window: Window, cache: dict | None = None):

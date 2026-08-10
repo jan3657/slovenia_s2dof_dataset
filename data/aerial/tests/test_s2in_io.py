@@ -169,6 +169,39 @@ def test_a_merging_next_link_keeps_the_original_body():
 
 
 # --------------------------------------------------------------------------
+# a partly-read frame is not a frame
+# --------------------------------------------------------------------------
+def test_a_frame_that_read_every_band_is_complete():
+    from data.aerial.corpus.s2in_io import frame_is_complete
+
+    assert frame_is_complete([])
+
+
+def test_a_frame_missing_an_index_band_is_not_complete():
+    """A failed B08 read ships as zeros, and zeros are not a measurement:
+    NDVI over them is -1 everywhere and would read as open water. S2IN-v1
+    says a missing frame is explicit, so the frame is masked instead."""
+    from data.aerial.corpus.s2in_io import frame_is_complete
+
+    assert not frame_is_complete(["B08: HTTPError"])
+
+
+def test_a_frame_missing_any_band_is_not_complete():
+    """Even a band no current estimator uses: the stored evidence is the
+    superset, and a stack with a silently zeroed B12 would poison whatever
+    ablation later switches that band on."""
+    from data.aerial.corpus.s2in_io import frame_is_complete
+
+    assert not frame_is_complete(["B12: timeout"])
+
+
+def test_a_frame_missing_its_scl_is_not_complete():
+    from data.aerial.corpus.s2in_io import frame_is_complete
+
+    assert not frame_is_complete(["SCL: HTTPError"])
+
+
+# --------------------------------------------------------------------------
 # live: opt-in, because it costs network
 # --------------------------------------------------------------------------
 live = pytest.mark.skipif(
