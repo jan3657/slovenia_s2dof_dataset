@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,16 +71,23 @@ def find_meta(corpus: Path, crop_id: str, block: str | None) -> dict | None:
         return None
 
 
-def build_one(crop_id: str, block: str | None, corpus: Path,
-              out: Path, sources: tuple[str, ...] = ("osm", "dem"),
-              index: dict | None = None) -> dict:
-    global _INDEX
-    if index is not None and not _INDEX:
-        _INDEX = index
+def build_one(crop_id: str, meta_path: str, out: Path,
+              sources: tuple[str, ...] = ("osm", "dem")) -> dict:
+    """Worker entry point, one crop per process.
+
+    Processes rather than threads for the same reason the S2 fetch needs
+    them: GDAL's /vsicurl layer wedges under sustained many-threaded use in
+    one interpreter and the run goes quiet with no exception and no CPU -
+    observed here at 24 threads after about 2,000 crops. Only the crop's own
+    sidecar path crosses the boundary, so the 57k-entry index is not pickled
+    once per task.
+    """
+    apply_gdal_env()
     target = out / f"{crop_id}.json"
-    meta = find_meta(corpus, crop_id, block)
-    if meta is None:
-        raise FileNotFoundError(f"no crop sidecar for {crop_id}")
+    try:
+        meta = json.loads(Path(meta_path).read_text())
+    except (OSError, ValueError) as error:
+        raise FileNotFoundError(f"unreadable sidecar for {crop_id}") from error
     started = time.time()
     slots = osm_slots(meta) if "osm" in sources else {}
     if "dem" in sources:
@@ -116,15 +123,16 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     wanted = load_crop_ids(args.crops)
     todo = [(c, b) for c, b in wanted
-            if args.force or not (args.out / f"{c}.json").exists()]
+            if (args.force or not (args.out / f"{c}.json").exists())
+            and c in _INDEX]
     log(f"{len(wanted)} crops, {len(todo)} to build, {workers} workers")
 
     ledger = args.out / "failures.jsonl"
     done = 0
     started = time.time()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(build_one, c, b, args.corpus, args.out,
-                               sources, _INDEX): c for c, b in todo}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(build_one, c, _INDEX[c], args.out,
+                               sources): c for c, _b in todo}
         for future in as_completed(futures):
             done += 1
             try:
