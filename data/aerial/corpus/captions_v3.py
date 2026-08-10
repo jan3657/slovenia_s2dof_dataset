@@ -236,6 +236,7 @@ def _fragments(slots, rng, *, emitted_s2) -> tuple[list, list, list]:
 def _assemble(subject, fragments, rng) -> str:
     if subject is None and not fragments:
         return ""
+
     head = _pick(HEADS, rng)
     body = subject or "the ground surface"
     kept = list(fragments)
@@ -264,12 +265,22 @@ def _emitted_s2_families(slots, approvals, strata):
     return emitted, abstained
 
 
-def render_hr(record: Mapping, *, render_seed: int | None = None) -> dict:
-    """The Phase-A view. Reads every slot, including firewalled ones."""
+def render_hr(record: Mapping, *, render_seed: int | None = None,
+              drop_slots: Sequence[str] = ()) -> dict:
+    """The Phase-A view. Reads every slot, including firewalled ones.
+
+    `drop_slots` is Stage P's per-slot dropout: the named slots are withheld
+    from this rendering, so the caption says less about the same record. It
+    is a *view* of the record and not a different record, so `rendered_from`
+    still carries the record's `semantic_hash` - the training-time subset must
+    not look like new evidence.
+    """
     seed = render_seed if render_seed is not None \
         else render_seed_for(record.get("crop_id"))
     rng = random.Random(seed)
-    slots = slots_for(record, side="phase_a")
+    slots = {name: made for name, made
+             in slots_for(record, side="phase_a").items()
+             if name not in set(drop_slots)}
     subject, cover_atoms = _cover_subject(slots, rng)
     emitted = [f for f in S2_FAMILIES
                if (_interp(slots, "s2_temporal").get(f) is True)]
@@ -307,12 +318,14 @@ def render_deploy(record: Mapping, *, approvals: ApprovalRegistry,
 
 def canonical_atoms_v3(record: Mapping, *, side: str = "phase_a",
                        approvals: ApprovalRegistry | None = None,
-                       strata: Mapping | None = None) -> tuple:
+                       strata: Mapping | None = None,
+                       drop_slots: Sequence[str] = ()) -> tuple:
     """What the view asserts, before any wording. Seed-independent by
     construction: the atoms are read from interpretations, and the seed only
     ever chooses between synonyms of the same atom."""
     slots = slots_for(record, side=side)
-    visible = {name: slots[name] for name in slots}
+    withheld = set(drop_slots)
+    visible = {name: slots[name] for name in slots if name not in withheld}
     _, cover_atoms = _cover_subject(visible, None)
     if side == "deploy":
         emitted, _ = _emitted_s2_families(

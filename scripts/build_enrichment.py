@@ -69,14 +69,15 @@ def find_meta(corpus: Path, crop_id: str, block: str | None) -> dict | None:
 
 
 def build_one(crop_id: str, block: str | None, corpus: Path,
-              out: Path) -> dict:
+              out: Path, sources: tuple[str, ...] = ("osm", "dem")) -> dict:
     target = out / f"{crop_id}.json"
     meta = find_meta(corpus, crop_id, block)
     if meta is None:
         raise FileNotFoundError(f"no crop sidecar for {crop_id}")
     started = time.time()
-    slots = osm_slots(meta)
-    slots["terrain"] = read_terrain(meta)
+    slots = osm_slots(meta) if "osm" in sources else {}
+    if "dem" in sources:
+        slots["terrain"] = read_terrain(meta)
     payload = {"crop_id": crop_id, "block": meta.get("block"),
                "seconds": round(time.time() - started, 2), "slots": slots}
     tmp = target.with_suffix(".tmp")
@@ -92,10 +93,16 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--sources", default="osm,dem",
+                        help="comma-separated subset of {osm,dem}; the OSM "
+                             "half needs Overpass or a local store and is the "
+                             "throughput bottleneck, the DEM half is not")
     args = parser.parse_args()
     apply_gdal_env()
 
-    workers = max(1, min(args.workers, MAX_WORKERS))
+    sources = tuple(s.strip() for s in args.sources.split(",") if s.strip())
+    cap = MAX_WORKERS if "osm" in sources else 32   # only Overpass needs care
+    workers = max(1, min(args.workers, cap))
     args.out.mkdir(parents=True, exist_ok=True)
     wanted = load_crop_ids(args.crops)
     todo = [(c, b) for c, b in wanted
@@ -106,8 +113,8 @@ def main() -> int:
     done = 0
     started = time.time()
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(build_one, c, b, args.corpus, args.out): c
-                   for c, b in todo}
+        futures = {pool.submit(build_one, c, b, args.corpus, args.out,
+                               sources): c for c, b in todo}
         for future in as_completed(futures):
             done += 1
             try:

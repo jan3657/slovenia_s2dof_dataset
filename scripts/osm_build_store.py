@@ -27,11 +27,27 @@ from data.aerial.corpus.osm_local import (  # noqa: E402
 FLUSH_EVERY = 200_000
 
 
-def corpus_cells(corpus: Path) -> set:
+def corpus_cells(corpus: Path, crops: Path | None = None) -> set:
+    """The 0.25-degree cells the wanted crops fall in.
+
+    Given a crop list this reads only those sidecars. Walking the whole
+    corpus instead - 55k files on a network filesystem - is what starved the
+    ceph metadata server earlier and slowed every other job on the node to a
+    crawl, so the list is the default path and the walk is the fallback.
+    """
     cells = set()
-    for path in (corpus / "crops").rglob("*.json"):
-        if path.name.endswith(".reject.json"):
-            continue
+    if crops is not None and crops.exists():
+        wanted = [line.strip() for line in crops.read_text().splitlines()
+                  if line.strip()]
+        paths = []
+        for crop_id in wanted:
+            found = list((corpus / "crops").rglob(f"{crop_id}.json"))
+            if found:
+                paths.append(found[0])
+    else:
+        paths = [p for p in (corpus / "crops").rglob("*.json")
+                 if not p.name.endswith(".reject.json")]
+    for path in paths:
         try:
             meta = json.loads(path.read_text())
         except (OSError, ValueError):
@@ -55,13 +71,16 @@ def main() -> int:
     parser.add_argument("--corpus", required=True, type=Path)
     parser.add_argument("--store", required=True, type=Path)
     parser.add_argument("--only", default=None)
+    parser.add_argument("--crops", type=Path, default=None,
+                        help="pinned crop id list; without it the whole "
+                             "corpus is walked, which is slow and noisy")
     args = parser.parse_args()
 
     cache = args.store / "corpus_cells.json"
     if cache.exists():
         cells = {tuple(c) for c in json.loads(cache.read_text())}
     else:
-        cells = corpus_cells(args.corpus)
+        cells = corpus_cells(args.corpus, args.crops)
         args.store.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(sorted(cells)))
     print(f"{len(cells)} corpus cells", flush=True)

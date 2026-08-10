@@ -1,0 +1,41 @@
+{
+  "code_versions": {
+    "caption_policy_version": "captions_v2.3",
+    "ccr_schema": "ccr_v2",
+    "hr_texture_provenance": "hr_texture_v1",
+    "label_code_version": "ccr_v2_2026-08-07"
+  },
+  "created": "2026-08-10T13:41:11",
+  "pinned": {
+    "count": 10000,
+    "file": "pinned_crop_ids.txt",
+    "sha256": "d45d9eb87467b47cd238f0f38d388820afba7d966fc73b58cc44910917902174"
+  },
+  "run": {
+    "corpus": "/ceph/grid/home/jd3099/corpus/pilot50k",
+    "mirror": "/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset/data/aerial/corpus/worldcover",
+    "seed": 1,
+    "selection": {
+      "mode": "sample",
+      "n": 10000,
+      "seed": 1
+    },
+    "shard_size": 5000
+  },
+  "shards": {
+    "captions-00000.parquet": {
+      "assigned": 5000,
+      "failures": [],
+      "index": 0,
+      "rows": 5000,
+      "sha256": "f971d3370290150d440aa2f9080212d5b89182a32e15db5a156aefd0c75cdcd5"
+    },
+    "captions-00001.parquet": {
+      "assigned": 5000,
+      "failures": [],
+      "index": 1,
+      "rows": 5000,
+      "sha256": "3d0b9e9a8fc9cd54ed47db57c81f4b0598166ee2af69aba2a0a225f53baef1b4"
+    }
+  }
+}

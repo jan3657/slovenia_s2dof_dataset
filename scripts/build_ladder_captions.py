@@ -93,11 +93,19 @@ def main() -> int:
             "evidence_hash": v3["evidence_hash"],
             "slots_used_hr": ";".join(hr["slots_used"]),
             "caption_policy_version": CAPTION_POLICY_VERSION,
+            # the record itself, so the trainer can re-render under per-slot
+            # dropout (Stage P) and per-step paraphrase (E2) instead of
+            # reading frozen strings
+            "ccr_v3": json.dumps(v3, sort_keys=True, default=str),
         })
 
     assignment, dose = derange(rows, args.seed)
+    owner = {row["caption_e1"]: row["crop_id"] for row in rows}
     for row in rows:
         row["caption_shuffled"] = assignment[row["crop_id"]]
+        # the donor's id, so per-slot dropout on the shuffled arm can
+        # re-render the donor's record rather than mangle its string
+        row["shuffled_from"] = owner[row["caption_shuffled"]]
 
     frame = pd.DataFrame(rows)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -121,6 +129,8 @@ def main() -> int:
         "mean_words_deploy": round(
             frame.caption_deploy.str.split().str.len().mean(), 2),
         "empty_deploy_captions": int((frame.caption_deploy == "").sum()),
+        "shuffled_donor_is_self": int(
+            (frame.crop_id == frame.shuffled_from).sum()),
         "blocks": dict(Counter(frame.block)),
     }
     (args.out / "ladder_captions_report.json").write_text(

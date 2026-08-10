@@ -214,6 +214,55 @@ def test_an_empty_record_yields_an_honest_empty_view():
 
 
 # --------------------------------------------------------------------------
+# per-slot dropout (Stage P needs it to be a real knob, not a described one)
+# --------------------------------------------------------------------------
+def test_dropping_a_slot_removes_exactly_that_slots_facts():
+    record = a_record(roads=roads())
+    full = render_hr(record, render_seed=3)
+    without = render_hr(record, render_seed=3, drop_slots=("roads",))
+    assert "roads" in full["slots_used"]
+    assert "roads" not in without["slots_used"]
+    assert "terrain" in without["slots_used"]
+
+
+def test_dropping_a_slot_drops_its_atoms_and_keeps_the_rest():
+    record = a_record(roads=roads())
+    kept = dict(canonical_atoms_v3(record, side="phase_a",
+                                   drop_slots=("roads",)))
+    assert "road_density" not in kept
+    assert kept["terrain"] == "hilly"
+
+
+def test_dropping_the_cover_slot_leaves_a_caption_that_still_says_something():
+    """The subject is the cover clause; without it the renderer must not
+    emit a headless fragment list."""
+    view = render_hr(a_record(roads=roads()), render_seed=3,
+                     drop_slots=("cover_proportions",))
+    assert view["text"]
+    assert "cover_proportions" not in view["slots_used"]
+
+
+def test_dropping_every_slot_yields_an_empty_caption_not_a_fabricated_one():
+    record = a_record()
+    view = render_hr(record, render_seed=3,
+                     drop_slots=tuple(record["slots"]))
+    assert view["text"] == ""
+    assert view["slots_used"] == []
+
+
+def test_dropping_a_slot_the_record_lacks_is_harmless():
+    assert render_hr(a_record(), drop_slots=("water_vector",))["text"]
+
+
+def test_dropout_does_not_change_the_rendered_from_hash():
+    """A dropped slot is a training-time view of the same record, not a
+    different record - the cache key must still point at what was measured."""
+    record = a_record(roads=roads())
+    assert render_hr(record, drop_slots=("roads",))["rendered_from"] == \
+        record["semantic_hash"]
+
+
+# --------------------------------------------------------------------------
 # canonical atoms
 # --------------------------------------------------------------------------
 def test_the_deploy_atoms_are_a_subset_of_the_hr_atoms():
