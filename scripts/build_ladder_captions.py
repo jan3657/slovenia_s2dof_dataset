@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.aerial.corpus.captions_v3 import (  # noqa: E402
     CAPTION_POLICY_VERSION, canonical_atoms_v3, render_deploy, render_hr,
+    render_seed_for,
 )
 from data.aerial.corpus.ccr_v2 import ccr_v2_from_v1  # noqa: E402
 from data.aerial.corpus.ccr_v3 import build_record, ccr_v3_from_v2  # noqa: E402
@@ -83,7 +84,10 @@ def main() -> int:
 
         hr = render_hr(v3)
         e1 = render_hr(v3, render_seed=0)
-        e2 = render_hr(v3, render_seed=1 + (hash(crop_id) % 997))
+        # a STABLE hash: Python's `hash` is salted per process, so using it
+        # here would have made caption_e2 different on every run of a stage
+        # whose whole promise is that it is reproducible
+        e2 = render_hr(v3, render_seed=1 + (render_seed_for(crop_id) % 997))
         deploy = render_deploy(v3, approvals=approvals)
         rows.append({
             "crop_id": crop_id, "block": record["block"],
@@ -124,8 +128,12 @@ def main() -> int:
     recheck = []
     for row in rows[::max(len(rows) // 50, 1)][:50]:
         record = json.loads(row["ccr_v3"])
-        again = render_hr(record, render_seed=0)["text"]
-        recheck.append(again == row["caption_e1"])
+        crop_id = row["crop_id"]
+        recheck.append(
+            render_hr(record, render_seed=0)["text"] == row["caption_e1"]
+            and render_hr(record, render_seed=1 + (render_seed_for(crop_id)
+                                                   % 997))["text"]
+            == row["caption_e2"])
 
     tuples = Counter(frame.canonical_tuple)
     total = sum(tuples.values())
