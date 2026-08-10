@@ -1,0 +1,902 @@
+[
+ {
+  "crop_id": "dof050__epsg3794__380_96",
+  "block": "si_neighbours",
+  "gold": "hilly",
+  "slope": 16.162,
+  "slope_p90": 24.902,
+  "relief": 210.51,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dof050__epsg3794__397_130",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 27.193,
+  "slope_p90": 43.108,
+  "relief": 480.31,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dof050__epsg3794__446_112",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 2.381,
+  "slope_p90": 9.757,
+  "relief": 105.16,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dof050__epsg3794__513_76",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 1.48,
+  "slope_p90": 3.522,
+  "relief": 33.49,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dof050__epsg3794__536_165",
+  "block": "si_neighbours",
+  "gold": "hilly",
+  "slope": 12.164,
+  "slope_p90": 21.038,
+  "relief": 115.64,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dof050__epsg3794__540_157",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 0.899,
+  "slope_p90": 10.821,
+  "relief": 116.3,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dof050__epsg3794__568_170",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.484,
+  "slope_p90": 3.23,
+  "relief": 18.33,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dof050__epsg3794__575_143",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 10.077,
+  "slope_p90": 19.22,
+  "relief": 101.24,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dof050__epsg3794__596_152",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.748,
+  "slope_p90": 2.991,
+  "relief": 10.57,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__391_5786",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.137,
+  "slope_p90": 3.073,
+  "relief": 27.41,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__391_5794",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.491,
+  "slope_p90": 4.796,
+  "relief": 23.02,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__436_5704",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.182,
+  "slope_p90": 6.943,
+  "relief": 22.05,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dop20__epsg25832__467_5682",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.086,
+  "slope_p90": 4.775,
+  "relief": 18.45,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dop20__epsg25832__471_5704",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.14,
+  "slope_p90": 4.565,
+  "relief": 32.86,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dop20__epsg25832__528_5604",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 13.971,
+  "slope_p90": 24.409,
+  "relief": 230.37,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__575_5776",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.328,
+  "slope_p90": 2.008,
+  "relief": 17.14,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__577_5725",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 3.419,
+  "slope_p90": 9.051,
+  "relief": 43.28,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__594_5676",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 2.099,
+  "slope_p90": 8.097,
+  "relief": 19.26,
+  "half": "fit"
+ },
+ {
+  "crop_id": "dop20__epsg25832__594_5737",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.88,
+  "slope_p90": 2.228,
+  "relief": 19.36,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__620_5756",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.41,
+  "slope_p90": 1.454,
+  "relief": 11.08,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "dop20__epsg25832__645_5731",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.246,
+  "slope_p90": 5.936,
+  "relief": 27.28,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__427_5087",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 13.968,
+  "slope_p90": 23.449,
+  "relief": 164.43,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__458_4628",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 19.492,
+  "slope_p90": 27.908,
+  "relief": 293.19,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__461_4214",
+  "block": "naip",
+  "gold": "steep",
+  "slope": 19.688,
+  "slope_p90": 29.295,
+  "relief": 258.53,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__501_5039",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 5.597,
+  "slope_p90": 11.79,
+  "relief": 76.43,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__502_4979",
+  "block": "naip",
+  "gold": "hilly",
+  "slope": 13.249,
+  "slope_p90": 27.595,
+  "relief": 199.41,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__601_4601",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 2.087,
+  "slope_p90": 7.024,
+  "relief": 37.77,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__622_5002",
+  "block": "naip",
+  "gold": "hilly",
+  "slope": 8.272,
+  "slope_p90": 13.658,
+  "relief": 166.41,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26910__673_4053",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 0.656,
+  "slope_p90": 1.449,
+  "relief": 8.83,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26913__230_3683",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 2.582,
+  "slope_p90": 5.101,
+  "relief": 50.83,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26913__474_4321",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 2.103,
+  "slope_p90": 6.599,
+  "relief": 56.24,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26914__572_2827",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 0.543,
+  "slope_p90": 1.587,
+  "relief": 9.96,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26914__595_3292",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 3.225,
+  "slope_p90": 11.868,
+  "relief": 62.01,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26914__707_3551",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 2.221,
+  "slope_p90": 5.261,
+  "relief": 24.88,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__212_3250",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.43,
+  "slope_p90": 3.428,
+  "relief": 15.92,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__265_3248",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.543,
+  "slope_p90": 4.067,
+  "relief": 19.95,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__267_3229",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.292,
+  "slope_p90": 2.967,
+  "relief": 15.49,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__325_3384",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 2.128,
+  "slope_p90": 4.257,
+  "relief": 22.11,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__530_4296",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 3.506,
+  "slope_p90": 7.14,
+  "relief": 37.67,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26915__595_4534",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.822,
+  "slope_p90": 5.409,
+  "relief": 21.32,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26916__458_4144",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 2.202,
+  "slope_p90": 4.641,
+  "relief": 26.47,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26917__262_3367",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.927,
+  "slope_p90": 7.109,
+  "relief": 29.05,
+  "half": "fit"
+ },
+ {
+  "crop_id": "naip_pc__epsg26918__244_4247",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 2.917,
+  "slope_p90": 6.93,
+  "relief": 51.44,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26918__319_4220",
+  "block": "naip",
+  "gold": "rolling",
+  "slope": 4.714,
+  "slope_p90": 11.718,
+  "relief": 66.64,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26918__591_4395",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.209,
+  "slope_p90": 3.959,
+  "relief": 16.59,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "naip_pc__epsg26918__604_4399",
+  "block": "naip",
+  "gold": "flat",
+  "slope": 1.282,
+  "slope_p90": 3.56,
+  "relief": 19.73,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1530_5210",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 34.883,
+  "slope_p90": 45.951,
+  "relief": 629.99,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1539_5213",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 33.02,
+  "slope_p90": 43.217,
+  "relief": 562.75,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1540_5214",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 30.322,
+  "slope_p90": 41.12,
+  "relief": 511.91,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1547_5210",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 29.984,
+  "slope_p90": 37.64,
+  "relief": 554.66,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1596_5211",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 33.507,
+  "slope_p90": 40.134,
+  "relief": 799.64,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1607_5221",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 35.746,
+  "slope_p90": 43.116,
+  "relief": 840.21,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1634_5233",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 24.757,
+  "slope_p90": 36.995,
+  "relief": 465.89,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1635_5237",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 27.954,
+  "slope_p90": 34.462,
+  "relief": 402.33,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1638_5223",
+  "block": "southern",
+  "gold": "steep",
+  "slope": 22.535,
+  "slope_p90": 35.451,
+  "relief": 300.96,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1689_5800",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 5.077,
+  "slope_p90": 9.539,
+  "relief": 66.91,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1690_5799",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 7.502,
+  "slope_p90": 12.272,
+  "relief": 120.36,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1695_5780",
+  "block": "southern",
+  "gold": "hilly",
+  "slope": 9.521,
+  "slope_p90": 16.32,
+  "relief": 129.33,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1704_5792",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 7.237,
+  "slope_p90": 12.055,
+  "relief": 99.57,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1706_5774",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 5.05,
+  "slope_p90": 8.779,
+  "relief": 66.67,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1711_5773",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 5.18,
+  "slope_p90": 11.626,
+  "relief": 74.42,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1822_5691",
+  "block": "southern",
+  "gold": "flat",
+  "slope": 3.605,
+  "slope_p90": 8.853,
+  "relief": 68.99,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1829_5608",
+  "block": "southern",
+  "gold": "hilly",
+  "slope": 10.93,
+  "slope_p90": 22.435,
+  "relief": 157.67,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1835_5638",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 7.696,
+  "slope_p90": 17.739,
+  "relief": 163.9,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1847_5645",
+  "block": "southern",
+  "gold": "rolling",
+  "slope": 1.688,
+  "slope_p90": 5.012,
+  "relief": 30.82,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1855_5644",
+  "block": "southern",
+  "gold": "hilly",
+  "slope": 9.06,
+  "slope_p90": 27.227,
+  "relief": 220.11,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1856_5598",
+  "block": "southern",
+  "gold": "hilly",
+  "slope": 4.691,
+  "slope_p90": 21.889,
+  "relief": 110.0,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1871_5671",
+  "block": "southern",
+  "gold": "flat",
+  "slope": 0.0,
+  "slope_p90": 6.457,
+  "relief": 36.36,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1902_5656",
+  "block": "southern",
+  "gold": "flat",
+  "slope": 0.43,
+  "slope_p90": 2.156,
+  "relief": 12.22,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1903_5656",
+  "block": "southern",
+  "gold": "flat",
+  "slope": 0.49,
+  "slope_p90": 1.764,
+  "relief": 10.8,
+  "half": "fit"
+ },
+ {
+  "crop_id": "nz_imagery__epsg2193__1905_5644",
+  "block": "southern",
+  "gold": "flat",
+  "slope": 0.847,
+  "slope_p90": 9.271,
+  "relief": 66.77,
+  "half": "fit"
+ },
+ {
+  "crop_id": "ortho25__epsg28992__110_428",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.549,
+  "slope_p90": 1.85,
+  "relief": 8.0,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "ortho25__epsg28992__118_481",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.899,
+  "slope_p90": 4.293,
+  "relief": 16.41,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "ortho25__epsg28992__127_474",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.0,
+  "slope_p90": 0.0,
+  "relief": 0.92,
+  "half": "fit"
+ },
+ {
+  "crop_id": "ortho25__epsg28992__131_388",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 1.208,
+  "slope_p90": 3.188,
+  "relief": 17.17,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__122_4090",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 4.913,
+  "slope_p90": 10.238,
+  "relief": 55.77,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__127_4686",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 0.713,
+  "slope_p90": 3.037,
+  "relief": 15.03,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__12_4666",
+  "block": "eu_rest",
+  "gold": "hilly",
+  "slope": 1.505,
+  "slope_p90": 6.451,
+  "relief": 30.0,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__153_4209",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 2.685,
+  "slope_p90": 5.166,
+  "relief": 41.45,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__158_4687",
+  "block": "eu_rest",
+  "gold": "hilly",
+  "slope": 14.373,
+  "slope_p90": 30.591,
+  "relief": 258.01,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__163_4237",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 5.06,
+  "slope_p90": 10.85,
+  "relief": 89.75,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__190_4174",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.0,
+  "slope_p90": 5.974,
+  "relief": 33.58,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__190_4175",
+  "block": "eu_rest",
+  "gold": "flat",
+  "slope": 0.0,
+  "slope_p90": 7.118,
+  "relief": 54.71,
+  "half": "fit"
+ },
+ {
+  "crop_id": "pnoa_ma__epsg25830__205_4213",
+  "block": "eu_rest",
+  "gold": "rolling",
+  "slope": 2.491,
+  "slope_p90": 4.852,
+  "relief": 36.39,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2542_1174",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 5.126,
+  "slope_p90": 11.118,
+  "relief": 111.93,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2548_1188",
+  "block": "si_neighbours",
+  "gold": "rolling",
+  "slope": 0.476,
+  "slope_p90": 1.513,
+  "relief": 18.63,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2554_1065",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 42.873,
+  "slope_p90": 61.648,
+  "relief": 1037.46,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2554_1082",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 32.76,
+  "slope_p90": 42.596,
+  "relief": 878.4,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2570_1103",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 26.682,
+  "slope_p90": 34.773,
+  "relief": 738.94,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "swissimage_dop10__epsg2056__2579_1098",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 29.309,
+  "slope_p90": 41.253,
+  "relief": 730.07,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__302_4972",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.482,
+  "slope_p90": 1.594,
+  "relief": 8.87,
+  "half": "fit"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__311_4991",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.935,
+  "slope_p90": 1.74,
+  "relief": 30.38,
+  "half": "fit"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__325_4995",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 1.422,
+  "slope_p90": 15.272,
+  "relief": 149.21,
+  "half": "fit"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__328_5029",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 8.908,
+  "slope_p90": 27.192,
+  "relief": 222.09,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__329_5024",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 20.409,
+  "slope_p90": 33.425,
+  "relief": 460.37,
+  "half": "fit"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__339_4962",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.971,
+  "slope_p90": 2.618,
+  "relief": 26.47,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__351_4956",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.352,
+  "slope_p90": 1.726,
+  "relief": 14.87,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__361_5028",
+  "block": "si_neighbours",
+  "gold": "steep",
+  "slope": 31.602,
+  "slope_p90": 46.103,
+  "relief": 834.93,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__374_4948",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 0.27,
+  "slope_p90": 2.66,
+  "relief": 10.99,
+  "half": "held_out"
+ },
+ {
+  "crop_id": "trueorto_1720__epsg32633__383_4971",
+  "block": "si_neighbours",
+  "gold": "flat",
+  "slope": 6.608,
+  "slope_p90": 21.828,
+  "relief": 139.72,
+  "half": "fit"
+ }
+]

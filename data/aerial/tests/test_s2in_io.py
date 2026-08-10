@@ -127,6 +127,48 @@ def test_an_empty_array_is_not_admissible():
 
 
 # --------------------------------------------------------------------------
+# STAC pagination
+# --------------------------------------------------------------------------
+# the `next` link Earth Search actually returns, verbatim
+EARTH_SEARCH_NEXT = {
+    "links": [
+        {"rel": "next", "method": "POST", "merge": False,
+         "href": "https://earth-search.aws.element84.com/v1/search",
+         "body": {"collections": ["sentinel-2-l2a"], "limit": 100,
+                  "datetime": "2022-05-18T00:00:00Z/2024-08-16T00:00:00Z",
+                  "next": "2023-12-06T10:07:45.950000Z,S2A_33TVM,sentinel-2-l2a"}},
+        {"rel": "root", "href": "https://earth-search.aws.element84.com/v1"},
+    ]
+}
+
+
+def test_the_next_page_body_is_taken_whole_rather_than_by_cursor_name():
+    """The cursor key is `next`, not `token`. Reading it by name silently
+    truncated every search to its first 100 items, which turned a two-year
+    window into one narrow slice and masked all four seasonal anchors."""
+    from data.aerial.corpus.s2in_io import _next_body
+
+    got = _next_body(EARTH_SEARCH_NEXT, {"limit": 100})
+    assert got is not None
+    assert got["next"].startswith("2023-12-06")
+
+
+def test_a_response_without_a_next_link_ends_the_walk():
+    from data.aerial.corpus.s2in_io import _next_body
+
+    assert _next_body({"links": [{"rel": "self"}]}, {}) is None
+
+
+def test_a_merging_next_link_keeps_the_original_body():
+    from data.aerial.corpus.s2in_io import _next_body
+
+    payload = {"links": [{"rel": "next", "merge": True,
+                          "body": {"token": "abc"}}]}
+    got = _next_body(payload, {"collections": ["sentinel-2-l2a"]})
+    assert got == {"collections": ["sentinel-2-l2a"], "token": "abc"}
+
+
+# --------------------------------------------------------------------------
 # live: opt-in, because it costs network
 # --------------------------------------------------------------------------
 live = pytest.mark.skipif(

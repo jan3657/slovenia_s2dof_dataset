@@ -1,0 +1,68 @@
+{
+ "frame_size": 1000,
+ "sample_size": 400,
+ "draw_reason": {
+  "balanced": 166,
+  "gold_pairable": 74,
+  "dense_settlement": 45,
+  "water_dynamic": 45,
+  "leaf_off_candidate": 6,
+  "snow_class": 24,
+  "unpairable_pre_s2": 20,
+  "unresolvable_reference": 20
+ },
+ "block": {
+  "si_neighbours": 85,
+  "eu_rest": 66,
+  "naip": 133,
+  "southern": 116
+ },
+ "reference_precision": {
+  "range": 308,
+  "day": 72,
+  "unresolved": 20
+ },
+ "entropy_tercile": {
+  "mid": 131,
+  "low": 118,
+  "high": 151
+ },
+ "gold_in_sample": 80,
+ "gold_total": 100,
+ "gold_unpairable": [
+  "nz_imagery__epsg2193__1822_5691",
+  "nz_imagery__epsg2193__1871_5671",
+  "nz_imagery__epsg2193__1903_5656",
+  "ortho25__epsg28992__110_428",
+  "ortho25__epsg28992__118_481",
+  "ortho25__epsg28992__127_474",
+  "ortho25__epsg28992__131_388",
+  "pnoa_ma__epsg25830__122_4090",
+  "pnoa_ma__epsg25830__127_4686",
+  "pnoa_ma__epsg25830__12_4666",
+  "pnoa_ma__epsg25830__153_4209",
+  "pnoa_ma__epsg25830__158_4687",
+  "pnoa_ma__epsg25830__163_4237",
+  "pnoa_ma__epsg25830__190_4174",
+  "pnoa_ma__epsg25830__190_4175",
+  "pnoa_ma__epsg25830__205_4213",
+  "trueorto_1720__epsg32633__302_4972",
+  "trueorto_1720__epsg32633__311_4991",
+  "trueorto_1720__epsg32633__325_4995",
+  "trueorto_1720__epsg32633__328_5029",
+  "trueorto_1720__epsg32633__329_5024",
+  "trueorto_1720__epsg32633__339_4962",
+  "trueorto_1720__epsg32633__351_4956",
+  "trueorto_1720__epsg32633__361_5028",
+  "trueorto_1720__epsg32633__374_4948",
+  "trueorto_1720__epsg32633__383_4971"
+ ],
+ "frame_pairable": 731,
+ "frame_unresolvable_reference": 234,
+ "rare_cells_in_sample": {
+  "water_dynamic": 73,
+  "dense_settlement": 79,
+  "snow_class": 30,
+  "leaf_off_candidate": 6
+ }
+}

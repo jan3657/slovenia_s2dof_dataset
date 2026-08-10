@@ -1,0 +1,130 @@
+#!/usr/bin/env python
+"""Build the vector and terrain enrichment slots for a crop list.
+
+    python scripts/build_enrichment.py --corpus <pilot50k> \
+        --crops <ids.txt|seed_sample.json|gold_labels.jsonl> \
+        --out /path/to/enrichment --workers 3
+
+Writes one JSON of ccr_v3 slots per crop and is resumable by re-running.
+Overpass is a shared public service, so concurrency defaults to 3 and is
+capped: this stage is polite by construction rather than by remembering.
+
+Slots produced: `roads`, `buildings`, `water_vector`,
+`orientation_morphology`, `settlement` (OSM) and `terrain` (GLO-30).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from data.aerial.corpus.dem_terrain import read_terrain  # noqa: E402
+from data.aerial.corpus.osm_vectors import osm_slots  # noqa: E402
+from data.aerial.corpus.s2in_io import apply_gdal_env  # noqa: E402
+
+MAX_WORKERS = 4
+_lock = threading.Lock()
+
+
+def log(message: str) -> None:
+    with _lock:
+        print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+def load_crop_ids(path: Path) -> list[tuple[str, str | None]]:
+    text = path.read_text()
+    if path.suffix == ".json":
+        payload = json.loads(text)
+        crops = payload.get("crops", payload)
+        return [(c["crop_id"], c.get("block")) for c in crops]
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            record = json.loads(line)
+            out.append((record["crop_id"], record.get("block")))
+        else:
+            out.append((line, None))
+    return out
+
+
+def find_meta(corpus: Path, crop_id: str, block: str | None) -> dict | None:
+    roots = [corpus / "crops" / block] if block else [corpus / "crops"]
+    for root in roots:
+        for path in root.rglob(f"{crop_id}.json"):
+            try:
+                return json.loads(path.read_text())
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def build_one(crop_id: str, block: str | None, corpus: Path,
+              out: Path) -> dict:
+    target = out / f"{crop_id}.json"
+    meta = find_meta(corpus, crop_id, block)
+    if meta is None:
+        raise FileNotFoundError(f"no crop sidecar for {crop_id}")
+    started = time.time()
+    slots = osm_slots(meta)
+    slots["terrain"] = read_terrain(meta)
+    payload = {"crop_id": crop_id, "block": meta.get("block"),
+               "seconds": round(time.time() - started, 2), "slots": slots}
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=1, default=str))
+    tmp.replace(target)
+    return payload
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--corpus", required=True, type=Path)
+    parser.add_argument("--crops", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    apply_gdal_env()
+
+    workers = max(1, min(args.workers, MAX_WORKERS))
+    args.out.mkdir(parents=True, exist_ok=True)
+    wanted = load_crop_ids(args.crops)
+    todo = [(c, b) for c, b in wanted
+            if args.force or not (args.out / f"{c}.json").exists()]
+    log(f"{len(wanted)} crops, {len(todo)} to build, {workers} workers")
+
+    ledger = args.out / "failures.jsonl"
+    done = 0
+    started = time.time()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(build_one, c, b, args.corpus, args.out): c
+                   for c, b in todo}
+        for future in as_completed(futures):
+            done += 1
+            try:
+                future.result()
+            except Exception:
+                with ledger.open("a") as handle:
+                    handle.write(json.dumps({
+                        "crop_id": futures[future],
+                        "error": traceback.format_exc()}) + "\n")
+                log(f"FAILED {futures[future]}")
+                continue
+            if done % 10 == 0 or done == len(todo):
+                rate = done / max(time.time() - started, 1e-9) * 3600
+                log(f"{done}/{len(todo)} ({rate:.0f}/h)")
+    log(f"done in {(time.time() - started) / 60:.1f} min")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

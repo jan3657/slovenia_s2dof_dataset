@@ -1,0 +1,46 @@
+{
+ "n_scored": 100,
+ "n_skipped": 0,
+ "skipped": [],
+ "fit_n": 50,
+ "held_out_n": 50,
+ "chosen_edges_deg": [
+  2.5,
+  8.0,
+  14.5
+ ],
+ "fit_agreement": 0.86,
+ "held_out_agreement": 0.74,
+ "gold_distribution": {
+  "hilly": 10,
+  "steep": 18,
+  "rolling": 29,
+  "flat": 43
+ },
+ "predicted_distribution": {
+  "steep": 19,
+  "flat": 50,
+  "hilly": 11,
+  "rolling": 20
+ },
+ "confusion": {
+  "flat->flat": 40,
+  "steep->steep": 17,
+  "rolling->rolling": 16,
+  "rolling->flat": 9,
+  "hilly->hilly": 7,
+  "rolling->hilly": 3,
+  "flat->rolling": 3,
+  "hilly->steep": 1,
+  "rolling->steep": 1,
+  "hilly->rolling": 1,
+  "hilly->flat": 1,
+  "steep->hilly": 1
+ },
+ "median_slope_by_gold_class": {
+  "flat": 0.97,
+  "rolling": 4.71,
+  "hilly": 10.93,
+  "steep": 29.98
+ }
+}

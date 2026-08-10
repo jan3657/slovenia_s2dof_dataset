@@ -157,19 +157,32 @@ def search_scenes(bbox_lonlat: Sequence[float], start, end, *,
             if scene is not None and scene.scene_id not in seen:
                 seen.add(scene.scene_id)
                 out.append(scene)
-        token = _next_token(payload)
-        if not token:
+        following = _next_body(payload, body)
+        if following is None:
             break
-        body = dict(body, **token)
+        body = following
     return sorted(out, key=lambda s: (s.datetime, s.scene_id))
 
 
-def _next_token(payload: Mapping) -> dict | None:
+def _next_body(payload: Mapping, body: Mapping) -> dict | None:
+    """The POST body of the `next` link.
+
+    Earth Search returns the whole next-page body with `merge: false` and
+    carries its cursor in a `next` key - not a `token` one. Reading the key
+    by name was a silent 100-item truncation: the first page of a two-year
+    window is one narrow slice of it, so every stack built that way had its
+    four seasonal anchors masked and a near-date burst 200+ days from the
+    reference. Copying the server's own body is both correct and immune to
+    the next cursor rename.
+    """
     for link in payload.get("links", []) or []:
-        if link.get("rel") == "next":
-            body = link.get("body")
-            if isinstance(body, Mapping) and "token" in body:
-                return {"token": body["token"]}
+        if link.get("rel") != "next":
+            continue
+        following = link.get("body")
+        if not isinstance(following, Mapping):
+            return None
+        return dict(following) if not link.get("merge") \
+            else dict(body, **following)
     return None
 
 
