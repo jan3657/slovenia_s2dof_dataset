@@ -1,0 +1,132 @@
+#!/usr/bin/env python
+"""Index Geofabrik country extracts into the local OSM cell store.
+
+    python scripts/osm_build_store.py --pbf /path/to/osm_pbf \
+        --corpus /path/to/pilot50k --store /path/to/osm_store
+
+Only the cells the corpus actually touches are kept, and only the ways the
+slot builders read. A country extract holds tens of millions of ways; the
+corpus needs the few thousand 0.25-degree cells its crops fall in, so the
+filter is applied while streaming rather than after.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from data.aerial.corpus.osm_local import (  # noqa: E402
+    CELL_DEG, KEEP_TAGS, cell_of, cell_path, wanted,
+)
+
+FLUSH_EVERY = 200_000
+
+
+def corpus_cells(corpus: Path) -> set:
+    cells = set()
+    for path in (corpus / "crops").rglob("*.json"):
+        if path.name.endswith(".reject.json"):
+            continue
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        lon, lat = meta.get("centroid_lonlat") or (None, None)
+        if lon is None:
+            continue
+        # a crop is ~1.3 km, so its own cell plus the neighbours it can reach
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                cells.add(cell_of(lon + dx * 0.02, lat + dy * 0.02))
+    return cells
+
+
+def main() -> int:
+    import osmium
+    import pandas as pd
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pbf", required=True, type=Path)
+    parser.add_argument("--corpus", required=True, type=Path)
+    parser.add_argument("--store", required=True, type=Path)
+    parser.add_argument("--only", default=None)
+    args = parser.parse_args()
+
+    cache = args.store / "corpus_cells.json"
+    if cache.exists():
+        cells = {tuple(c) for c in json.loads(cache.read_text())}
+    else:
+        cells = corpus_cells(args.corpus)
+        args.store.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(sorted(cells)))
+    print(f"{len(cells)} corpus cells", flush=True)
+
+    files = sorted(args.pbf.glob("*.osm.pbf"))
+    if args.only:
+        files = [f for f in files if args.only in f.name]
+
+    for pbf in files:
+        marker = args.store / f".done_{pbf.stem}"
+        if marker.exists():
+            print(f"skip {pbf.name}", flush=True)
+            continue
+        started = time.time()
+        buckets = defaultdict(list)
+        kept = seen = 0
+        processor = osmium.FileProcessor(str(pbf), osmium.osm.WAY) \
+            .with_locations().with_filter(osmium.filter.EmptyTagFilter())
+        for way in processor:
+            seen += 1
+            tags = dict(way.tags)
+            if not wanted(tags):
+                continue
+            try:
+                lons = [n.lon for n in way.nodes if n.location.valid()]
+                lats = [n.lat for n in way.nodes if n.location.valid()]
+            except Exception:
+                continue
+            if len(lons) < 2:
+                continue
+            cell = cell_of(sum(lons) / len(lons), sum(lats) / len(lats))
+            if cell not in cells:
+                continue
+            keep = {k: v for k, v in tags.items() if k in KEEP_TAGS}
+            buckets[cell].append({
+                "osm_id": way.id,
+                "tag_keys": list(keep), "tag_values": list(keep.values()),
+                "lons": lons, "lats": lats,
+                "minx": min(lons), "maxx": max(lons),
+                "miny": min(lats), "maxy": max(lats)})
+            kept += 1
+            if kept % FLUSH_EVERY == 0:
+                flush(buckets, args.store)
+                buckets = defaultdict(list)
+                print(f"  {pbf.name}: {kept} kept / {seen} ways", flush=True)
+        flush(buckets, args.store)
+        marker.write_text(json.dumps({"kept": kept, "ways_seen": seen,
+                                      "seconds": round(time.time() - started)}))
+        print(f"{pbf.name}: {kept} kept / {seen} ways in "
+              f"{(time.time() - started) / 60:.1f} min", flush=True)
+    return 0
+
+
+def flush(buckets, store: Path) -> None:
+    import pandas as pd
+
+    for cell, rows in buckets.items():
+        path = cell_path(store, cell)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        frame = pd.DataFrame(rows)
+        if path.exists():
+            frame = pd.concat([pd.read_parquet(path), frame],
+                              ignore_index=True)
+        frame.to_parquet(path, index=False)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
