@@ -202,6 +202,168 @@ def test_a_frame_missing_its_scl_is_not_complete():
 
 
 # --------------------------------------------------------------------------
+# the archive window, and the band where it inverts
+# --------------------------------------------------------------------------
+def test_a_normal_reference_gets_a_window_around_it():
+    from datetime import date
+
+    from data.aerial.corpus.s2in_io import search_window_for
+
+    start, end = search_window_for(date(2021, 6, 1), back_days=410,
+                                   forward_days=410)
+    assert start < date(2021, 6, 1) < end
+
+
+def test_the_window_start_is_clamped_to_the_s2_epoch():
+    from datetime import date
+
+    from data.aerial.corpus.s2in_io import search_window_for
+    from data.aerial.corpus.s2in_v1 import S2_EPOCH_START
+
+    start, end = search_window_for(date(2016, 1, 1), back_days=410,
+                                   forward_days=410)
+    assert start == S2_EPOCH_START and end > start
+
+
+def test_a_reference_whose_whole_window_predates_the_epoch_is_empty():
+    """The clamp used to move `start` and leave `end` alone, so any crop whose
+    reference midpoint fell in the 410 days before 2015-06-27 got a window
+    running from the epoch *back* to a date before it. Earth Search answered
+    that with `400 Bad Request: start datetime must be before end datetime`,
+    and the process pool then hid the 400 behind a pickling error. An empty
+    window is the honest answer: there is no admissible archive to search."""
+    from datetime import date
+
+    from data.aerial.corpus.s2in_io import search_window_for
+
+    assert search_window_for(date(2014, 3, 11), back_days=410,
+                             forward_days=410) is None
+
+
+def test_the_boundary_case_is_empty_rather_than_a_zero_length_window():
+    from datetime import date
+
+    from data.aerial.corpus.s2in_io import search_window_for
+    from data.aerial.corpus.s2in_v1 import S2_EPOCH_START
+
+    reference = date.fromordinal(S2_EPOCH_START.toordinal() - 410)
+    assert search_window_for(reference, back_days=410,
+                             forward_days=410) is None
+
+
+# --------------------------------------------------------------------------
+# nothing unpicklable may cross a process boundary
+# --------------------------------------------------------------------------
+def test_an_http_error_is_described_with_the_servers_own_message():
+    """The 400 that killed three crops said exactly what was wrong, and the
+    message never reached the ledger because `HTTPError` carries an open
+    reader and could not be pickled back to the parent."""
+    import io
+    import urllib.error
+
+    from data.aerial.corpus.s2in_io import describe_exception
+
+    error = urllib.error.HTTPError(
+        "https://earth-search/v1/search", 400, "Bad Request", {},
+        io.BytesIO(b'{"code":"BadRequest","description":"datetime value is '
+                   b'invalid"}'))
+    described = describe_exception(error)
+    assert "400" in described
+    assert "datetime value is invalid" in described
+
+
+def test_a_described_exception_is_a_plain_string_that_pickles():
+    import io
+    import pickle
+    import urllib.error
+
+    from data.aerial.corpus.s2in_io import describe_exception
+
+    error = urllib.error.HTTPError("u", 400, "Bad Request", {},
+                                   io.BytesIO(b"body"))
+    described = describe_exception(error)
+    assert isinstance(described, str)
+    assert pickle.loads(pickle.dumps(described)) == described
+
+
+def test_an_ordinary_exception_still_describes_itself():
+    from data.aerial.corpus.s2in_io import describe_exception
+
+    assert "ValueError" in describe_exception(ValueError("nope"))
+    assert "nope" in describe_exception(ValueError("nope"))
+
+
+def test_describing_an_error_whose_body_cannot_be_read_does_not_raise():
+    import urllib.error
+
+    from data.aerial.corpus.s2in_io import describe_exception
+
+    class Unreadable:
+        def read(self):
+            raise OSError("stream closed")
+
+    error = urllib.error.HTTPError("u", 400, "Bad Request", {}, Unreadable())
+    assert "400" in describe_exception(error)
+
+
+# --------------------------------------------------------------------------
+# providers
+# --------------------------------------------------------------------------
+def test_earth_search_names_its_assets_by_colour():
+    from data.aerial.corpus.s2in_io import asset_keys_for
+
+    keys = asset_keys_for("earth_search")
+    assert keys["B02"] == "blue" and keys["SCL"] == "scl"
+
+
+def test_planetary_computer_names_its_assets_by_band():
+    """The same product, a different mirror, a different asset vocabulary.
+    Hard-coding one mirror's names is why the provider is a parameter."""
+    from data.aerial.corpus.s2in_io import asset_keys_for
+
+    keys = asset_keys_for("planetary_computer")
+    assert keys["B02"] == "B02" and keys["SCL"] == "SCL"
+
+
+def test_every_provider_maps_every_band_s2in_needs():
+    from data.aerial.corpus.s2in_io import PROVIDERS, asset_keys_for
+    from data.aerial.corpus.s2in_v1 import BANDS
+
+    for provider in PROVIDERS:
+        keys = asset_keys_for(provider)
+        for band in list(BANDS) + ["SCL"]:
+            assert band in keys, f"{provider} has no key for {band}"
+
+
+def test_an_unknown_provider_is_refused():
+    from data.aerial.corpus.s2in_io import asset_keys_for
+
+    with pytest.raises(ValueError, match="provider"):
+        asset_keys_for("some_mirror")
+
+
+def test_signing_appends_the_token_to_an_unsigned_blob_url():
+    from data.aerial.corpus.s2in_io import sign_href
+
+    signed = sign_href("https://x.blob.core.windows.net/a/B02.tif",
+                       "se=2026&sig=abc")
+    assert signed.endswith("?se=2026&sig=abc")
+
+
+def test_signing_leaves_an_already_signed_url_alone():
+    from data.aerial.corpus.s2in_io import sign_href
+
+    already = "https://x.blob.core.windows.net/a/B02.tif?se=1&sig=z"
+    assert sign_href(already, "se=2026&sig=abc") == already
+
+
+def test_signing_without_a_token_is_a_no_op():
+    from data.aerial.corpus.s2in_io import sign_href
+
+    assert sign_href("https://s3/a.tif", None) == "https://s3/a.tif"
+
+
+# --------------------------------------------------------------------------
 # live: opt-in, because it costs network
 # --------------------------------------------------------------------------
 live = pytest.mark.skipif(

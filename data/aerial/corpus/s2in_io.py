@@ -47,9 +47,42 @@ S2_GRID_PX = 128
 S2_GRID_GSD_M = 10.0
 CROP_SPAN_M = 1024.0
 
-STAC_ENDPOINT = os.environ.get(
-    "S2IN_STAC_ENDPOINT", "https://earth-search.aws.element84.com/v1/search")
 STAC_COLLECTION = "sentinel-2-l2a"
+
+# Two mirrors of the *same* ESA L2A products, with different asset
+# vocabularies and different archive depth. Earth Search is unauthenticated
+# and was the pilot's primary; its AWS COG backfill is shallow outside
+# Europe - measured on a New Zealand crop: 0 scenes in 2016, 2 in 2017, then
+# 131 in 2018. Planetary Computer carries the full archive from 2015 but its
+# blob URLs need a free anonymous SAS token. The provider is therefore a
+# parameter and is recorded per stack, so the evidence source of any given
+# measurement is never ambiguous.
+PROVIDERS = {
+    "earth_search": {
+        "search": "https://earth-search.aws.element84.com/v1/search",
+        "sas": None,
+        "assets": {"B02": "blue", "B03": "green", "B04": "red",
+                   "B08": "nir", "B05": "rededge1", "B06": "rededge2",
+                   "B07": "rededge3", "B8A": "nir08", "B11": "swir16",
+                   "B12": "swir22", "SCL": "scl"},
+    },
+    "planetary_computer": {
+        "search": "https://planetarycomputer.microsoft.com/api/stac/v1/search",
+        "sas": ("https://planetarycomputer.microsoft.com/api/sas/v1/token/"
+                "sentinel-2-l2a"),
+        "assets": {band: band for band in
+                   ("B02", "B03", "B04", "B05", "B06", "B07", "B08", "B8A",
+                    "B11", "B12", "SCL")},
+    },
+}
+DEFAULT_PROVIDER = os.environ.get("S2IN_PROVIDER", "earth_search")
+FALLBACK_PROVIDER = "planetary_computer"
+# below this many candidate scenes the primary mirror is treated as not
+# covering the crop's window, and the fallback is asked instead
+THIN_ARCHIVE_SCENES = 40
+
+STAC_ENDPOINT = os.environ.get(
+    "S2IN_STAC_ENDPOINT", PROVIDERS[DEFAULT_PROVIDER]["search"])
 STAC_PAGE_LIMIT = 100
 STAC_TIMEOUT_S = 90
 
@@ -130,6 +163,39 @@ def admissibility_from_scl(scl: np.ndarray) -> dict | None:
 # ---------------------------------------------------------------------------
 # STAC discovery
 # ---------------------------------------------------------------------------
+def asset_keys_for(provider: str) -> dict:
+    if provider not in PROVIDERS:
+        raise ValueError(f"unknown provider {provider!r}; expected one of "
+                         f"{sorted(PROVIDERS)}")
+    return dict(PROVIDERS[provider]["assets"])
+
+
+_sas_cache: dict[str, str] = {}
+
+
+def sas_token(provider: str) -> str | None:
+    """A free anonymous read token, cached for the life of the process.
+
+    Planetary Computer's blob URLs are unreadable without one; Earth Search
+    needs none and returns `None` here.
+    """
+    url = PROVIDERS[provider]["sas"]
+    if not url:
+        return None
+    if provider not in _sas_cache:
+        with urllib.request.urlopen(url, timeout=STAC_TIMEOUT_S) as response:
+            _sas_cache[provider] = json.load(response)["token"]
+    return _sas_cache[provider]
+
+
+def sign_href(href: str, token: str | None) -> str:
+    """Append a SAS token, unless there is none or the URL already carries a
+    query string of its own."""
+    if not token or not href or "?" in href:
+        return href
+    return f"{href}?{token}"
+
+
 def _post(url: str, body: dict) -> dict:
     request = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"),
@@ -141,7 +207,8 @@ def _post(url: str, body: dict) -> dict:
 
 def search_scenes(bbox_lonlat: Sequence[float], start, end, *,
                   limit: int = STAC_PAGE_LIMIT,
-                  max_pages: int = 40) -> list[Scene]:
+                  max_pages: int = 40,
+                  provider: str = DEFAULT_PROVIDER) -> list[Scene]:
     """Every L2A scene intersecting `bbox_lonlat` in `[start, end)`.
 
     The tile-level cloud figure is carried through as `metadata_cloud` for
@@ -154,11 +221,13 @@ def search_scenes(bbox_lonlat: Sequence[float], start, end, *,
             "datetime": f"{start}T00:00:00Z/{end}T00:00:00Z", "limit": limit}
     out: list[Scene] = []
     seen: set[str] = set()
-    url = STAC_ENDPOINT
+    url = PROVIDERS[provider]["search"] if provider in PROVIDERS \
+        else STAC_ENDPOINT
+    token = sas_token(provider)
     for _ in range(max_pages):
         payload = _post(url, body)
         for feature in payload.get("features", []):
-            scene = _scene_from_feature(feature)
+            scene = _scene_from_feature(feature, token)
             if scene is not None and scene.scene_id not in seen:
                 seen.add(scene.scene_id)
                 out.append(scene)
@@ -191,7 +260,32 @@ def _next_body(payload: Mapping, body: Mapping) -> dict | None:
     return None
 
 
-def _scene_from_feature(feature: Mapping) -> Scene | None:
+def search_scenes_with_fallback(bbox_lonlat, start, end, *,
+                                primary: str = DEFAULT_PROVIDER,
+                                fallback: str | None = FALLBACK_PROVIDER,
+                                threshold: int = THIN_ARCHIVE_SCENES
+                                ) -> tuple[list[Scene], str]:
+    """Scenes plus the provider they came from.
+
+    The fallback fires on *archive thinness*, not on an error: the primary
+    mirror answers happily with two scenes for a two-year window in New
+    Zealand, and a stack built from two scenes is a masked stack wearing a
+    number. Providers are never mixed within one stack - the manifest records
+    which mirror the whole stack came from.
+    """
+    scenes = search_scenes(bbox_lonlat, start, end, provider=primary)
+    if fallback and fallback != primary and len(scenes) < threshold:
+        try:
+            other = search_scenes(bbox_lonlat, start, end, provider=fallback)
+        except Exception:                            # keep what we have
+            return scenes, primary
+        if len(other) > len(scenes):
+            return other, fallback
+    return scenes, primary
+
+
+def _scene_from_feature(feature: Mapping, token: str | None = None
+                        ) -> Scene | None:
     properties = feature.get("properties") or {}
     stamp = properties.get("datetime")
     if not stamp:
@@ -200,7 +294,7 @@ def _scene_from_feature(feature: Mapping) -> Scene | None:
         when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).date()
     except ValueError:
         return None
-    assets = {name: (asset or {}).get("href")
+    assets = {name: sign_href((asset or {}).get("href"), token)
               for name, asset in (feature.get("assets") or {}).items()}
     return Scene(scene_id=feature.get("id"), datetime=when,
                  tile=properties.get("grid:code")
@@ -253,7 +347,8 @@ def read_asset(href: str, window: Window, *, resampling: str,
     raise ReadFailed(f"{href}: {type(last).__name__}: {last}") from last
 
 
-def make_probe(window: Window, cache: dict | None = None):
+def make_probe(window: Window, cache: dict | None = None, *,
+               provider: str = DEFAULT_PROVIDER):
     """An admissibility probe for `select_frames`: one SCL read per scene,
     memoised, and a read failure means "not admissible" rather than an
     exception that would abandon the crop."""
@@ -262,7 +357,7 @@ def make_probe(window: Window, cache: dict | None = None):
     def probe(scene: Scene) -> dict | None:
         if scene.scene_id in cache:
             return cache[scene.scene_id]
-        href = (scene.assets or {}).get(ASSET_KEYS["SCL"])
+        href = (scene.assets or {}).get(asset_keys_for(provider)["SCL"])
         result = None
         if href:
             try:
@@ -276,8 +371,9 @@ def make_probe(window: Window, cache: dict | None = None):
     return probe
 
 
-def read_frame_bands(scene_assets: Mapping[str, str],
-                     window: Window) -> tuple[np.ndarray, np.ndarray, list]:
+def read_frame_bands(scene_assets: Mapping[str, str], window: Window, *,
+                     provider: str = DEFAULT_PROVIDER
+                     ) -> tuple[np.ndarray, np.ndarray, list]:
     """The 10-band cube and the raw SCL plane for one frame.
 
     Returns `(bands[10, H, W] uint16, scl[H, W] uint8, failures)`. A band that
@@ -285,10 +381,11 @@ def read_frame_bands(scene_assets: Mapping[str, str],
     frame is visible in the manifest instead of silently averaging into the
     trajectories.
     """
+    keys = asset_keys_for(provider)
     cube = np.zeros((len(BANDS), window.height, window.width), dtype=np.uint16)
     failures: list[str] = []
     for index, band in enumerate(BANDS):
-        href = scene_assets.get(ASSET_KEYS[band])
+        href = scene_assets.get(keys[band])
         if not href:
             failures.append(band)
             continue
@@ -299,7 +396,7 @@ def read_frame_bands(scene_assets: Mapping[str, str],
         except ReadFailed as error:
             failures.append(f"{band}: {error}")
     scl = np.zeros((window.height, window.width), dtype=np.uint8)
-    href = scene_assets.get(ASSET_KEYS["SCL"])
+    href = scene_assets.get(keys["SCL"])
     if href:
         try:
             scl = read_asset(href, window,
@@ -312,15 +409,46 @@ def read_frame_bands(scene_assets: Mapping[str, str],
 
 
 def search_window_for(reference: date, *, back_days: int, forward_days: int
-                      ) -> tuple[date, date]:
-    """The archive window a crop's candidate scenes are drawn from, clamped
-    to the S2 epoch so a pre-2015 crop asks for nothing."""
+                      ) -> tuple[date, date] | None:
+    """The archive window a crop's candidate scenes are drawn from, clamped to
+    the S2 epoch, or `None` when the clamp leaves nothing.
+
+    The clamp used to move `start` and leave `end` alone. Any crop whose
+    reference midpoint fell in the `back_days` before 2015-06-27 therefore got
+    a window running from the epoch *back* to a date before it, and Earth
+    Search answered `400 Bad Request: start datetime must be before end
+    datetime`. Widening the window instead would be worse than failing: it
+    would fill "near-date" slots with frames more than a year from a reference
+    the crop's own metadata already places before the archive begins. An empty
+    window is the honest answer, and the caller ships a masked stack saying so.
+    """
     from data.aerial.corpus.s2in_v1 import S2_EPOCH_START
 
     start = date.fromordinal(max(reference.toordinal() - back_days,
                                  S2_EPOCH_START.toordinal()))
     end = date.fromordinal(reference.toordinal() + forward_days)
-    return start, end
+    return (start, end) if start < end else None
+
+
+def describe_exception(error: BaseException) -> str:
+    """A plain string that survives a process boundary, carrying the server's
+    own message where there is one.
+
+    `urllib.error.HTTPError` holds an open reader, so a worker process that
+    raises one cannot send it back: the pool fails with `cannot pickle
+    '_io.BufferedReader'` and the actual status code never reaches the ledger.
+    Three crops were retired that way with their 400 unread.
+    """
+    import urllib.error
+
+    if isinstance(error, urllib.error.HTTPError):
+        try:
+            body = error.read().decode("utf-8", "replace")[:500]
+        except Exception:                            # a spent or dead stream
+            body = ""
+        return (f"HTTPError {error.code} {error.reason} "
+                f"<{getattr(error, 'url', '')}>: {body}").strip()
+    return f"{type(error).__name__}: {error}"
 
 
 def lonlat_bbox(crop_meta: Mapping) -> tuple[float, float, float, float]:

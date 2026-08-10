@@ -37,8 +37,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.aerial.corpus.s2in_io import (  # noqa: E402
-    S2_GRID_PX, apply_gdal_env, crop_window, frame_is_complete, lonlat_bbox,
-    make_probe, read_frame_bands, search_scenes, search_window_for,
+    DEFAULT_PROVIDER, FALLBACK_PROVIDER, S2_GRID_PX, THIN_ARCHIVE_SCENES,
+    apply_gdal_env, crop_window, describe_exception, frame_is_complete,
+    lonlat_bbox, make_probe, read_frame_bands, search_scenes_with_fallback,
+    search_window_for,
 )
 from data.aerial.corpus.s2in_v1 import (  # noqa: E402
     ANCHOR_MAX_LAG_DAYS, BANDS, DEFAULT_CLOUD_THRESHOLD, MISSING_PRE_S2_EPOCH,
@@ -74,8 +76,26 @@ def empty_stack(reason: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def build_one(crop: dict, out: Path, *, cloud_threshold: float,
-              band_workers: int) -> dict:
+              band_workers: int, provider: str = DEFAULT_PROVIDER,
+              fallback: str | None = FALLBACK_PROVIDER) -> dict:
+    """Worker entry point. Every exception is turned into a plain description
+    here, inside the worker, because an exception that escapes a process pool
+    must be picklable and `urllib`'s is not - a raised `HTTPError` replaced its
+    own 400 with `cannot pickle '_io.BufferedReader'` on the way home."""
     apply_gdal_env()
+    try:
+        return _build_one(crop, out, cloud_threshold=cloud_threshold,
+                          band_workers=band_workers, provider=provider,
+                          fallback=fallback)
+    except Exception as error:                       # noqa: BLE001
+        return {"crop_id": crop.get("crop_id"), "block": crop.get("block"),
+                "status": "error", "n_valid": 0,
+                "error": describe_exception(error)}
+
+
+def _build_one(crop: dict, out: Path, *, cloud_threshold: float,
+               band_workers: int, provider: str = DEFAULT_PROVIDER,
+               fallback: str | None = FALLBACK_PROVIDER) -> dict:
     npz_path, manifest_path = stack_paths(out, crop)
     npz_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -94,6 +114,16 @@ def build_one(crop: dict, out: Path, *, cloud_threshold: float,
     if reference is not None and reference.window[1] < S2_EPOCH_START:
         reason = MISSING_PRE_S2_EPOCH
 
+    window_dates = None
+    if reason is None:
+        window_dates = search_window_for(reference.date,
+                                         back_days=SEARCH_BACK_DAYS,
+                                         forward_days=SEARCH_FORWARD_DAYS)
+        if window_dates is None:
+            # the reference midpoint sits before the archive begins by more
+            # than the near-date reach: there is nothing admissible to search
+            reason = "reference_predates_s2_epoch"
+
     if reason is not None:
         bands, scl, valid = empty_stack(reason)
         manifest = {"crop_id": crop["crop_id"], "block": crop["block"],
@@ -102,11 +132,11 @@ def build_one(crop: dict, out: Path, *, cloud_threshold: float,
                     "target_reference_date": None,
                     "seconds": round(time.time() - started, 2)}
     else:
-        start, end = search_window_for(reference.date,
-                                       back_days=SEARCH_BACK_DAYS,
-                                       forward_days=SEARCH_FORWARD_DAYS)
-        scenes = search_scenes(lonlat_bbox(crop), start, end)
-        probe = make_probe(window)
+        start, end = window_dates
+        scenes, used_provider = search_scenes_with_fallback(
+            lonlat_bbox(crop), start, end, primary=provider,
+            fallback=fallback)
+        probe = make_probe(window, provider=used_provider)
         stack = select_frames(scenes, reference.date, probe,
                               cloud_threshold=cloud_threshold)
         by_id = {s.scene_id: s for s in scenes}
@@ -119,7 +149,8 @@ def build_one(crop: dict, out: Path, *, cloud_threshold: float,
             if not frame.valid:
                 return index, None, None, []
             assets = by_id[frame.scene_id].assets
-            cube, plane, failures = read_frame_bands(assets, window)
+            cube, plane, failures = read_frame_bands(assets, window,
+                                                    provider=used_provider)
             return index, cube, plane, failures
 
         with ThreadPoolExecutor(max_workers=band_workers) as pool:
@@ -141,6 +172,7 @@ def build_one(crop: dict, out: Path, *, cloud_threshold: float,
             "status": "built",
             "n_valid": int(valid.sum()),
             "n_candidate_scenes": len(scenes),
+            "provider": used_provider,
             "frames": [f.as_dict() for f in stack.frames],
             "read_failures": read_failures,
             "search_window": [start.isoformat(), end.isoformat()],
@@ -171,6 +203,11 @@ def main() -> int:
                         default=DEFAULT_CLOUD_THRESHOLD)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--provider", default=DEFAULT_PROVIDER)
+    parser.add_argument("--fallback-provider", default=FALLBACK_PROVIDER)
+    parser.add_argument("--rebuild-thin", type=int, default=0,
+                        help="rebuild stacks with fewer than this many valid "
+                             "frames (archive-thinness repair)")
     args = parser.parse_args()
 
     apply_gdal_env()
@@ -182,7 +219,16 @@ def main() -> int:
     for crop in crops:
         npz_path, manifest_path = stack_paths(args.out, crop)
         if not args.force and npz_path.exists() and manifest_path.exists():
-            continue
+            if not args.rebuild_thin:
+                continue
+            try:
+                built = json.loads(manifest_path.read_text())
+            except (OSError, ValueError):
+                built = {}
+            thin = (built.get("status") == "built"
+                    and built.get("n_valid", 0) < args.rebuild_thin)
+            if not thin:
+                continue
         todo.append(crop)
     log(f"{len(crops)} crops in sample, {len(todo)} to build, "
         f"{args.workers} workers x {args.band_workers} band threads")
@@ -198,7 +244,9 @@ def main() -> int:
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(build_one, crop, args.out,
                                cloud_threshold=args.cloud_threshold,
-                               band_workers=args.band_workers): crop
+                               band_workers=args.band_workers,
+                               provider=args.provider,
+                               fallback=args.fallback_provider): crop
                    for crop in todo}
         for future in as_completed(futures):
             crop = futures[future]
@@ -206,11 +254,14 @@ def main() -> int:
             try:
                 manifest = future.result()
             except Exception:
+                manifest = {"crop_id": crop["crop_id"], "status": "error",
+                            "n_valid": 0, "error": traceback.format_exc()}
+            if manifest.get("status") == "error":
                 with ledger_path.open("a") as handle:
                     handle.write(json.dumps({
                         "crop_id": crop["crop_id"],
-                        "error": traceback.format_exc()}) + "\n")
-                log(f"FAILED {crop['crop_id']}")
+                        "error": manifest["error"]}) + "\n")
+                log(f"FAILED {crop['crop_id']}: {manifest['error'][:160]}")
                 continue
             if done % 10 == 0 or done == len(todo):
                 rate = done / max(time.time() - started, 1e-9)
