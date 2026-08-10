@@ -1,0 +1,31 @@
+{
+ "n": 1000,
+ "seed": 0,
+ "caption_policy_version": "captions_v3.0",
+ "slot_coverage": {
+  "cover_proportions": 1000,
+  "hr_texture": 1000,
+  "season_calendar": 1000,
+  "settlement": 1000,
+  "terrain": 72,
+  "roads": 35,
+  "buildings": 35,
+  "water_vector": 35,
+  "orientation_morphology": 35
+ },
+ "distinct_canonical_tuples": 631,
+ "canonical_entropy_bits": 8.8185,
+ "distinct_e1_strings": 631,
+ "distinct_e2_strings": 999,
+ "shuffle_dose": 0.997,
+ "mean_words_e1": 23.39,
+ "mean_words_hr": 23.24,
+ "mean_words_deploy": 16.61,
+ "empty_deploy_captions": 0,
+ "blocks": {
+  "si_neighbours": 250,
+  "eu_rest": 250,
+  "naip": 250,
+  "southern": 250
+ }
+}
