@@ -1,0 +1,146 @@
+"""S2IN-v1 geometry and admissibility - the parts that must not need a network.
+
+    python -m pytest data/aerial/tests/test_s2in_io.py -v
+
+The window a stack is read into, and the rule that decides whether a scene is
+admissible over that window, are the two places where a quiet mistake would
+propagate into every deploy measurement. Both are pure functions here; the
+HTTP reads that surround them are exercised by the opt-in live test at the
+bottom.
+"""
+from __future__ import annotations
+
+import os
+
+import numpy as np
+import pytest
+
+from data.aerial.corpus.s2in_io import (
+    S2_GRID_GSD_M, S2_GRID_PX, admissibility_from_scl, crop_window,
+)
+
+
+CROP = {"crop_id": "c", "bbox": [500000.0, 100000.0, 501024.0, 101024.0],
+        "crs": "EPSG:3794", "centroid_lonlat": [14.5, 46.0]}
+
+
+# --------------------------------------------------------------------------
+# window geometry
+# --------------------------------------------------------------------------
+def test_the_window_is_a_square_of_ten_metre_pixels():
+    window = crop_window(CROP)
+    assert (window.width, window.height) == (S2_GRID_PX, S2_GRID_PX)
+    assert window.transform.a == S2_GRID_GSD_M
+    assert window.transform.e == -S2_GRID_GSD_M
+
+
+def test_the_window_is_centred_on_the_crop():
+    window = crop_window(CROP)
+    cx = window.transform.c + window.width * S2_GRID_GSD_M / 2
+    cy = window.transform.f - window.height * S2_GRID_GSD_M / 2
+    assert cx == pytest.approx(500512.0)
+    assert cy == pytest.approx(100512.0)
+
+
+def test_the_window_covers_the_whole_crop_with_context_to_spare():
+    """1024 m of crop inside 1280 m of window: the consumer sees the crop and
+    a little of what surrounds it, which is what a 10 m sensor would give a
+    real request."""
+    window = crop_window(CROP)
+    span = window.width * S2_GRID_GSD_M
+    assert span == 1280
+    left = window.transform.c
+    right = left + span
+    assert left < CROP["bbox"][0] and right > CROP["bbox"][2]
+
+
+def test_the_window_keeps_the_crop_crs():
+    assert crop_window(CROP).crs == "EPSG:3794"
+
+
+def test_a_crop_without_a_bbox_is_refused_rather_than_guessed():
+    with pytest.raises(ValueError, match="bbox"):
+        crop_window({"crop_id": "c", "crs": "EPSG:3794"})
+
+
+# --------------------------------------------------------------------------
+# admissibility, measured over the crop window
+# --------------------------------------------------------------------------
+def clear(n: int = S2_GRID_PX) -> np.ndarray:
+    return np.full((n, n), 4, dtype=np.uint8)
+
+
+def test_a_clear_scene_reports_no_cloud_and_full_validity():
+    got = admissibility_from_scl(clear())
+    assert got["cloud_fraction"] == 0.0
+    assert got["valid_fraction"] == 1.0
+
+
+def test_cloud_classes_count_as_cloud():
+    scl = clear()
+    scl[:64, :] = 9                       # CLOUD_HIGH over half the window
+    assert admissibility_from_scl(scl)["cloud_fraction"] == pytest.approx(0.5)
+
+
+def test_cloud_shadow_and_thin_cirrus_count_as_cloud():
+    for code in (3, 10):
+        scl = clear()
+        scl[:32, :] = code
+        assert admissibility_from_scl(scl)["cloud_fraction"] == \
+            pytest.approx(0.25)
+
+
+def test_snow_is_not_cloud():
+    """SCL 11 is snow/ice. Counting it as cloud would make every winter
+    anchor inadmissible in exactly the crops where snow is the fact worth
+    measuring."""
+    scl = clear()
+    scl[:] = 11
+    assert admissibility_from_scl(scl)["cloud_fraction"] == 0.0
+
+
+def test_nodata_is_measured_separately_from_cloud():
+    """A footprint that falls off the edge of a granule is not a cloudy
+    footprint; conflating them would retire perfectly clear scenes."""
+    scl = clear()
+    scl[:64, :] = 0
+    got = admissibility_from_scl(scl)
+    assert got["cloud_fraction"] == 0.0
+    assert got["valid_fraction"] == pytest.approx(0.5)
+
+
+def test_cloud_fraction_is_taken_over_observed_pixels_only():
+    scl = clear()
+    scl[:64, :] = 0                       # half nodata
+    scl[64:96, :] = 9                     # half of the rest cloudy
+    got = admissibility_from_scl(scl)
+    assert got["cloud_fraction"] == pytest.approx(0.5)
+    assert got["valid_fraction"] == pytest.approx(0.25)
+
+
+def test_an_entirely_empty_window_is_not_admissible():
+    assert admissibility_from_scl(np.zeros((8, 8), dtype=np.uint8)) is None
+
+
+def test_an_empty_array_is_not_admissible():
+    assert admissibility_from_scl(np.zeros((0, 0), dtype=np.uint8)) is None
+
+
+# --------------------------------------------------------------------------
+# live: opt-in, because it costs network
+# --------------------------------------------------------------------------
+live = pytest.mark.skipif(
+    os.environ.get("S2IN_LIVE") != "1",
+    reason="set S2IN_LIVE=1 to run the tests that reach Earth Search")
+
+
+@live
+def test_the_asset_keys_this_module_expects_exist_on_a_live_item():
+    from data.aerial.corpus.s2in_io import search_scenes
+    from data.aerial.corpus.s2in_v1 import ASSET_KEYS
+
+    found = search_scenes((14.5, 46.0, 14.55, 46.05), "2021-06-01",
+                          "2021-07-01", limit=5)
+    assert found
+    for key in ASSET_KEYS.values():
+        assert key in found[0].assets, f"asset {key!r} missing"
