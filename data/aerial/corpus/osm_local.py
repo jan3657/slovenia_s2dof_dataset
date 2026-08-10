@@ -21,7 +21,13 @@ import math
 import os
 from pathlib import Path
 
-CELL_DEG = 0.25
+# A crop window is 1.28 km, about 0.0115 degrees of latitude. At 0.25 degrees
+# a cell was 28 x 20 km - five hundred times the crop - so indexing "the cells
+# the corpus touches" pulled in most of a country: 800,000 Slovenian ways
+# before the file was half read. At 0.02 degrees a cell is roughly crop-sized,
+# a crop touches at most four of them, and the store holds what the crops
+# actually need.
+CELL_DEG = 0.02
 WANTED_KEYS = ("highway", "railway", "building", "waterway", "natural",
                "landuse")
 WANTED_VALUES = {"natural": {"water"},

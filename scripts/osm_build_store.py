@@ -22,10 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.aerial.corpus.crop_index import load_index  # noqa: E402
 from data.aerial.corpus.osm_local import (  # noqa: E402
-    CELL_DEG, KEEP_TAGS, cell_of, cell_path, wanted,
+    CELL_DEG, KEEP_TAGS, WANTED_KEYS, cell_of, cell_path, wanted,
 )
 
 FLUSH_EVERY = 200_000
+# One write per file, not one per flush: the old periodic flush re-read and
+# re-wrote every touched cell's parquet each time, which is quadratic in the
+# number of flushes and was the second reason this stage was slow.
 
 
 def corpus_cells(corpus: Path, crops: Path | None = None) -> set:
@@ -52,10 +55,15 @@ def corpus_cells(corpus: Path, crops: Path | None = None) -> set:
         lon, lat = meta.get("centroid_lonlat") or (None, None)
         if lon is None:
             continue
-        # a crop is ~1.3 km, so its own cell plus the neighbours it can reach
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                cells.add(cell_of(lon + dx * 0.02, lat + dy * 0.02))
+        # the crop's own 1.28 km window, in degrees: half a window of latitude
+        # and the same in longitude widened by the local convergence. Four
+        # corners is enough - at this cell size a crop spans at most 2x2.
+        import math
+        half_lat = 0.0072
+        half_lon = half_lat / max(math.cos(math.radians(lat)), 0.2)
+        for dx in (-half_lon, half_lon):
+            for dy in (-half_lat, half_lat):
+                cells.add(cell_of(lon + dx, lat + dy))
     return cells
 
 
@@ -94,8 +102,16 @@ def main() -> int:
         started = time.time()
         buckets = defaultdict(list)
         kept = seen = 0
-        processor = osmium.FileProcessor(str(pbf), osmium.osm.WAY) \
-            .with_locations().with_filter(osmium.filter.EmptyTagFilter())
+        # NODE|WAY, not WAY alone: `with_locations` builds its index from the
+        # node pass, so a processor restricted to ways has no locations to
+        # cache and pyosmium refuses with "Nodes not read from file". The
+        # entity filter then keeps ways out of the loop body without stopping
+        # the nodes reaching the location index.
+        processor = (osmium.FileProcessor(str(pbf),
+                                          osmium.osm.NODE | osmium.osm.WAY)
+                     .with_locations()
+                     .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+                     .with_filter(osmium.filter.KeyFilter(*WANTED_KEYS)))
         for way in processor:
             seen += 1
             tags = dict(way.tags)
@@ -120,8 +136,6 @@ def main() -> int:
                 "miny": min(lats), "maxy": max(lats)})
             kept += 1
             if kept % FLUSH_EVERY == 0:
-                flush(buckets, args.store)
-                buckets = defaultdict(list)
                 print(f"  {pbf.name}: {kept} kept / {seen} ways", flush=True)
         flush(buckets, args.store)
         marker.write_text(json.dumps({"kept": kept, "ways_seen": seen,
