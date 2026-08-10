@@ -67,7 +67,7 @@ GDAL_ENV = {
     "GDAL_HTTP_CONNECTTIMEOUT": "20",
     "GDAL_HTTP_MAX_RETRY": "4",
     "GDAL_HTTP_RETRY_DELAY": "2",
-    "GDAL_HTTP_MULTIPLEX": "YES",
+    "GDAL_HTTP_MULTIPLEX": "NO",
     # abort a transfer that has stalled rather than let the proxy hold the
     # socket open forever: without these a single wedged read blocks a
     # worker indefinitely and a 20-worker run goes quiet with no error

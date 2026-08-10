@@ -27,7 +27,8 @@ import sys
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (ProcessPoolExecutor,
+                                ThreadPoolExecutor, as_completed)
 from datetime import date
 from pathlib import Path
 
@@ -74,6 +75,7 @@ def empty_stack(reason: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def build_one(crop: dict, out: Path, *, cloud_threshold: float,
               band_workers: int) -> dict:
+    apply_gdal_env()
     npz_path, manifest_path = stack_paths(out, crop)
     npz_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -188,7 +190,12 @@ def main() -> int:
     ledger_path = args.out / "failures.jsonl"
     done = 0
     started = time.time()
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    # PROCESSES, not threads. GDAL's /vsicurl layer wedges under sustained
+    # many-threaded use in one interpreter: the run goes quiet with no
+    # exception, no CPU and no further writes - observed three times, at 20,
+    # 12 and 6 threads. One crop per process isolates that state, and a
+    # wedged crop costs one process rather than the run.
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(build_one, crop, args.out,
                                cloud_threshold=args.cloud_threshold,
                                band_workers=args.band_workers): crop
