@@ -241,9 +241,51 @@ class TrainingSuitability(_Strict):
     reasons: list[str] = Field(default_factory=list)
 
 
+# Discovery drivers that consume a declared grid. Same rule as
+# `max_request_px` below: a field the driver ignores is refused, not accepted
+# and dropped, because a value that does nothing looks exactly like a value
+# that works right up until a crop is silently addressed wrong.
+GRID_DRIVERS = ("tile_index",)
+
+
 class Discovery(_Strict):
     driver: Literal[DISCOVERY_DRIVERS]  # type: ignore[valid-type]
     endpoint: str
+    grid: dict | None = Field(
+        default=None,
+        description=(
+            "The publisher's own tile grid, for sources that expose no index "
+            "at all and address rasters by a computed filename: keys `crs`, "
+            "`origin_e`, `origin_n`, `tile_w_m`, `tile_h_m`. DECLARED, never "
+            "inferred - a wrong grid yields plausible URLs that 404, and a 404 "
+            "storm is indistinguishable from a host that has gone away."),
+    )
+    template: str | None = Field(
+        default=None,
+        description=(
+            "Filename format for a grid cell. Fields: {e} {n} (origin in "
+            "metres), {e_km} {n_km}, {col} {row}, plus any `template_vars`."),
+    )
+    template_vars: dict | None = Field(
+        default=None,
+        description="Constants the template needs (a UTM zone, a capture date).",
+    )
+
+    @model_validator(mode="after")
+    def _grid_fields_are_consumed(self) -> "Discovery":
+        declared = [n for n in ("grid", "template", "template_vars")
+                    if getattr(self, n) is not None]
+        if declared and self.driver not in GRID_DRIVERS:
+            raise ValueError(
+                f"{sorted(declared)} declared for discovery driver "
+                f"{self.driver!r}, which ignores them; only {GRID_DRIVERS} "
+                "consume a grid")
+        if self.driver in GRID_DRIVERS and (self.grid is None or not self.template):
+            raise ValueError(
+                f"discovery driver {self.driver!r} addresses rasters by "
+                "arithmetic and cannot work without both `grid` and "
+                "`template`; there is no index to fall back on")
+        return self
 
 
 class Transport(_Strict):
@@ -263,6 +305,9 @@ class Transport(_Strict):
 # other driver is refused rather than ignored: a value that does nothing is
 # indistinguishable from a value that works until a crop is lost to it.
 MAX_REQUEST_PX_DRIVERS = ("wms_getmap",)
+
+# Raster drivers that consume a WCS coverage declaration.
+COVERAGE_DRIVERS = ("wcs_subset",)
 
 
 class Raster(_Strict):
@@ -284,12 +329,39 @@ class Raster(_Strict):
             "assert an unmeasured fact about every other route."),
     )
 
+    coverage_id: str | None = Field(
+        default=None,
+        description=(
+            "WCS CoverageId to subset. Host-declared, from DescribeCoverage."),
+    )
+    axis_labels: tuple[str, str] | None = Field(
+        default=None,
+        description=(
+            "The coverage's own axis labels, in (x, y) order - E/N here, x/y "
+            "or Long/Lat elsewhere. Per-coverage and declared, because a "
+            "guessed label returns a 400 that reads like a dead endpoint."),
+    )
+
     @model_validator(mode="after")
     def _max_request_px_is_consumed(self) -> "Raster":
         if self.max_request_px is not None and self.driver not in MAX_REQUEST_PX_DRIVERS:
             raise ValueError(
                 f"max_request_px is declared for driver {self.driver!r}, which "
                 f"ignores it; only {MAX_REQUEST_PX_DRIVERS} consume it")
+        return self
+
+    @model_validator(mode="after")
+    def _coverage_fields_are_consumed(self) -> "Raster":
+        declared = [n for n in ("coverage_id", "axis_labels")
+                    if getattr(self, n) is not None]
+        if declared and self.driver not in COVERAGE_DRIVERS:
+            raise ValueError(
+                f"{sorted(declared)} declared for raster driver {self.driver!r}, "
+                f"which ignores them; only {COVERAGE_DRIVERS} consume a coverage")
+        if self.driver in COVERAGE_DRIVERS and not self.coverage_id:
+            raise ValueError(
+                f"raster driver {self.driver!r} needs a `coverage_id`: a WCS "
+                "GetCoverage without one is not a request for anything")
         return self
 
 
