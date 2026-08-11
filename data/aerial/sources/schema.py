@@ -15,7 +15,8 @@ DISCOVERY_DRIVERS = ("stac", "tile_index", "s3_prefix_listing", "static_manifest
                      "http_catalogue", "ogc_wms_caps", "ogc_wmts_caps",
                      "stac_items", "stac_static", "wfs_feature")
 TRANSPORT_DRIVERS = ("https", "s3")
-RASTER_DRIVERS = ("cog", "geotiff", "mrf", "jpeg2000", "ecw", "wms_getmap", "wmts_tile")
+RASTER_DRIVERS = ("cog", "geotiff", "mrf", "jpeg2000", "ecw", "wms_getmap",
+                  "wmts_tile", "wcs_subset")
 AUTH_MODES = ("none", "requester_pays", "sigv4", "token")
 
 # Phase 0 scope (design §11 + plan ambiguity resolution 1).
@@ -23,7 +24,7 @@ IMPLEMENTED_DRIVERS = {
     "discovery": {"stac", "s3_prefix_listing", "ogc_wms_caps", "ogc_wmts_caps",
                   "stac_items", "stac_static", "wfs_feature", "tile_index"},
     "transport": {"https", "s3"},
-    "raster": {"cog", "wms_getmap", "wmts_tile", "geotiff"},
+    "raster": {"cog", "wms_getmap", "wmts_tile", "geotiff", "wcs_subset"},
 }
 
 RIGHTS = ("train_research", "train_commercial", "redistribute_pixels_source",

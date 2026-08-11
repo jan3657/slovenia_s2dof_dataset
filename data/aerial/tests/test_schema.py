@@ -311,14 +311,19 @@ def test_rendered_route_is_allowed_and_flagged():
 
 def test_unimplemented_but_valid_driver_is_accepted_by_schema():
     """schema_valid permits declaring drivers with no implementation
-    (mrf, tile_index, ...); IMPLEMENTED_DRIVERS is the separate, smaller
-    set the runtime gate enforces. The two sets must not collapse."""
+    (mrf, http_catalogue, ...); IMPLEMENTED_DRIVERS is the separate, smaller
+    set the runtime gate enforces. The two sets must not collapse.
+
+    The example moves as drivers land - `tile_index` was the discovery one
+    until 2026-08-11 - but the property under test does not. Pick another
+    still-unimplemented name rather than deleting the test.
+    """
     r = _route(raster={"driver": "mrf"},
-               discovery={"driver": "tile_index", "endpoint": "https://x"})
+               discovery={"driver": "http_catalogue", "endpoint": "https://x"})
     assert r.raster.driver == "mrf"
-    assert r.discovery.driver == "tile_index"
+    assert r.discovery.driver == "http_catalogue"
     assert "mrf" not in IMPLEMENTED_DRIVERS["raster"]
-    assert "tile_index" not in IMPLEMENTED_DRIVERS["discovery"]
+    assert "http_catalogue" not in IMPLEMENTED_DRIVERS["discovery"]
 
 
 # ── per-request size ceiling (data, not a magic number) ──────────────────────

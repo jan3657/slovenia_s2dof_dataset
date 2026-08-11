@@ -36,6 +36,9 @@ def get_driver(axis: str, name: str, **kw):
         if name == "geotiff":
             from data.aerial.drivers.raster.geotiff_file import GeoTiffFileRaster
             return GeoTiffFileRaster(**kw)
+        if name == "wcs_subset":
+            from data.aerial.drivers.raster.wcs_subset import WcsSubsetRaster
+            return WcsSubsetRaster(**kw)
         from data.aerial.drivers.raster.wmts_tile import WmtsTileRaster
         return WmtsTileRaster(**kw)
 
