@@ -2039,6 +2039,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "census-only run: `--national --no-cover-refine "
                              "--stop-after discovery` measures supply in "
                              "seconds and fetches nothing")
+    parser.add_argument("--lane", default=None, metavar="NAME",
+                        help="write this run's reports and candidate table "
+                             "under lanes/NAME/ instead of the output root, so "
+                             "concurrent lanes never share a written filename. "
+                             "Defaults to the --only-source value when that "
+                             "names exactly one source. pool.json and the crops "
+                             "tree stay shared and are safe: the pool is "
+                             "read-only during a lane, and crop filenames "
+                             "already carry the product")
     parser.add_argument("--private-research", action="store_true",
                         help="build a PRIVATE corpus: gate discovery and fetch "
                              "on ('train_research',) only, and stamp "
@@ -2165,6 +2174,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     # never describe different runs.
     from data.aerial.corpus.package import build_stamp
     from data.aerial.gate import uses_for_profile
+    # A lane's name defaults to the single source it owns, so the common case
+    # needs no second flag and cannot disagree with itself.
+    lane_name = args.lane
+    if lane_name is None and args.only_source and len(args.only_source) == 1:
+        lane_name = args.only_source[0]
+
     build_profile = "private_research" if args.private_research else "release"
     build_uses = uses_for_profile(build_profile)
     stamp = build_stamp(build_profile)
@@ -2200,7 +2215,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     # hand-placed boxes.
                     "discovery_mode": ("resumed" if args.resume_fetched
                                        else "national" if args.national else "aoi")}
-    report_path = out_root / "smoke_report.json"
+    # Lane-local, so two concurrent lanes never write one filename. Falls
+    # back to out_root when no lane is named, keeping the single-run layout.
+    from data.aerial.corpus.ingest import lane_state_root
+    state_root = lane_state_root(out_root, lane_name)
+    state_root.mkdir(parents=True, exist_ok=True)
+    if lane_name:
+        print(f"lane: {lane_name}  state -> {state_root}", flush=True)
+    report_path = state_root / "smoke_report.json"
 
     def flush():
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True,
@@ -2323,9 +2345,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_root=out_root, seed=args.seed,
         targets=targets, workers=args.workers,
         max_in_flight=args.max_in_flight,
+        state_root=state_root,
         driver_for=smoke_driver_factory(plans, registry, meter))
     report["timings"]["ingest_s"] = round(time.monotonic() - t_ing, 1)
-    report["ingest"] = json.loads((out_root / "ingest_report.json").read_text())
+    report["ingest"] = json.loads((state_root / "ingest_report.json").read_text())
     report["per_source_reads"] = meter.stats
     report["per_source_pool"] = _counter(
         f"{e.source_id}/{e.product_id}" for e in result.pool.entries)
@@ -2348,7 +2371,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # the only ones that describe the network at all.
         report["stopped_after"] = "fetch"
         flush()
-        (out_root / "smoke_report.fetch.json").write_text(
+        (state_root / "smoke_report.fetch.json").write_text(
             json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
         print(f"  stopped after fetch; resume with --resume-fetched --out "
               f"{args.out}", flush=True)

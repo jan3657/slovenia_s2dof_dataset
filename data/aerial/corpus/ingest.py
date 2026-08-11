@@ -39,6 +39,77 @@ from data.aerial.sources.schema import Registry
 CANDIDATES_FILENAME = "candidates.parquet"
 REPORT_FILENAME = "ingest_report.json"
 POOL_FILENAME = "pool.json"
+
+# Lanes: one fetch job per source, running at the same time as the others.
+#
+# Everything a lane WRITES while running lives under `lanes/<source>/`. The
+# first implementation left the reports at the root and copied them aside
+# afterwards, which is a race and not a fix - both lanes write
+# `ingest_report.json` in the same directory throughout, so the copy at the end
+# keeps whichever write landed last and the other lane's counts, failures and
+# build stamp are gone. Silently, and what survives looks complete.
+#
+# Three things stay shared, each safe for its own reason:
+#   * `pool.json`  - read-only during a lane run; only discovery writes it.
+#   * `crops/`     - crop filenames carry the product
+#                    (`<product>__<crs>__<tile>`), so two lanes cannot target
+#                    one path.
+#   * crop sidecars - one file per crop, written by the lane that fetched it.
+LANES_DIRNAME = "lanes"
+
+
+def lane_state_root(out_root: Path, lane: str | None) -> Path:
+    """Where a lane writes its own state. `None` keeps the single-run layout."""
+    return Path(out_root) if not lane else Path(out_root) / LANES_DIRNAME / lane
+
+
+def merge_lane_reports(out_root: Path) -> dict:
+    """One report over every finished lane. Deterministic, and run after.
+
+    Deterministic because lanes are read in sorted order and every aggregate is
+    summed in that order - a merge that depended on directory iteration order
+    would produce a different corpus record on a different filesystem.
+
+    Called only once all lanes have exited: it makes no attempt to read a
+    report that is still being written, and there is no partial-merge mode,
+    because a merge that silently skipped a running lane would under-report the
+    corpus and look complete doing it.
+    """
+    root = Path(out_root) / LANES_DIRNAME
+    lanes = sorted(p.name for p in root.glob("*") if (p / REPORT_FILENAME).exists()) \
+        if root.exists() else []
+    if not lanes:
+        raise ValueError(
+            f"no lane reports under {root}: refusing to write a merged report "
+            "over zero lanes, which would total zero crops and succeed - "
+            "indistinguishable from every lane having failed")
+
+    counts: Counter = Counter()
+    rejections: Counter = Counter()
+    per_lane: dict[str, dict] = {}
+    profiles: dict[str, str] = {}
+    for lane in lanes:
+        payload = json.loads((root / lane / REPORT_FILENAME).read_text())
+        per_lane[lane] = payload
+        counts.update(payload.get("counts", {}))
+        rejections.update(payload.get("fetch_rejections", {}))
+        stamp = payload.get("build") or {}
+        if stamp.get("build_profile"):
+            profiles[lane] = stamp["build_profile"]
+
+    distinct = sorted(set(profiles.values()))
+    if len(distinct) > 1:
+        raise ValueError(
+            f"lanes were built under different profiles {distinct} "
+            f"({profiles}); merging them would produce a corpus whose "
+            "provenance is two different gates. Rebuild the odd lanes rather "
+            "than merging across profiles.")
+
+    return {"lanes": lanes,
+            "counts": dict(sorted(counts.items())),
+            "fetch_rejections": dict(sorted(rejections.items())),
+            "build_profile": distinct[0] if distinct else None,
+            "per_lane": per_lane}
 # The fetch-only run's report, kept under a name NO later stage writes.
 # `REPORT_FILENAME` is written by every run, and the two halves of a split run
 # share an out_root by design - on this cluster the login and compute nodes
@@ -184,7 +255,8 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
                dedup_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES,
                pool: PoolResult | None = None,
-               stop_after_fetch: bool = False) -> IngestResult:
+               stop_after_fetch: bool = False,
+               state_root: Path | None = None) -> IngestResult:
     """One ingest run: pool -> fetch -> QC -> dedup -> Parquet.
 
     The run can be SPLIT AT THE FETCH BOUNDARY, so the network stage and the
@@ -235,6 +307,13 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
             seed=seed, caps=caps, boundaries=boundaries, uses=uses)
         write_pool(pool, out_root / POOL_FILENAME)
 
+    # Where this RUN's own records go. Defaults to out_root, so a single run is
+    # laid out exactly as before; a lane passes its own directory so two lanes
+    # never write one filename. Crops, sidecars and the pool stay at out_root
+    # regardless - they are shared on purpose.
+    state = Path(state_root) if state_root is not None else Path(out_root)
+    state.mkdir(parents=True, exist_ok=True)
+
     if driver_for is None:
         driver_for = registry_driver_factory(registry)
     report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
@@ -246,9 +325,9 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
         # machine runs it next.
         result = IngestResult(pool=pool, fetch=report, candidates=(),
                               qc_rejections={}, dedup=None, parquet_path=None,
-                              report_path=out_root / REPORT_FILENAME,
+                              report_path=state / REPORT_FILENAME,
                               stopped_after="fetch",
-                              fetch_report_path=out_root / FETCH_REPORT_FILENAME)
+                              fetch_report_path=state / FETCH_REPORT_FILENAME)
         # TWICE, deliberately: once where an operator looks for a run's report,
         # and once under a name the resuming run does not write. See
         # FETCH_REPORT_FILENAME - the second copy is the fetch's only surviving
@@ -274,11 +353,11 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
             workers=dedup_workers)
 
     qc_rejections = Counter(reason for c in candidates for reason in c.qc_reasons)
-    parquet_path = write_parquet(candidates, out_root / CANDIDATES_FILENAME)
+    parquet_path = write_parquet(candidates, state / CANDIDATES_FILENAME)
     result = IngestResult(pool=pool, fetch=report, candidates=candidates,
                           qc_rejections=dict(qc_rejections),
                           dedup=dedup_report,
                           parquet_path=parquet_path,
-                          report_path=out_root / REPORT_FILENAME)
+                          report_path=state / REPORT_FILENAME)
     write_ingest_report(result, result.report_path)
     return result

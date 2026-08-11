@@ -22,7 +22,37 @@ set -uo pipefail
 
 OUT="${1:?usage: fetch_lane.sh <out> <source_id> [workers]}"
 SOURCE="${2:?usage: fetch_lane.sh <out> <source_id> [workers]}"
-WORKERS="${3:-4}"
+
+# Worker count is PER SOURCE and measured, not a global constant, because the
+# two failure modes pull in opposite directions (both measured 2026-08-11 on
+# the expensive backlog tail, each run to completion):
+#
+#   workers=8 -> 86 crops written, all four hosts `consecutive_timeouts`
+#   workers=2 -> 97 crops written, two hosts `permits_exhausted`
+#
+# A group timeout RETIRES a host permit, so a host survives only `workers`
+# timeouts before it is dead. High counts overload the proxy and trip on
+# consecutive timeouts; low counts exhaust permits after two bad groups. There
+# is no single safe number, so each source carries its own, and 2 is the
+# starting point only for sources with no measurement yet.
+declare -A LANE_WORKERS=(
+    # Fast, cheap file routes: measured sub-second reads, so a small pool
+    # keeps up and leaves permit headroom.
+    [at_bev]=3
+    [de_niedersachsen]=3
+    [es_itacyl]=3
+    [si_dof]=2
+    # Expensive/rendered routes. Not worth tuning - see the backlog result
+    # above; these are not the path to 200k.
+    [ch_swisstopo]=2
+    [nz_linz]=2
+    [es_pnoa]=2
+    [nl_pdok]=2
+    [it_fvg]=2
+    [us_naip]=4
+)
+DEFAULT_WORKERS=2
+WORKERS="${3:-${LANE_WORKERS[$SOURCE]:-$DEFAULT_WORKERS}}"
 
 PROJECT_DIR="/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
 VENV="/ceph/grid/home/jd3099/venvs/satellite_upscaling"
@@ -55,17 +85,17 @@ echo "  started : $(date '+%F %T')" | tee -a "$LOG"
 python scripts/smoke_build.py \
     --resume-fetched --allow-incomplete \
     --stop-after fetch \
+    --private-research \
     --only-source "$SOURCE" \
+    --lane "$SOURCE" \
     --workers "$WORKERS_PER_HOST" \
     --out "$OUT" 2>&1 | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 
-# Keep this lane's report before the next lane overwrites the shared name.
-# Reports are written to fixed filenames in --out, so without this the last
-# lane to finish is the only one whose counts survive.
-for f in ingest_report.fetch.json smoke_report.fetch.json; do
-    [ -f "$OUT/$f" ] && cp -p "$OUT/$f" "$OUT/lane_$SOURCE.$f" 2>/dev/null
-done
+# No copy-aside step any more. Reports are written NATIVELY under
+# lanes/<source>/ from the first write, so there is nothing to rescue: the
+# previous copy-after-the-fact approach was a race, because both lanes wrote
+# the same filename throughout the run and only the last write survived.
 
 echo "  finished: $(date '+%F %T')  exit=$rc" | tee -a "$LOG"
 exit "$rc"
