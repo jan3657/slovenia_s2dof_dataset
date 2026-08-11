@@ -32,8 +32,28 @@ The values are one posture, deliberately shared:
   not against slow public endpoints.
 - 30 s to connect: a healthy endpoint answers a TCP/TLS handshake in well under
   a second, so a connect that has not landed in 30 s is not going to.
-- 3 retries, 2 s apart: enough to ride out a single dropped connection to a
+- 1 retry, 2 s later: enough to ride out a single dropped connection to a
   public bucket without turning a flaky endpoint into a rejected crop.
+
+  It was 3 until 2026-08-11, and that made the whole budget larger than the
+  one above it. `corpus.fetch.DEFAULT_GROUP_TIMEOUT_S` is 900 s, while
+  4 attempts x 300 s + 3 x 2 s is 1206 s - so a wedged read could NEVER give
+  up inside its own group. It always ran until the group's deadline, and
+  `one_group` retires the host permit on that path rather than releasing it;
+  `workers` of them retire a host's entire capacity. A live run showed +18
+  crops in one ten-minute window and +0 in the next two, with 56 threads
+  queued on permits that could not come back.
+
+  Which of the two deadlines fires first is not a tuning preference, it
+  changes the bookkeeping: GDAL first means the read fails, the permit is
+  RELEASED, and the breaker sees a host timeout it can act on. The group
+  first means the permit is retired and the fault is attributed to the group
+  instead of the host.
+
+  The margin is bought from retries rather than from the per-request ceiling
+  on purpose - see the point above, a tighter per-request value would start
+  rejecting slow-but-healthy reads, which is the failure this posture exists
+  to avoid. `test_timeout_budget_nesting` pins both halves.
 
 None of this makes a read cancellable. GDAL is free not to honour a timeout -
 the 2026-07-31 fetch wedge happened with `GDAL_HTTP_TIMEOUT=300` verified bound
@@ -49,7 +69,7 @@ from __future__ import annotations
 # delay between retries. Change them here or nowhere.
 GDAL_HTTP_TIMEOUT_S = 300
 GDAL_HTTP_CONNECTTIMEOUT_S = 30
-GDAL_HTTP_MAX_RETRY = 3
+GDAL_HTTP_MAX_RETRY = 1
 GDAL_HTTP_RETRY_DELAY_S = 2
 
 
