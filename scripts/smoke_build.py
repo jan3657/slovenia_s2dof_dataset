@@ -1485,7 +1485,7 @@ def national_discovery_report(result, plans: Sequence, *, targets,
 
 
 def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
-                       args, report: dict, out_root: Path):
+                       args, report: dict, out_root: Path, *, stamp=None):
     """The `--national` discovery stage: census, cap, redistribute, draw.
 
     Returns a `DiscoveryResult`, which IS a `PoolResult`, so `run_ingest(pool=)`
@@ -1524,7 +1524,10 @@ def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
     # cannot be told from an older report that did not have the field.
     report["discovery"]["cover_refine"] = refine_report.get("cover_refine")
     report["discovery"]["tile_resolve"] = resolve_report.get("tile_resolve")
-    write_pool(result, out_root / POOL_FILENAME)
+    # The profile rides with the pool: it records which gate these crops
+    # passed, and `check_resumed_pool_profile` refuses to re-enter it under
+    # another one.
+    write_pool(result, out_root / POOL_FILENAME, stamp=stamp)
     for block in result.blocks:
         print(f"  census {block.block:16s} " + " ".join(
             f"{unit}={block.counts.get(unit, 0)}"
@@ -2036,6 +2039,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "census-only run: `--national --no-cover-refine "
                              "--stop-after discovery` measures supply in "
                              "seconds and fetches nothing")
+    parser.add_argument("--private-research", action="store_true",
+                        help="build a PRIVATE corpus: gate discovery and fetch "
+                             "on ('train_research',) only, and stamp "
+                             "distributable=false into the pool, reports and "
+                             "manifests. Sources still need real archived, "
+                             "hashed evidence that train_research is granted - "
+                             "this narrows which rights are demanded, it does "
+                             "not grant any. A corpus built this way can never "
+                             "be published: every release path refuses on the "
+                             "stamp, and the remedy is a rebuild, not a "
+                             "licence review")
     parser.add_argument("--only-source", nargs="+", default=None, metavar="SOURCE_ID",
                         help="restrict this run to these source ids, so one "
                              "detached job can own one source. The pool and the "
@@ -2054,6 +2068,41 @@ def build_parser() -> argparse.ArgumentParser:
                              "hours. The report records that this was used")
     parser.set_defaults(cover_refine=True)
     return parser
+
+
+def check_resumed_pool_profile(pool_stamp, build_profile: str) -> None:
+    """Refuse to resume a pool that was discovered under a different profile.
+
+    A pool records which crops passed which gate. Resuming a
+    `private_research` pool as a `release` build would launder it: those crops
+    were selected through a gate that only ever asked about research use, and
+    packaging them for publication would mean nothing in their history ever
+    passed a redistribution check.
+
+    The downgrade is refused too. A release pool resumed privately is not
+    harmful, but it produces a corpus stamped undistributable from crops that
+    were in fact cleared - a false record, and this guard exists to keep the
+    record true, so it does not special-case the harmless direction.
+
+    An UNSTAMPED pool predates the stamp and cannot be shown to have passed a
+    redistribution gate. Absence of evidence is not permission, so it may be
+    resumed for private work and never carried into a release build.
+    """
+    if pool_stamp is None:
+        if build_profile == "release":
+            raise SystemExit(
+                "this pool is unstamped (no build stamp): it predates build "
+                "profiles and cannot be shown to have been discovered under "
+                "the release gate. Resume it with --private-research, or "
+                "rediscover the pool for a release build.")
+        return
+    found = pool_stamp.get("build_profile")
+    if found != build_profile:
+        raise SystemExit(
+            f"pool was discovered under the {found!r} profile but this run is "
+            f"{build_profile!r}. Refusing: a pool records which crops passed "
+            "which gate, and re-entering it under another profile would "
+            "misstate that. Rediscover the pool under the profile you want.")
 
 
 def filter_pool_by_source(entries, only_source):
@@ -2111,6 +2160,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     _egress_mode = egress.apply_process_env()
     print(f"egress: {_egress_mode} (node {socket.gethostname()})", flush=True)
 
+    # The rights this build asserts, chosen once and threaded everywhere, so
+    # the gate that selects products and the stamp that forbids publishing can
+    # never describe different runs.
+    from data.aerial.corpus.package import build_stamp
+    from data.aerial.gate import uses_for_profile
+    build_profile = "private_research" if args.private_research else "release"
+    build_uses = uses_for_profile(build_profile)
+    stamp = build_stamp(build_profile)
+    print(f"profile: {build_profile}  uses={list(build_uses)}  "
+          f"distributable={stamp['distributable']}", flush=True)
+
     from data.aerial.corpus.allocate import BLOCK_SHARES, allocate, quota_table
     from data.aerial.corpus.candidate import read_parquet
     from data.aerial.corpus.ccr import build_ccr
@@ -2121,7 +2181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     from data.aerial.corpus.season import season_shortfalls, season_table
     from data.aerial.corpus.splits import make_splits
-    from data.aerial.gate import DEFAULT_USES, usable_products
+    from data.aerial.gate import usable_products
     from data.aerial.probe.runner import ProbeStore
     from data.aerial.sources.loader import load_registry
     from data.aerial.sources.stores import LicenceStore
@@ -2148,12 +2208,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     registry = load_registry(REGISTRY_PATH)
     probe_store = ProbeStore(PROBES_PATH)
-    usable = usable_products(registry, probe_store, DEFAULT_USES)
-    report["gate"] = {"release_ready": sorted(f"{s.id}/{p.id}" for s, p in usable)}
-    print(f"gate: {len(usable)} release-ready products", flush=True)
+    # Gated on THIS build's profile, not on DEFAULT_USES. Under
+    # `--private-research` that is ("train_research",) - the rights a corpus
+    # which is never distributed actually exercises. DEFAULT_USES remains the
+    # default and the release path is unchanged.
+    usable = usable_products(registry, probe_store, build_uses)
+    report["gate"] = {"uses": list(build_uses),
+                      "usable": sorted(f"{s.id}/{p.id}" for s, p in usable)}
+    # Kept under its historical key so existing readers of the report do not
+    # silently see an empty list; it means "passed THIS build's gate".
+    report["gate"]["release_ready"] = report["gate"]["usable"]
+    report["build"] = dict(stamp)
+    print(f"gate: {len(usable)} products pass the {build_profile} gate", flush=True)
 
     plans = build_plans()
     planned = {p.key for p in plans}
+    report["build"] = dict(stamp)
     missing = set(report["gate"]["release_ready"]) - planned
     if missing:
         raise SystemExit(f"no AOI plan for release-ready product(s) {sorted(missing)}; "
@@ -2173,6 +2243,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit(f"--resume-fetched found no pool at {pool_path}; it "
                              f"resumes a `--stop-after fetch` run over the same "
                              f"--out, which is what writes that file")
+        # Before anything reads the entries: a pool discovered under another
+        # profile must not be re-entered under this one.
+        from data.aerial.corpus.plan_pool import read_pool_stamp
+        check_resumed_pool_profile(read_pool_stamp(pool_path), build_profile)
         pool = read_pool(pool_path)
         if args.only_source:
             kept = filter_pool_by_source(pool.entries, args.only_source)
@@ -2225,7 +2299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             # `tiles_by_product` stays None, which is what keeps the two paths
             # from ever being half-mixed: run_ingest consults exactly one.
             pool = national_discovery(plans, registry, probe_store, args,
-                                      report, out_root)
+                                      report, out_root, stamp=stamp)
         else:
             report["discovery"] = {}
             tiles_by_product = discover(plans, report["discovery"])

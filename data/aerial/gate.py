@@ -25,6 +25,49 @@ from data.aerial.sources.schema import (
 
 DEFAULT_USES = ("train_research", "redistribute_pixels_crops")
 
+# A corpus that is private and never distributed exercises only the first of
+# those. Asking for the second anyway is not caution, it is a false statement
+# about what the corpus does - and because `usable_products` builds the FETCH
+# pool, it blocks every source whose instrument grants research use while its
+# redistribution terms are still unestablished.
+#
+# This is a second named profile, NOT a change to DEFAULT_USES and NOT a
+# loosening of the gate. `train_research` still has to be granted by a real,
+# archived, hashed instrument per source; the profile narrows WHICH rights are
+# demanded and never substitutes for evidence that the remaining one was given.
+PRIVATE_RESEARCH_USES = ("train_research",)
+
+USE_PROFILES: dict[str, tuple[str, ...]] = {
+    "release": DEFAULT_USES,
+    "private_research": PRIVATE_RESEARCH_USES,
+}
+
+
+def uses_for_profile(profile: str) -> tuple[str, ...]:
+    """The rights a named profile asserts. Unknown names raise.
+
+    Every profile is a strict subset of `DEFAULT_USES` and none is empty -
+    both pinned by `test_use_profiles`. A profile that could ADD a right would
+    be a way to grant one, and an empty profile would be the "asking for no
+    rights" bypass `legal_gate` already refuses.
+    """
+    if profile not in USE_PROFILES:
+        raise KeyError(
+            f"unknown use profile {profile!r}; known: {sorted(USE_PROFILES)}")
+    return USE_PROFILES[profile]
+
+
+def profile_is_distributable(profile: str) -> bool:
+    """May a corpus built under this profile ever be published?
+
+    DERIVED from the rights the profile demands rather than declared next to
+    them, so a future profile cannot claim distributability while never asking
+    for a redistribution right. This is the single source of the
+    `distributable` flag that gets stamped into pools, reports and manifests,
+    and that every release path fails closed on.
+    """
+    return any(u.startswith("redistribute_") for u in uses_for_profile(profile))
+
 # Never upsample into the corpus (parent §4). A route may deliver pixels
 # finer than the admission floor only when the product's own native
 # resolution is itself already finer than the floor - see _upsample_reason.

@@ -656,17 +656,38 @@ def _pool_from_json(payload: Mapping) -> PoolResult:
         shortfalls=dict(payload["shortfalls"]))
 
 
-def write_pool(result: PoolResult, path: Path) -> Path:
+def write_pool(result: PoolResult, path: Path, *, stamp: Mapping | None = None) -> Path:
     """Persist a built pool. Atomic, like every other artefact this pipeline
     writes: a run killed mid-write must leave the previous pool intact rather
-    than a truncated one that the resuming machine would fail to parse."""
+    than a truncated one that the resuming machine would fail to parse.
+
+    `stamp` records the build profile the pool was DISCOVERED under. It rides
+    with the pool because a pool is the record of which crops passed which
+    gate: resuming a privately-gated pool as a release build would package
+    crops that never passed a redistribution gate at any point.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    payload = _pool_to_json(result)
+    if stamp is not None:
+        payload["build"] = dict(stamp)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(_pool_to_json(result), sort_keys=True,
+    tmp.write_text(json.dumps(payload, sort_keys=True,
                               separators=(",", ":")) + "\n")
     tmp.replace(path)
     return path
+
+
+def read_pool_stamp(path: Path) -> dict | None:
+    """The build stamp a pool was written with, or None if it predates them.
+
+    Deliberately separate from `read_pool`: the stamp is about the RUN that
+    produced the pool, not about its contents, and keeping it off `PoolResult`
+    means nothing that constructs a pool in a test has to know about it.
+    """
+    payload = json.loads(Path(path).read_text())
+    got = payload.get("build")
+    return dict(got) if got else None
 
 
 def read_pool(path: Path) -> PoolResult:

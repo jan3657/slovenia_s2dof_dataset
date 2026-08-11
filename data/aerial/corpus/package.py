@@ -49,6 +49,73 @@ class PackagingRefused(RuntimeError):
     """Packaging found a reason the corpus may not be written as a release."""
 
 
+def build_stamp(profile: str) -> dict:
+    """What a build records about the rights it was built under.
+
+    Written into the pool, the ingest and smoke reports, every manifest and the
+    dataset card. It is a fact about what was BUILT, which is why it is
+    recorded at build time and checked - unchanged - at release time.
+    """
+    from data.aerial.gate import profile_is_distributable, uses_for_profile
+    return {"build_profile": profile,
+            "distributable": profile_is_distributable(profile),
+            "intended_uses": list(uses_for_profile(profile))}
+
+
+def verify_distributable(stamp: Mapping) -> None:
+    """Refuse to publish anything not built under a distributable profile.
+
+    Checked BEFORE any licence, and that order is the design. A later licence
+    review could establish redistribution rights for every source in the
+    corpus and the answer must still be no: the crops were fetched through a
+    gate that only ever asked about research use, and rights obtained
+    afterwards do not retroactively license a fetch that never claimed them.
+    The remedy is a rebuild under the release profile, not a licence upgrade -
+    so the message says so, because otherwise the natural next move is to go
+    get the rights and try again, which is precisely the unsound path.
+
+    An absent stamp is refused rather than assumed benign, the same rule
+    `legal_gate` applies to rights: absence of evidence is not permission.
+    """
+    from data.aerial.gate import USE_PROFILES, profile_is_distributable
+
+    if not stamp or "build_profile" not in stamp:
+        raise PackagingRefused(
+            "no build stamp: this corpus predates the build-profile record, so "
+            "it cannot be shown to have been built under the release gate. "
+            "Rebuild under the release profile before publishing anything.")
+
+    profile = stamp["build_profile"]
+    if profile not in USE_PROFILES:
+        raise PackagingRefused(
+            f"unknown build profile {profile!r}; known: {sorted(USE_PROFILES)}")
+
+    declared = bool(stamp.get("distributable"))
+    actual = profile_is_distributable(profile)
+    if declared != actual:
+        raise PackagingRefused(
+            f"build stamp and profile disagree: distributable={declared} but "
+            f"profile {profile!r} is distributable={actual}. A corrupt or "
+            "hand-edited stamp is not resolved in favour of the permissive "
+            "reading.")
+
+    uses = tuple(stamp.get("intended_uses") or ())
+    if actual and not any(u.startswith("redistribute_") for u in uses):
+        raise PackagingRefused(
+            f"stamp claims distributable but its intended_uses {list(uses)} "
+            "contain no redistribution right; a manifest cannot assert a "
+            "distributability its own recorded uses do not support")
+
+    if not actual:
+        raise PackagingRefused(
+            f"corpus was built under the {profile!r} profile "
+            f"(intended_uses={list(uses)}, distributable=false) and may not be "
+            "published, released, redistributed or frozen for release. The "
+            "crops were fetched through a gate that asked only about research "
+            "use, so establishing redistribution rights now does NOT make this "
+            "build publishable - REBUILD under the release profile instead.")
+
+
 @dataclass(frozen=True)
 class ShardRecord:
     name: str
