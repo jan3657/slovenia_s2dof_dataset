@@ -408,6 +408,35 @@ licences:
       redistribute_model_outputs: {decision: unknown}
       redistribute_weights:       {decision: unknown}
 
+  at_bev_ccby40:
+    id: at_bev_ccby40
+    instrument: Creative Commons Namensnennung 4.0 International (CC BY 4.0)
+    spdx: CC-BY-4.0
+    cc_compatible_claim: null
+    snapshot_id: at_bev_ccby40@2026-08-11
+    source_url: "https://data.bev.gv.at/geonetwork/srv/api/records/3028ccf4-ff64-42ed-98f5-fea1b32da62a"
+    text_sha256: "937678e74924a6c10e885886f056ea6607d4d497ea4b947e29df67eb2ae4727c"
+    attribution:
+      required: true
+      string: "Datenquelle: BEV - Bundesamt fuer Eich- und Vermessungswesen (CC BY 4.0)"
+      condition: >
+        CC BY 4.0 s3.a requires the creator to be identified when the material
+        is Shared. BEV's own ISO record names the licence but supplies no
+        prescribed attribution string, so the creator is named from the
+        record's own organisation name (ev_at_bev_ccby_01).
+    # DELIBERATELY NOT declared as allow: this build is private and never
+    # distributed, so redistribution was never reviewed. Absent means unknown,
+    # and unknown blocks - which is what keeps a release build from silently
+    # picking this source up. Establish it explicitly before any release.
+    rights:
+      train_research:             {decision: allow, evidence: [ev_at_bev_ccby_01, ev_cc_by_40_instrument_01], reviewed_on: "2026-08-11"}
+      train_commercial:           {decision: unknown}
+      redistribute_pixels_source: {decision: unknown}
+      redistribute_pixels_crops:  {decision: unknown}
+      redistribute_examples:      {decision: unknown}
+      redistribute_model_outputs: {decision: unknown}
+      redistribute_weights:       {decision: unknown}
+
 sources:
   - id: us_naip
     name: USDA National Agriculture Imagery Program
@@ -1077,6 +1106,63 @@ sources:
               evidence: [ev_nz_linz_ccby_01, ev_nz_licensor_01, ev_linz_webp_01]
             # Measured, not assumed: LINZ builds overviews with lossy WEBP.
             raster: {driver: cog, overview_fidelity: lossy}
+
+  - id: at_bev
+    name: BEV - Bundesamt fuer Eich- und Vermessungswesen - Digitales Orthophoto Farbe (DOP RGB)
+    block: eu_rest
+    countries: [AT]
+    notes: >
+      National 20 cm DOP published as BigTIFF COGs on a regular EPSG:3035 grid
+      with 50 km tiles, no index of any kind - no STAC, no WFS, no listable
+      prefix - so discovery is the `tile_index` driver computing the filename
+      from the grid. Measured 2026-08-11 from nsc-vfp004 through the site
+      proxy: 250000x250000 px, 3 bands, 0.2 m, EPSG:3035, first window read in
+      0.5 s. Note the magic bytes are `II+\0` (BigTIFF), not `II*\0`.
+      The 20220128 in the path and filename is a SERIES date shared across
+      tiles, not a per-tile acquisition date - verified by resolving four
+      neighbouring grid cells under the same prefix. Cells outside the
+      Austrian extent 404, which is coverage, not a broken template.
+    products:
+      - id: dop_rgb
+        geometry: ortho
+        native_gsd_m: {min: 0.2, max: 0.2}
+        bands: [R, G, B]
+        bit_depth: 8
+        compression: {codec: deflate, lossy: false}
+        licence: at_bev_ccby40@2026-08-11
+        acquisition:
+          # PRODUCT level, not asset: the 20220128 in the path is one series
+          # date shared by every tile, verified by resolving four neighbouring
+          # grid cells under the same prefix. Calling it asset-level would
+          # assert a per-tile flight date this route cannot supply.
+          level: product
+          precision: year
+          provenance: filename_series_date
+        training_suitability:
+          rating: good
+          reasons:
+            - "no credential, CC-BY-4.0 named in the publisher's own ISO record"
+            - "0.2 m native into a 1.0 m target grid, and 0.44 s/crop measured by the sibling survey - the cheapest source on the shortlist"
+            - "acquisition is a SERIES date, not per-asset, so this product cannot fill season-quota cells"
+        access_routes:
+          - id: grid_cog
+            rendered: false
+            verification: verified_2026-08-11
+            delivered_gsd_m: 0.2
+            preference: 1
+            discovery:
+              driver: tile_index
+              endpoint: "https://data.bev.gv.at/download/DOP/20220128"
+              grid: {crs: "EPSG:3035", origin_e: 0, origin_n: 0, tile_w_m: 50000, tile_h_m: 50000}
+              template: "DOP_CRS3035RES50000mN{n}E{e}_20220128.tif"
+            transport:
+              driver: https
+              auth: none
+              host_pin: "data.bev.gv.at"
+              evidence: [ev_at_bev_ccby_01]
+            # Not measured yet, so not claimed. `unknown` keeps full-resolution
+            # reads, which is the safe default for an SR target.
+            raster: {driver: cog, overview_fidelity: unknown}
 
 stratification_sources:
   - id: esa_worldcover

@@ -40,6 +40,10 @@ def test_first_source_set_is_exactly_as_planned(registry):
     that grew by accident - is unchanged."""
     assert {s.id for s in registry.sources} == {
         "at_basemap",
+        # 2026-08-11, multi-source expansion: BEV's national 20 cm DOP, the
+        # cheapest route on the sibling survey's shortlist (0.44 s/crop).
+        # Added deliberately, so this set is re-pointed rather than relaxed.
+        "at_bev",
         "ch_swisstopo",
         "de_niedersachsen",
         "es_pnoa",

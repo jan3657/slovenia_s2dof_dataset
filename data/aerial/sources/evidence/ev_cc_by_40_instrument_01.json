@@ -1,0 +1,10 @@
+{
+  "evidence_id": "ev_cc_by_40_instrument_01",
+  "url": "https://creativecommons.org/licenses/by/4.0/legalcode.en",
+  "quote": "the Licensor hereby grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material to: reproduce and Share the Licensed Material, in whole or in part; and produce, reproduce, and Share Adapted Material.",
+  "attribution_quote": "If You Share the Licensed Material (including in modified form), You must: retain the following if it is supplied by the Licensor with the Licensed Material: identification of the creator(s) of the Licensed Material",
+  "retrieved_on": "2026-08-11",
+  "sha256": "6d55b998ed5c54f43426d059a8c549ed58a3321e5463e6a6af1c6b56ab78c333",
+  "archived_path": "data/aerial/sources/licences/cc_by_40_legalcode@2026-08-11.txt",
+  "note": "The instrument itself - the CC BY 4.0 legal code, not the human-readable deed. Fetched here rather than copied from the sibling survey on trust. Establishes WHAT CC-BY-4.0 grants; it says nothing about which datasets carry it, which is why every source referencing this must also cite its own publisher-side statement. Attribution (§3.a) is the condition on every grant, so a right derived from this instrument is `conditional`, never `allow`."
+}
