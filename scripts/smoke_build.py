@@ -79,7 +79,7 @@ import sys
 import threading
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -2036,6 +2036,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "census-only run: `--national --no-cover-refine "
                              "--stop-after discovery` measures supply in "
                              "seconds and fetches nothing")
+    parser.add_argument("--only-source", nargs="+", default=None, metavar="SOURCE_ID",
+                        help="restrict this run to these source ids, so one "
+                             "detached job can own one source. The pool and the "
+                             "crops tree stay shared; crop filenames already "
+                             "carry the product, so lanes cannot collide. A "
+                             "source absent from the pool is an error, not an "
+                             "empty run")
     parser.add_argument("--allow-stale-index", action="store_true",
                         help="--national only: answer from a cached item index "
                              "(scripts/fetch_item_indexes.py) even when it is "
@@ -2047,6 +2054,40 @@ def build_parser() -> argparse.ArgumentParser:
                              "hours. The report records that this was used")
     parser.set_defaults(cover_refine=True)
     return parser
+
+
+def filter_pool_by_source(entries, only_source):
+    """Scope a pool to the sources one lane owns. `None`/empty means all.
+
+    The multi-source push runs one detached job per source, so each lane draws
+    the same shared pool and takes only its own entries. Crop filenames are
+    already `<product>__<crs>__<tile>`, so lanes writing into one `crops/`
+    tree cannot collide - which is why the pool can stay shared and no
+    100 GB merge is needed.
+
+    Filtering on `source_id` rather than on host is deliberate: one host can
+    serve several sources (OpenAerialMap serves MA, MX and GH from a single
+    bucket) and a source can change hosts between runs. The source is the unit
+    a lane owns.
+
+    A requested source that the pool does not contain is a hard error, not an
+    empty result. An empty lane writes no crops, reports no rejections and
+    exits 0 - indistinguishable from a lane that finished its work - so a
+    typo'd id would read as success and the lane would never be missed.
+    """
+    if not only_source:
+        return entries
+    wanted = list(dict.fromkeys(only_source))
+    present = {e.source_id for e in entries}
+    unknown = [s for s in wanted if s not in present]
+    if unknown:
+        raise SystemExit(
+            f"--only-source named {unknown}, which the pool does not contain; "
+            f"it holds {sorted(present)}. Refusing to run an empty lane: it "
+            "would write nothing, reject nothing and exit 0, which looks "
+            "exactly like a lane that finished.")
+    keep = set(wanted)
+    return [e for e in entries if e.source_id in keep]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2133,6 +2174,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                              f"resumes a `--stop-after fetch` run over the same "
                              f"--out, which is what writes that file")
         pool = read_pool(pool_path)
+        if args.only_source:
+            kept = filter_pool_by_source(pool.entries, args.only_source)
+            print(f"lane: {' '.join(args.only_source)} -> {len(kept)} of "
+                  f"{len(pool.entries)} pool entries", flush=True)
+            # PoolResult.entries is a tuple; keep it one so nothing downstream
+            # starts depending on a list it was never given.
+            pool = replace(pool, entries=tuple(kept))
+            report["lane"] = {"only_source": list(args.only_source),
+                              "entries": len(kept)}
         # Refuse an incomplete fetch, rather than warning about one. Measured on
         # this cluster with every proxy variable cleared, against a real NAIP
         # blob URL and classified by `fetch.is_resolve_timeout` itself, a crop
