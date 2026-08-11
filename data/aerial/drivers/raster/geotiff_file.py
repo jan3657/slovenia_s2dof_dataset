@@ -29,6 +29,7 @@ Two consequences the COG path does not have:
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 
 import certifi
@@ -59,6 +60,47 @@ def build_post_body(tile: SourceTile, post_body_keys: dict[str, str]) -> dict:
         value = getattr(tile, attr)
         body[json_key] = list(value) if isinstance(value, tuple) else value
     return body
+
+
+# Float noise in a real transform is normal - BEV's 0.2 m reads back as
+# 0.20000000000000745 - so the guard compares in relative terms. 1% is far
+# tighter than any interpolation factor this trap produces (the smallest is
+# 2x) and far looser than any transform's rounding.
+_GSD_RTOL = 0.01
+
+
+def _check_delivered_gsd(res, declared_gsd_m: float, tile) -> None:
+    """Refuse a response whose pixel size is not what the route declared.
+
+    This is the guard for the fixed-output trap. Slovenia's download-dof
+    endpoint always returns 4500x6000 pixels WHATEVER bbox is sent, so the
+    caller sets the GSD by choosing the box: 2250x3000 m gives native 0.5 m,
+    1125x1500 m gives 0.25 m that is pure interpolation (verified by the
+    sibling survey against the real product - mean |difference| 0.000).
+
+    The pipeline is correct by construction today, because discovery walks the
+    TTN5 sheet grid and TTN5 sheets are exactly 2250x3000 m. Nothing asserted
+    it, which is the dangerous kind of correct: a grid change or a second
+    source reusing this driver would start producing interpolated HR targets
+    with no error raised anywhere.
+
+    An interpolated HR target is worse than a lost crop. A lost crop costs one
+    sample; an interpolated one teaches the super-resolution model to
+    reproduce an interpolator - the exact thing it exists to beat.
+    """
+    x_res, y_res = abs(res[0]), abs(res[1])
+    if not math.isclose(x_res, y_res, rel_tol=_GSD_RTOL):
+        raise ValueError(
+            f"{tile.source_id}/{tile.product_id} tile {tile.tile_id}: response has "
+            f"non-square pixels {x_res:g} x {y_res:g} m. On a fixed-output endpoint "
+            "that means the requested box did not match the server's fixed pixel "
+            "grid; non-square pixels are never ingested")
+    if not math.isclose(x_res, declared_gsd_m, rel_tol=_GSD_RTOL):
+        raise ValueError(
+            f"{tile.source_id}/{tile.product_id} tile {tile.tile_id}: delivered GSD "
+            f"{x_res:g} m is not the {declared_gsd_m:g} m this route declares. On a "
+            "fixed-output endpoint a finer number is not more detail, it is "
+            "interpolation - refusing it rather than training on an interpolator")
 
 
 class GeoTiffFileRaster:
@@ -120,6 +162,7 @@ class GeoTiffFileRaster:
         blob = self._fetch(req.tile, transport)
         digest = self.last_fetch["sha256"]
         with MemoryFile(blob) as mem, mem.open() as src:
+            _check_delivered_gsd(src.res, req.delivered_gsd_m, req.tile)
             window = from_bounds(*req.bbox_native, transform=src.transform)
             arr = src.read(window=window, boundless=True, fill_value=0)
             pixels = np.transpose(arr, (1, 2, 0))
