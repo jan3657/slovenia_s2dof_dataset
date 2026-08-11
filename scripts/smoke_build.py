@@ -2465,8 +2465,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                   season_shortfalls=season_shortfalls(labelled, seasons),
                   registry=registry, probe_store=probe_store,
                   licence_store=LicenceStore(LICENCES_PATH),
-                  out_dir=out_root / "release", crops_root=out_root,
+                  # Named for what it is. `package()` refuses to write a
+                  # non-distributable build into a directory called "release",
+                  # so this is not merely cosmetic - the two agree or the
+                  # build stops.
+                  out_dir=out_root / ("release" if stamp["distributable"]
+                                      else "private"),
+                  crops_root=out_root,
                   scene_model_id=scene[shipped[0].crop_id].model_id,
+                  # THIS build's rights, not DEFAULT_USES. Without it a
+                  # private build could not package at all: its redistribution
+                  # rights are `unknown`, so verify_release_ready refused.
+                  uses=build_uses,
                   shard_size=max(1, args.limit // 2))
     report["timings"]["package_s"] = round(time.monotonic() - t_pkg, 1)
     report["package"] = {"rows": pkg.rows, "shards": len(pkg.shards),

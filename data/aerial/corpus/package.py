@@ -49,6 +49,33 @@ class PackagingRefused(RuntimeError):
     """Packaging found a reason the corpus may not be written as a release."""
 
 
+# Directory names that assert publication. A non-distributable build written
+# into one of these is refused, because the name outlives everyone's memory of
+# how the directory was produced.
+_RELEASE_DIR_NAMES = frozenset({"release", "releases", "public", "published",
+                                "dist", "distribution"})
+
+
+def profile_for_uses(uses: Sequence[str]) -> str:
+    """Which declared profile asserts exactly these rights.
+
+    Derived rather than passed alongside `uses`, so the stamp written into a
+    package cannot describe a different run from the gate that produced it -
+    the two would drift the moment someone added a caller. A `uses` tuple
+    matching no profile is refused: a package that cannot state what it was
+    built for must not be written at all.
+    """
+    from data.aerial.gate import USE_PROFILES
+    want = tuple(uses)
+    for name, declared in USE_PROFILES.items():
+        if tuple(declared) == want:
+            return name
+    raise PackagingRefused(
+        f"uses {list(want)} match no declared build profile "
+        f"({sorted(USE_PROFILES)}); refusing to package work whose intended "
+        "rights cannot be named")
+
+
 def build_stamp(profile: str) -> dict:
     """What a build records about the rights it was built under.
 
@@ -634,9 +661,28 @@ def _obligation_lines(obligations: Sequence[Mapping]) -> str:
     return "\n".join(lines) or "* none recorded"
 
 
+def _distribution_banner(stamp) -> str:
+    """The first thing the card says, when the corpus may not be published.
+
+    At the top rather than in a limitations section: someone skimming a card
+    to decide whether they may share a dataset reads the first screen, and a
+    caveat below the fold is a caveat that does not work.
+    """
+    if stamp is None or stamp.get("distributable"):
+        return ""
+    return (
+        f"> **PRIVATE - not distributable.** This corpus was built under the "
+        f"`{stamp['build_profile']}` profile, asserting only "
+        f"{stamp['intended_uses']}. It is **not distributable**: it must not "
+        f"be published, redistributed, or released, and the crops in it were "
+        f"fetched through a gate that never asked for redistribution rights. "
+        f"Obtaining those rights later does not make THIS build publishable - "
+        f"it would have to be rebuilt under the release profile.\n\n")
+
+
 def dataset_card(*, rows, alloc, split_result, shortfalls, licences,
                  shards, scene_model_id, pilot_name="pilot-50k",
-                 registry=None) -> str:
+                 registry=None, stamp=None) -> str:
     stats = distribution_stats(rows)
     attributions = []
     for entry in licences["corpus_licences"]:
@@ -660,7 +706,7 @@ def dataset_card(*, rows, alloc, split_result, shortfalls, licences,
         for item in shortfalls["items"]) or "* none"
     worldcover_versions = sorted({r["worldcover_version"] for r in rows})
     min_distance = split_result.min_inter_split_distance_m
-    return CARD_TEMPLATE.format(
+    return _distribution_banner(stamp) + CARD_TEMPLATE.format(
         pilot_name=pilot_name, total=len(rows), crop_px="1024x1024",
         gsd=CANONICAL_GSD_M, shards=len(shards), shard_size=SHARD_SIZE,
         block_counts=json.dumps(stats["block"], sort_keys=True),
@@ -699,10 +745,25 @@ def package(candidates: Sequence, *, cover, scene, seasons, splits, ccr,
             scene_model_id: str, uses: Sequence[str] = DEFAULT_USES,
             shard_size: int = SHARD_SIZE) -> PackageResult:
     out_dir = Path(out_dir)
+    # Derived from `uses` BEFORE anything is written, so a build whose rights
+    # cannot be named produces no directory at all.
+    stamp = build_stamp(profile_for_uses(uses))
+
+    # A directory called "release" is how a private corpus gets mistaken for a
+    # published one months later, by someone who never saw this code. Refused
+    # structurally rather than left to whoever wires the call.
+    if not stamp["distributable"] and out_dir.name.lower() in _RELEASE_DIR_NAMES:
+        raise PackagingRefused(
+            f"refusing to write a {stamp['build_profile']!r} build into a "
+            f"directory named {out_dir.name!r}: this package is not "
+            "distributable and must not be named or described as a release. "
+            "Use a neutral directory name such as 'private'.")
+
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = build_rows(candidates, cover=cover, scene=scene, seasons=seasons,
                       splits=splits, ccr=ccr)
     gate = verify_release_ready(registry, probe_store, rows, uses=uses)
+    gate["build"] = dict(stamp)
 
     shards = write_shards(rows, out_dir / "shards", crops_root=crops_root,
                           shard_size=shard_size)
@@ -724,6 +785,10 @@ def package(candidates: Sequence, *, cover, scene, seasons, splits, ccr,
         "distribution.json": distribution_stats(rows),
         "splits.json": split_manifest(split_result),
         "shortfalls.json": shortfalls,
+        # Its own manifest, not only a field inside gate.json: a reader
+        # looking at an unfamiliar directory should be able to answer "may
+        # this be published?" from one file.
+        "build.json": dict(stamp),
         "shards.json": {"shard_size": shard_size,
                         "shards": [{"name": s.name, "sha256": s.sha256,
                                     "bytes": s.bytes, "crops": len(s.crop_ids)}
@@ -735,7 +800,7 @@ def package(candidates: Sequence, *, cover, scene, seasons, splits, ccr,
     (out_dir / "DATASET_CARD.md").write_text(dataset_card(
         rows=rows, alloc=alloc, split_result=split_result,
         shortfalls=shortfalls, licences=licences, shards=shards,
-        scene_model_id=scene_model_id, registry=registry))
+        scene_model_id=scene_model_id, registry=registry, stamp=stamp))
 
     files = tuple(sorted(list(documents) + ["metadata.parquet", "DATASET_CARD.md"]))
     return PackageResult(out_dir=out_dir, rows=len(rows), shards=shards,
