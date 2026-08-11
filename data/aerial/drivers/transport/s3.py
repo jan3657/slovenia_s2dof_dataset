@@ -20,6 +20,7 @@ import boto3
 from botocore import UNSIGNED
 from botocore.config import Config
 
+from data.aerial.drivers.transport import egress
 from data.aerial.drivers.transport.gdal_net import gdal_network_env
 from data.aerial.sources.schema import AUTH_MODES
 
@@ -36,7 +37,8 @@ class UnsupportedAuthModeError(ValueError):
 class S3Transport:
     name = "s3"
 
-    def __init__(self, auth: str = "none", region: str = "us-west-2") -> None:
+    def __init__(self, auth: str = "none", region: str = "us-west-2",
+                 egress_mode: str | None = None) -> None:
         if auth not in AUTH_MODES:
             raise ValueError(f"auth must be one of {AUTH_MODES}, got {auth!r}")
         if auth not in _SUPPORTED_AUTH_MODES:
@@ -45,12 +47,21 @@ class S3Transport:
                 f"S3Transport in Phase 0 (supported: {_SUPPORTED_AUTH_MODES})")
         self.auth = auth
         self.region = region
+        # AWS is not exempt: measured 2026-08-11 from vfp004, noaa-eri-pds,
+        # nz-imagery and phil-lidar-taal all fail direct and all pass through
+        # the proxy. See `transport/egress.py`.
+        self.egress_mode = egress_mode or egress.mode_for_node()
+
+    def _boto_config(self, **kw) -> Config:
+        proxies = {k: v for k, v in egress.proxies_for_mode(self.egress_mode).items()
+                   if v is not None}
+        return Config(proxies=proxies, **kw)
 
     def _client(self):
         if self.auth == "none":
             return boto3.client("s3", region_name=self.region,
-                                config=Config(signature_version=UNSIGNED))
-        return boto3.client("s3", region_name=self.region)
+                                config=self._boto_config(signature_version=UNSIGNED))
+        return boto3.client("s3", region_name=self.region, config=self._boto_config())
 
     def gdal_env(self) -> dict[str, str]:
         """Auth and region for /vsis3, over the shared network timeouts.
@@ -59,7 +70,8 @@ class S3Transport:
         the same way - to no timeout at all - so it takes the same bounds; see
         `gdal_net`. No CA bundle: unlike the pinned HTTPS hosts of design §5.8,
         AWS endpoints verify against this environment's default store."""
-        env = {"AWS_REGION": self.region, **gdal_network_env()}
+        env = {"AWS_REGION": self.region, **gdal_network_env(),
+               **egress.gdal_egress_env(self.egress_mode)}
         if self.auth == "none":
             env["AWS_NO_SIGN_REQUEST"] = "YES"
         elif self.auth == "requester_pays":

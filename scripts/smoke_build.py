@@ -74,6 +74,7 @@ import json
 import math
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -2058,6 +2059,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--resume-fetched runs no discovery at all, so --national "
                      "would have no effect; the pool the fetch ran on is the "
                      "pool this run works")
+
+    # Settle egress BEFORE anything opens a socket, and from one place, so the
+    # `requests` stack and GDAL's libcurl cannot disagree. Measured 2026-08-11:
+    # on a compute node 14 of 17 source hosts have no direct route at all, and
+    # the 2026-08-10 run took `fetch_on_login_node.sh`'s login-node proxy purge
+    # onto vfp004 - every foreign host then timed out, tripped
+    # `consecutive_timeouts`, and 16,494 crops were shed as host_circuit_open.
+    from data.aerial.drivers.transport import egress
+    _egress_mode = egress.apply_process_env()
+    print(f"egress: {_egress_mode} (node {socket.gethostname()})", flush=True)
 
     from data.aerial.corpus.allocate import BLOCK_SHARES, allocate, quota_table
     from data.aerial.corpus.candidate import read_parquet

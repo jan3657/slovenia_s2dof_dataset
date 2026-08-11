@@ -120,9 +120,28 @@ fi
 #     certified this node as having "direct egress" for all eight.
 # So: reachability is a property of a (node, host) PAIR, and the only question
 # worth asking is how much of the remaining work this node can actually do.
-say "checking direct egress (no proxy)"
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
-export NO_PROXY='*' no_proxy='*'
+# Which egress this NODE has is not a constant. Login nodes reach the source
+# hosts directly and must not be proxied; compute nodes have no direct route to
+# 14 of the 17 source hosts (measured 2026-08-11 from vfp004) and must be. On
+# 2026-08-10 this script was run on vfp004 with the purge below unconditional,
+# so every foreign host timed out, tripped `consecutive_timeouts`, and the run
+# wrote 3,080 crops while shedding 16,494. The decision now comes from
+# `data/aerial/drivers/transport/egress.py`, which is also what the Python half
+# uses, so the two halves cannot disagree.
+EGRESS_MODE="$(python -c 'from data.aerial.drivers.transport import egress; print(egress.mode_for_node())')"
+say "egress mode: $EGRESS_MODE  (node $(hostname -s), override with AERIAL_EGRESS)"
+
+if [[ "$EGRESS_MODE" == "direct" ]]; then
+    unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
+    export NO_PROXY='*' no_proxy='*'
+else
+    export http_proxy=http://www-proxy.ijs.si:8080
+    export https_proxy="$http_proxy" HTTP_PROXY="$http_proxy" HTTPS_PROXY="$http_proxy"
+    export all_proxy="$http_proxy" ALL_PROXY="$http_proxy"
+    # Loopback only, NEVER '*': libcurl lets no_proxy override GDAL_HTTP_PROXY,
+    # so a wildcard here silently disables the proxy for every /vsicurl read.
+    export NO_PROXY='127.0.0.1,localhost,::1' no_proxy="$NO_PROXY"
+fi
 
 # Trust curl's EXIT CODE, not the status line. A failed request still prints a
 # %{http_code}, and on a retry it prints one PER ATTEMPT - "000000" - which an
@@ -170,12 +189,16 @@ blocked=$(sed -n 's/.*BLOCKED=\([0-9]*\)$/\1/p' <<<"$probe_report")
 if [[ -z "$reachable" || "$reachable" -eq 0 ]]; then
     cat >&2 <<EOF
 
-  FAILED: no source host with outstanding work answered with the proxy unset.
+  FAILED: no source host with outstanding work answered over "$EGRESS_MODE" egress.
 
-This node does not have direct egress, so running here buys nothing. Either use
-a node that does, or run the fetch on a compute node and accept the proxy's
-limits. Do NOT re-export the proxy variables into this script - the whole point
-is that this half runs without them.
+Running here buys nothing in this mode. Check the other one before concluding
+the node is unusable - the two are genuinely different networks:
+
+    AERIAL_EGRESS=proxy  bash scripts/fetch_on_login_node.sh $OUT $WORKERS
+    AERIAL_EGRESS=direct bash scripts/fetch_on_login_node.sh $OUT $WORKERS
+
+Measured 2026-08-11 from nsc-vfp004: direct reaches 3 of 17 source hosts, the
+proxy reaches 17 of 17. On the login nodes it is the other way round.
 EOF
     exit 1
 fi
