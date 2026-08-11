@@ -54,6 +54,9 @@ def get_driver(axis: str, name: str, **kw):
     if name == "s3_prefix_listing":
         from data.aerial.drivers.discovery.s3_prefix import S3PrefixDiscovery
         return S3PrefixDiscovery(**kw)
+    if name == "tile_index":
+        from data.aerial.drivers.discovery.tile_index import TileIndexDiscovery
+        return TileIndexDiscovery(**kw)
     from data.aerial.drivers.discovery.ogc_caps import OgcCapsDiscovery
     return OgcCapsDiscovery(kind=name, **kw)
 
