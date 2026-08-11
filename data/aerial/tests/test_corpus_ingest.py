@@ -361,7 +361,13 @@ def test_a_resumed_run_operates_on_the_persisted_pool_byte_for_byte(tmp_path):
 
     assert resumed.pool.entries == fetched.pool.entries
     round_tripped = tmp_path / "round_tripped.json"
-    write_pool(resumed.pool, round_tripped)
+    # Round-trip with the pool's own stamp. The stamp records which gate
+    # discovered these crops, so it is part of the persisted pool, not part of
+    # its contents - re-writing without it would compare the payload against a
+    # different document and prove nothing about the entries.
+    from data.aerial.corpus.plan_pool import read_pool_stamp
+    write_pool(resumed.pool, round_tripped,
+               stamp=read_pool_stamp(root / POOL_FILENAME))
     assert round_tripped.read_bytes() == (root / POOL_FILENAME).read_bytes()
     assert resumed.fetch.written == 0
     assert ({c.crop_id for c in resumed.candidates}

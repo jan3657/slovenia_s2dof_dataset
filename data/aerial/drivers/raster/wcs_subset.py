@@ -39,7 +39,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import numpy as np
 from rasterio.io import MemoryFile
-from rasterio.windows import from_bounds
+from data.aerial.drivers.raster.affine_window import window_from_bounds
 
 from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
@@ -124,7 +124,9 @@ class WcsSubsetRaster:
             # still cut against the file's own transform rather than assumed,
             # because a server free to round the envelope to its native grid
             # returns a slightly larger extent than asked for.
-            window = from_bounds(*req.bbox_native, transform=src.transform)
+            # Orientation-agnostic: AT BEV's rasters are stored south-up
+            # and rasterio's from_bounds refuses them outright.
+            window = window_from_bounds(req.bbox_native, src.transform)
             arr = src.read(window=window, boundless=True, fill_value=0)
             pixels = np.transpose(arr, (1, 2, 0))
             nodata = src.nodata

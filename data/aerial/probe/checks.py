@@ -95,8 +95,18 @@ def check_pixel_semantics(read: NativeRead, *, expect_band_order) -> CheckResult
 def check_georeferencing(read: NativeRead, requested_bbox, *, tol_m: float = 1.0) -> CheckResult:
     a, _, c, _, e, f = read.provenance.transform
     h, w = read.pixels.shape[:2]
-    xmin, ymax = c, f
-    xmax, ymin = c + a * w, f + e * h
+    # Order the corners rather than assuming which edge `f` is. On a north-up
+    # transform (e < 0) `f` is the northern edge; on a SOUTH-up one (e > 0, as
+    # AT BEV's DOP BigTIFFs are stored) it is the southern edge, and naming
+    # them positionally swaps ymin/ymax. That swap reports a "corner
+    # displacement" exactly equal to the window height - a geometrically
+    # correct read failing a check that only knew one orientation, which is
+    # the same assumption `rasterio.windows.from_bounds` makes and the reason
+    # `drivers/raster/affine_window` exists.
+    x0, x1 = c, c + a * w
+    y0, y1 = f, f + e * h
+    xmin, xmax = sorted((x0, x1))
+    ymin, ymax = sorted((y0, y1))
     got = (xmin, ymin, xmax, ymax)
     delta = [abs(g - r) for g, r in zip(got, requested_bbox)]
     if max(delta) > tol_m:

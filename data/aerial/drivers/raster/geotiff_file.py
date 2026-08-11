@@ -38,7 +38,7 @@ import requests
 
 from data.aerial.drivers import http_session
 from rasterio.io import MemoryFile
-from rasterio.windows import from_bounds
+from data.aerial.drivers.raster.affine_window import window_from_bounds
 
 from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry, SourceTile
@@ -163,7 +163,9 @@ class GeoTiffFileRaster:
         digest = self.last_fetch["sha256"]
         with MemoryFile(blob) as mem, mem.open() as src:
             _check_delivered_gsd(src.res, req.delivered_gsd_m, req.tile)
-            window = from_bounds(*req.bbox_native, transform=src.transform)
+            # Orientation-agnostic: AT BEV's rasters are stored south-up
+            # and rasterio's from_bounds refuses them outright.
+            window = window_from_bounds(req.bbox_native, src.transform)
             arr = src.read(window=window, boundless=True, fill_value=0)
             pixels = np.transpose(arr, (1, 2, 0))
             nodata = src.nodata

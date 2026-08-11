@@ -11,7 +11,7 @@ from typing import Sequence
 
 import numpy as np
 import rasterio
-from rasterio.windows import from_bounds
+from data.aerial.drivers.raster.affine_window import window_from_bounds
 
 from data.aerial.drivers.raster.footprint import split_footprint
 from data.aerial.types import NativeRead, NativeRequest, Provenance, Radiometry
@@ -87,7 +87,9 @@ class CogRaster:
             with rasterio.open(path) as probe:
                 level = self._level_for(probe, req)
             with rasterio.open(path, overview_level=level) as src:
-                window = from_bounds(*req.bbox_native, transform=src.transform)
+                # Orientation-agnostic: AT BEV's rasters are stored south-up
+                # and rasterio's from_bounds refuses them outright.
+                window = window_from_bounds(req.bbox_native, src.transform)
                 arr = src.read(window=window, boundless=True, fill_value=0)
                 pixels = np.transpose(arr, (1, 2, 0))
                 pixels, valid = split_footprint(pixels, self.band_order)

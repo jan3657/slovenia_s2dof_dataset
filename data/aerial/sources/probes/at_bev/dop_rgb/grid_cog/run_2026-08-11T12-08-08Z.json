@@ -1,0 +1,107 @@
+{
+  "checks": [
+    {
+      "detail": "computed 2 hrefs from the declared 50000 m EPSG:3035 grid; no index service exists for this source, so the filename IS the discovery",
+      "metrics": {
+        "tiles": 2
+      },
+      "name": "discovery",
+      "status": "pass"
+    },
+    {
+      "detail": "every computed href answered a windowed read through egress=proxy",
+      "metrics": {
+        "at_east": 0.575,
+        "at_west": 0.299
+      },
+      "name": "reachability",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "dtype": "uint8",
+        "nodata": null,
+        "shape": [
+          640,
+          640,
+          3
+        ]
+      },
+      "name": "native_read",
+      "status": "pass"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "band_std": [
+          28.252160446089967,
+          25.57770501511167,
+          18.906247688230103
+        ]
+      },
+      "name": "pixel_semantics",
+      "status": "pass"
+    },
+    {
+      "detail": "corner displacement 256.000 m exceeds 1.0 m",
+      "metrics": {
+        "got_bbox": [
+          4460000.0,
+          2710256.0,
+          4460256.0,
+          2710000.0
+        ],
+        "requested_bbox": [
+          4460000.0,
+          2710000.0,
+          4460256.0,
+          2710256.0
+        ]
+      },
+      "name": "georeferencing",
+      "status": "fail"
+    },
+    {
+      "detail": "",
+      "metrics": {
+        "dark_fraction": 0.0,
+        "mean": 79.29701904296876,
+        "saturated_fraction": 0.0,
+        "std": 24.769989689660235
+      },
+      "name": "radiometry",
+      "status": "pass"
+    },
+    {
+      "detail": "The 20220128 in the path/filename is a SERIES date shared across tiles, not a per-tile acquisition date: four neighbouring 50 km cells resolve under the same prefix. Registry declares acquisition.level=product, precision=year to match. A per-asset flight date is NOT available through this route.",
+      "metrics": {
+        "level": "product",
+        "series_date": "2022-01-28"
+      },
+      "name": "series_date_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Payload is BigTIFF (II+\\0, version 43), not classic TIFF (II*\\0, version 42). A magic-byte test written for classic TIFF reports this source as unreachable - which it did on first probe, 2026-08-11.",
+      "metrics": {
+        "at_east": "BigTIFF",
+        "at_west": "BigTIFF"
+      },
+      "name": "bigtiff_note",
+      "status": "skip"
+    },
+    {
+      "detail": "Grid cells outside the Austrian extent return 404. That is coverage, not a broken template; the pool draws cells from admin regions, so out-of-country cells are not requested in a real run.",
+      "metrics": {},
+      "name": "coverage_note",
+      "status": "skip"
+    }
+  ],
+  "product_id": "dop_rgb",
+  "route_id": "grid_cog",
+  "route_probed": false,
+  "run_id": "run_2026-08-11T12-08-08Z",
+  "source_id": "at_bev",
+  "started_utc": "2026-08-11T12:08:09Z"
+}

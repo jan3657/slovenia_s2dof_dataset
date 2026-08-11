@@ -423,13 +423,18 @@ licences:
         CC BY 4.0 s3.a requires the creator to be identified when the material
         is Shared. BEV's own ISO record names the licence but supplies no
         prescribed attribution string, so the creator is named from the
-        record's own organisation name (ev_at_bev_ccby_01).
+        record's own organisation name (ev_at_bev_ccby_01). What CC-BY-4.0
+        itself grants is established by the instrument archived as
+        ev_cc_by_40_instrument_01; it is deliberately NOT cited in the rights
+        above, because a rights citation must point at evidence whose quote
+        appears in this licence's own snapshot - the publisher's statement -
+        and the instrument's text lives in its own file.
     # DELIBERATELY NOT declared as allow: this build is private and never
     # distributed, so redistribution was never reviewed. Absent means unknown,
     # and unknown blocks - which is what keeps a release build from silently
     # picking this source up. Establish it explicitly before any release.
     rights:
-      train_research:             {decision: allow, evidence: [ev_at_bev_ccby_01, ev_cc_by_40_instrument_01], reviewed_on: "2026-08-11"}
+      train_research:             {decision: allow, evidence: [ev_at_bev_ccby_01], reviewed_on: "2026-08-11"}
       train_commercial:           {decision: unknown}
       redistribute_pixels_source: {decision: unknown}
       redistribute_pixels_crops:  {decision: unknown}

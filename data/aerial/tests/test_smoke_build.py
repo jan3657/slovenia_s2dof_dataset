@@ -12,6 +12,12 @@ from PIL import Image
 
 from data.aerial.corpus.candidate import CropCandidate
 from data.aerial.corpus.plan_pool import PoolRefusal, PoolResult, write_pool
+from data.aerial.corpus.package import build_stamp
+
+# These tests resume a pool under the default (release) profile, so the pool
+# must carry the stamp a real discovery run now writes. An UNSTAMPED pool is
+# refused into a release build on purpose - see check_resumed_pool_profile.
+_RELEASE_STAMP = build_stamp("release")
 from data.aerial.types import Provenance
 
 
@@ -180,7 +186,7 @@ def test_resume_fetched_skips_discovery_and_works_the_persisted_pool(tmp_path,
     write_pool(PoolResult(entries=(),
                           refusals=(PoolRefusal("si_dof", "dof050", "no_tiles_discovered"),),
                           cap_binds={"provider": 3}, shortfalls={"naip": 5}),
-               tmp_path / "pool.json")
+               tmp_path / "pool.json", stamp=_RELEASE_STAMP)
 
     seen: dict = {}
     real_run_ingest = ingest_module.run_ingest
@@ -288,7 +294,8 @@ def test_resume_fetched_refuses_an_incomplete_fetch(tmp_path, monkeypatch):
     monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
     _stub_ingest(monkeypatch)
     write_pool(PoolResult(entries=(_pool_entry(),), refusals=(), cap_binds={},
-                          shortfalls={}), tmp_path / "pool.json")
+                          shortfalls={}), tmp_path / "pool.json",
+               stamp=_RELEASE_STAMP)
 
     with pytest.raises(SystemExit) as caught:
         smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched"])
@@ -309,7 +316,8 @@ def test_allow_incomplete_lets_an_incomplete_resume_through(tmp_path, monkeypatc
     monkeypatch.setattr(smoke, "discover", lambda plans, report: {})
     _stub_ingest(monkeypatch)
     write_pool(PoolResult(entries=(_pool_entry(),), refusals=(), cap_binds={},
-                          shortfalls={}), tmp_path / "pool.json")
+                          shortfalls={}), tmp_path / "pool.json",
+               stamp=_RELEASE_STAMP)
 
     with pytest.raises(_ReachedIngest):
         smoke.main(["--out", str(tmp_path), "--limit", "10", "--resume-fetched",

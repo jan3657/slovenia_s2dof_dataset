@@ -305,7 +305,15 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
             tiles_by_product=tiles_by_product,
             targets=dict(targets) if targets is not None else pool_targets(),
             seed=seed, caps=caps, boundaries=boundaries, uses=uses)
-        write_pool(pool, out_root / POOL_FILENAME)
+        # Stamp the pool with the profile it was discovered under. Derived
+        # from `uses` rather than passed separately, so the gate that selected
+        # these crops and the stamp that records it cannot describe different
+        # runs. Without this a pool built here was unstamped, and resuming it
+        # tripped `check_resumed_pool_profile` - which is the guard working,
+        # but pointing at a gap here rather than at a real mismatch.
+        from data.aerial.corpus.package import build_stamp, profile_for_uses
+        write_pool(pool, out_root / POOL_FILENAME,
+                   stamp=build_stamp(profile_for_uses(uses)))
 
     # Where this RUN's own records go. Defaults to out_root, so a single run is
     # laid out exactly as before; a lane passes its own directory so two lanes
