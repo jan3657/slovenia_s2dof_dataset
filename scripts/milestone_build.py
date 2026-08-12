@@ -121,6 +121,42 @@ def stage_build(name: str, sources: list[str]) -> int:
     return rc
 
 
+def stage_topup(name: str, sources: list[str]) -> int:
+    """Fetch the pool entries this milestone still needs, and only those.
+
+    Runs when a build validated short. The shortfall at M1 is not QC - 93.9% of
+    the store passes - it is the source cap: 65.9% of the crops on disk are
+    NAIP, so a 50% ceiling bounds the corpus at twice the non-NAIP count
+    whatever else improves. The remedy is more non-NAIP ground, and 16,470 of
+    the 16,478 unfetched pool entries are exactly that.
+
+    So this is a real fetch, with the breaker no longer retiring a lane after
+    two slow groups, and it is deliberately NOT `--fetched-only`.
+    """
+    root = milestone_root(name)
+    root.mkdir(parents=True, exist_ok=True)
+    log = root / "topup.log"
+    cmd = [
+        sys.executable, "-u", str(REPO_ROOT / "scripts" / "smoke_build.py"),
+        "--resume-fetched", "--allow-incomplete", "--private-research",
+        "--stop-after", "fetch",
+        "--out", str(STORE),
+        "--limit", str(MILESTONES[name]["target"]),
+        "--workers", "4",
+        "--only-source", *sources,
+    ]
+    print(f"milestone {name}: topping up the fetch\n  {' '.join(cmd)}", flush=True)
+    started = time.time()
+    with open(log, "a") as handle:
+        handle.write(f"\n=== topup {name} started {time.ctime(started)} ===\n")
+        handle.flush()
+        rc = subprocess.call(cmd, cwd=REPO_ROOT, stdout=handle,
+                             stderr=subprocess.STDOUT)
+    print(f"milestone {name}: topup exit={rc} in "
+          f"{(time.time() - started) / 60:.1f} min (log: {log})", flush=True)
+    return rc
+
+
 def stage_freeze(name: str, sources: list[str]) -> int:
     """Validate the package, copy it into an immutable release dir, and only
     then write COMPLETE.json.
@@ -189,7 +225,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--milestone", required=True, choices=sorted(MILESTONES))
     parser.add_argument("--stage", required=True,
-                        choices=["build", "freeze", "status"])
+                        choices=["build", "topup", "freeze", "status"])
     parser.add_argument("--sources", nargs="+", default=None,
                         help="source ids this milestone covers; defaults to the "
                              "eight with crops on disk")
@@ -202,6 +238,8 @@ def main(argv=None) -> int:
         return 0
     if args.stage == "build":
         return stage_build(args.milestone, sources)
+    if args.stage == "topup":
+        return stage_topup(args.milestone, sources)
     return stage_freeze(args.milestone, sources)
 
 

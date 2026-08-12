@@ -71,21 +71,36 @@ for M in "${MILESTONES[@]}"; do
         continue
     fi
 
-    python scripts/milestone_build.py --milestone "$M" --stage build
-    build_rc=$?
-    if [ "$build_rc" -ne 0 ]; then
-        echo "  build failed (exit $build_rc); stopping before later milestones"
-        exit "$build_rc"
-    fi
+    # build -> freeze, and if the freeze refuses, top up the fetch and try
+    # once more. Two attempts, not a loop: the first refusal names what is
+    # missing and a top-up either supplies it or does not. Retrying past that
+    # would spin against a shortfall the fetch cannot close, which is a supply
+    # problem to report rather than to grind at.
+    for attempt in 1 2; do
+        python scripts/milestone_build.py --milestone "$M" --stage build
+        build_rc=$?
+        if [ "$build_rc" -ne 0 ]; then
+            echo "  build failed (exit $build_rc); stopping before later milestones"
+            exit "$build_rc"
+        fi
 
-    python scripts/milestone_build.py --milestone "$M" --stage freeze
-    freeze_rc=$?
+        python scripts/milestone_build.py --milestone "$M" --stage freeze
+        freeze_rc=$?
+        [ "$freeze_rc" -eq 0 ] && break
+
+        if [ "$attempt" -eq 1 ]; then
+            echo "  freeze refused; topping up the fetch and rebuilding once"
+            python scripts/milestone_build.py --milestone "$M" --stage topup
+        fi
+    done
+
     if [ "$freeze_rc" -ne 0 ]; then
         # A milestone that validated short is a real result, recorded in
-        # VALIDATION.json. Stopping here is deliberate: the next milestone
-        # builds on this one's crops, and continuing past a failed invariant
-        # would carry the defect forward rather than leave it visible.
-        echo "  freeze refused (exit $freeze_rc); see VALIDATION.json"
+        # VALIDATION.json with the exact shortfall. Stopping here is
+        # deliberate: the next milestone builds on this one's crops, and
+        # continuing past a failed invariant would carry the defect forward
+        # rather than leave it visible.
+        echo "  freeze refused after topup (exit $freeze_rc); see VALIDATION.json"
         exit "$freeze_rc"
     fi
     echo "  milestone $M COMPLETE"
