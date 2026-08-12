@@ -73,6 +73,41 @@ def _rows(package_dir: Path) -> list[dict]:
     return pq.read_table(package_dir / "metadata.parquet").to_pylist()
 
 
+class _Missing(Exception):
+    """A document the freeze gate needs is not in the package."""
+
+
+def _document(package_dir: Path, name: str) -> dict:
+    """A packaged JSON document, or a refusal naming what is absent.
+
+    A missing document must fail its invariant rather than raise out of the
+    validator. The two outcomes look identical from a traceback and are not
+    the same thing at all: one is a corpus that does not meet the bar, the
+    other is a validator that fell over, and only the first should ever be
+    recorded as a milestone result.
+    """
+    path = Path(package_dir) / name
+    if not path.exists():
+        raise _Missing(f"{name} is missing from {package_dir}")
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise _Missing(f"{name} is not readable JSON: {exc}") from exc
+
+
+def _unit_of(row: Mapping) -> str | None:
+    """The quota UNIT a shipped row counts towards.
+
+    The packaged column is `family` - one of parent SS7's ten scene families -
+    and `QUOTA_UNIT_OF` folds those ten into the six units the quota is stated
+    in, so `dense_urban`, `suburban`, `industrial`, `transport` and
+    `construction` all count as `built`. Reading the family column as though it
+    were already a unit silently scores every built crop as unclassified, and a
+    conforming corpus then fails its own built quota at 0.0000.
+    """
+    return QUOTA_UNIT_OF.get(row.get("family", ""), row.get("quota_unit"))
+
+
 def _share(counts: Mapping[str, int], total: int) -> dict[str, float]:
     return {k: v / total for k, v in counts.items()} if total else {}
 
@@ -98,7 +133,7 @@ def check_quota_units(rows: Sequence[Mapping]) -> Invariant:
     """
     counts: dict[str, int] = {}
     for row in rows:
-        unit = QUOTA_UNIT_OF.get(row.get("scene_family", ""), row.get("quota_unit"))
+        unit = _unit_of(row)
         if unit:
             counts[unit] = counts.get(unit, 0) + 1
     shares = _share(counts, len(rows))
@@ -117,9 +152,7 @@ def check_quota_units(rows: Sequence[Mapping]) -> Invariant:
 def check_built_quota(rows: Sequence[Mapping]) -> Invariant:
     """The built share specifically, because it is the one under supply
     pressure and the one a scale-up is most tempted to quietly relax."""
-    built = sum(1 for r in rows
-                if QUOTA_UNIT_OF.get(r.get("scene_family", ""),
-                                     r.get("quota_unit")) == "built")
+    built = sum(1 for r in rows if _unit_of(r) == "built")
     target = float(QUOTA_FAMILY_SHARES["built"])
     share = built / len(rows) if rows else 0.0
     return Invariant(
@@ -160,7 +193,7 @@ def check_split_buffer(package_dir: Path) -> Invariant:
     a pass - there is no pair within the buffer because there is no pair at all
     near it - and it is reported as such rather than silently treated as 0.
     """
-    payload = json.loads((package_dir / "splits.json").read_text())
+    payload = _document(package_dir, "splits.json")
     got = payload.get("min_inter_split_distance_m")
     ok = got is None or got >= BUFFER_M
     return Invariant(
@@ -193,7 +226,7 @@ def check_delivered_gsd(rows: Sequence[Mapping]) -> Invariant:
 
 def check_rights_gate(package_dir: Path) -> Invariant:
     """The packaged gate record says every product passed, under named uses."""
-    gate = json.loads((package_dir / "gate.json").read_text())
+    gate = _document(package_dir, "gate.json")
     bad = [f"{p.get('source_id')}/{p.get('product_id')}"
            for p in gate.get("products", []) if not p.get("ok", False)]
     uses = gate.get("uses", [])
@@ -237,7 +270,7 @@ def check_shard_digests(package_dir: Path) -> Invariant:
 
     Streamed, because a shard is sized for distribution and not for RAM.
     """
-    payload = json.loads((package_dir / "shards.json").read_text())
+    payload = _document(package_dir, "shards.json")
     bad = []
     for shard in payload.get("shards", []):
         path = package_dir / "shards" / shard["name"]
@@ -259,7 +292,7 @@ def check_shard_digests(package_dir: Path) -> Invariant:
 
 def check_build_profile(package_dir: Path) -> Invariant:
     """The build stamp exists and agrees with the directory it sits in."""
-    stamp = json.loads((package_dir / "build.json").read_text())
+    stamp = _document(package_dir, "build.json")
     profile = stamp.get("build_profile")
     ok = profile in ("release", "private_research")
     return Invariant(
@@ -269,20 +302,34 @@ def check_build_profile(package_dir: Path) -> Invariant:
 
 
 def validate(package_dir: Path, *, name: str, target: int) -> MilestoneResult:
-    """Every invariant, against the documents this package actually wrote."""
+    """Every invariant, against the documents this package actually wrote.
+
+    A check whose document is absent fails as that check, naming the file. It
+    does not raise: "this corpus does not meet the bar" and "the validator fell
+    over" are indistinguishable from a traceback and only the first may ever be
+    recorded as a milestone result.
+    """
     package_dir = Path(package_dir)
     rows = _rows(package_dir)
+
+    def guarded(check_name, fn, *args):
+        try:
+            return fn(*args)
+        except _Missing as exc:
+            return Invariant(check_name, False, f"cannot be checked: {exc}",
+                             {"missing_document": True})
+
     invariants = (
         check_crop_count(rows, target),
         check_built_quota(rows),
         check_quota_units(rows),
         check_source_share(rows),
-        check_split_buffer(package_dir),
+        guarded("split_buffer", check_split_buffer, package_dir),
         check_delivered_gsd(rows),
-        check_rights_gate(package_dir),
+        guarded("rights_gate", check_rights_gate, package_dir),
         check_dedup(rows),
-        check_shard_digests(package_dir),
-        check_build_profile(package_dir),
+        guarded("shard_digests", check_shard_digests, package_dir),
+        guarded("build_profile", check_build_profile, package_dir),
     )
     return MilestoneResult(name=name, target=target, shipped=len(rows),
                            invariants=invariants)

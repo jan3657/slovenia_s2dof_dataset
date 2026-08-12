@@ -31,9 +31,13 @@ from data.aerial.corpus.splits import BUFFER_M
 _MIX = {"built": 36, "agriculture": 22, "forest": 18,
         "rural_village": 15, "water": 5, "mountain": 4}
 
-_FAMILY_OF = {"built": "dense_urban", "agriculture": "cropland",
-              "forest": "forest", "rural_village": "village",
-              "water": "water", "mountain": "alpine"}
+# A representative scene family for each quota unit, taken from the ten
+# QUOTA_UNIT_OF actually knows. Five of the six units share a name with a
+# family; `built` is the one that does not, being the fold of dense_urban,
+# suburban, industrial, transport and construction.
+_FAMILY_OF = {"built": "dense_urban", "agriculture": "agriculture",
+              "forest": "forest", "rural_village": "rural_village",
+              "water": "water", "mountain": "mountain"}
 
 
 def _rows(mix=None, *, source_id="us_naip", gsd=1.0):
@@ -44,8 +48,12 @@ def _rows(mix=None, *, source_id="us_naip", gsd=1.0):
         for _ in range(count):
             rows.append({
                 "crop_id": f"c{n:05d}", "source_id": source_id,
-                "product_id": "p", "quota_unit": unit,
-                "scene_family": _FAMILY_OF[unit],
+                # `family` is what packaging actually writes - one of parent
+                # SS7's ten scene families, which QUOTA_UNIT_OF folds into the
+                # six quota units. A fixture that wrote the unit directly would
+                # pass while production scored every built crop as
+                # unclassified, which is exactly what happened.
+                "product_id": "p", "family": _FAMILY_OF[unit],
                 "delivered_gsd_m": gsd,
                 "geo_identity": f"geo{n:05d}",
                 "canonical_crop_hash": f"hash{n:05d}",
