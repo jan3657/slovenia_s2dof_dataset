@@ -1693,6 +1693,58 @@ def test_a_host_whose_permits_are_gone_is_not_revived(tmp_path):
     assert b.is_open("h")
 
 
+def test_a_late_thread_gives_its_permit_back(tmp_path):
+    """A slot retired by a timeout is restored when its thread finishes.
+
+    `permits` equals `workers`, so at the measured lane width of 2 a host dies
+    after two slow groups. On 2026-08-11 that turned 34 timeouts into 16,380
+    shed crops. A group that merely ran long is not a wedged host, and once its
+    thread returns the width is real again.
+    """
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
+    b.record_timeout("h")
+    b.record_retired_permit("h")
+    assert not b.is_open("h"), "one slow group must not open a 2-permit host"
+
+    b.restore_retired_permit("h")
+    # The second timeout would have tripped it had the first permit stayed
+    # retired; with the width given back it is only halfway there again.
+    b.record_timeout("h")
+    b.record_retired_permit("h")
+    assert not b.is_open("h")
+
+
+def test_restoring_a_permit_does_not_reopen_a_tripped_host(tmp_path):
+    """Whether a host is worth another try is `reopen_if_cooled`'s judgement,
+    made once and on its own terms. Restoring a permit only corrects the
+    arithmetic that judgement reads."""
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
+    b.record_retired_permit("h")
+    b.record_retired_permit("h")
+    assert b.is_open("h")
+
+    b.restore_retired_permit("h")
+    assert b.is_open("h"), "a restored permit must not silently revive a host"
+
+
+def test_a_permit_is_never_restored_below_zero(tmp_path):
+    """Two threads landing late on a host that only ever retired one permit
+    must not mint width that was never taken."""
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=1, cooldown_s=0.0)
+    b.restore_retired_permit("h")
+    b.restore_retired_permit("h")
+    b.record_retired_permit("h")
+    assert b.is_open("h"), (
+        "restores below zero created width, so the one real retirement did "
+        "not trip the host")
+
+
 def test_the_deferred_phase_waits_for_the_cooldown_instead_of_shedding(tmp_path):
     """Without this the whole feature is decorative.
 

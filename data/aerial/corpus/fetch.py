@@ -645,11 +645,34 @@ class _HostBreaker:
             self._maybe_open(host)
 
     def record_retired_permit(self, host: str) -> None:
-        """A slot on this host that is never coming back, because the thread
-        holding it is never coming back."""
+        """A slot on this host that is not coming back yet, because the thread
+        holding it has not come back."""
         with self._lock:
             self._retired[host] += 1
             self._maybe_open(host)
+
+    def restore_retired_permit(self, host: str) -> None:
+        """A slot whose thread finished after all, so the width is real again.
+
+        A group is abandoned when it outruns `group_timeout_s`, and its permit
+        is retired with it because the read cannot be cancelled. That is right
+        at the moment it happens and wrong a minute later if the thread simply
+        finished late: the slot exists, the thread is gone, and nothing was
+        ever going to tell the breaker so.
+
+        The cost of never asking was measured on 2026-08-11 - 34 timeouts shed
+        16,380 crops, because `permits` equals `workers` and two slow groups
+        exhaust a lane. A host that is genuinely wedged still retires its
+        permits permanently, since its threads never reach here; only a host
+        that was slow gets its width back.
+
+        Deliberately does NOT reopen the breaker. Whether a cooled host is
+        worth another try is `reopen_if_cooled`'s judgement, made once and on
+        its own terms; this only corrects the arithmetic that judgement reads.
+        """
+        with self._lock:
+            if self._retired[host] > 0:
+                self._retired[host] -= 1
 
     def _maybe_open(self, host: str) -> None:
         if host in self._open:
@@ -1129,6 +1152,19 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
 
         box: dict = {}
         done = threading.Event()
+        # Who still owes the semaphore a release, and whether the body outran
+        # the supervisor's patience. One lock over both, because the whole
+        # difficulty is the instant where each is deciding about the other.
+        slot = {"body_done": False, "abandoned": False, "released": False}
+        slot_lock = threading.Lock()
+
+        def release_slot() -> None:
+            """Release the permit exactly once, whoever gets here first."""
+            with slot_lock:
+                if slot["released"]:
+                    return
+                slot["released"] = True
+            sem.release()
 
         def body():
             try:
@@ -1136,13 +1172,31 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
             except BaseException as exc:      # noqa: BLE001 - re-raised below
                 box["error"] = exc
             finally:
+                with slot_lock:
+                    slot["body_done"] = True
+                    give_back = slot["abandoned"]
                 done.set()
+                # Only when the supervisor has already walked away. Otherwise
+                # the supervisor owns the release, as it always did.
+                if give_back:
+                    release_slot()
+                    breaker.restore_retired_permit(host)
 
         # Daemon: if the read is wedged in libcurl this thread never returns,
         # and a non-daemon one would hold the interpreter open at exit.
         threading.Thread(target=body, name=f"fetch-group-{key}",
                          daemon=True).start()
         finished = done.wait(group_timeout_s)
+        if not finished:
+            # The body can finish in the window between `wait` giving up and
+            # this line. Settle it under the lock: whoever observes the other
+            # first takes responsibility, so the permit is neither leaked nor
+            # released twice.
+            with slot_lock:
+                if slot["body_done"]:
+                    finished = True          # it landed; treat it as it landed
+                else:
+                    slot["abandoned"] = True
         try:
             if not finished:
                 breaker.record_timeout(host)
@@ -1150,7 +1204,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 return abandoned(group, "fetch_timeout",
                                  f"group exceeded its {group_timeout_s}s budget on "
                                  f"host {host!r}; the read cannot be cancelled, so "
-                                 f"its host slot is retired with the thread")
+                                 f"its host slot is retired until the thread returns")
             if "error" in box:
                 # `driver_for` raising is a configuration fault, not a host
                 # fault: it has always aborted the run and still does.
@@ -1170,7 +1224,7 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
             return outcomes
         finally:
             if finished:
-                sem.release()
+                release_slot()
             release_tiles(group)
 
     # Round-robin the SUBMISSION order across hosts so the first `threads`
