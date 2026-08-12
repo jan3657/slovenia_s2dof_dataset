@@ -522,16 +522,70 @@ def _read_cover_window(crop_bbox: tuple[float, float, float, float], crop_crs: s
     pad = 2 * WORLDCOVER_DEG_PER_PIXEL
     envelope = (min(lons) - pad, min(lats) - pad, max(lons) + pad, max(lats) + pad)
     keys = worldcover_keys_for_bbox(envelope, version)
-    if len(keys) != 1:
-        raise NotImplementedError(
-            f"crop spans {len(keys)} WorldCover tiles {keys}; mosaic the window "
-            f"before calling cover_label")
-    with open_dataset(keys[0]) as ds:  # type: ignore[union-attr]
-        win = rasterio.windows.from_bounds(*envelope, transform=ds.transform)
-        win = win.round_offsets().round_lengths()
-        codes = ds.read(1, window=win)
-        transform = ds.window_transform(win)
-    return codes, transform, keys
+    if len(keys) == 1:
+        with open_dataset(keys[0]) as ds:  # type: ignore[union-attr]
+            win = rasterio.windows.from_bounds(*envelope, transform=ds.transform)
+            win = win.round_offsets().round_lengths()
+            codes = ds.read(1, window=win)
+            transform = ds.window_transform(win)
+        return codes, transform, keys
+    return _mosaic_cover_window(envelope, keys, open_dataset=open_dataset)
+
+
+def _mosaic_cover_window(envelope: tuple[float, float, float, float],
+                         keys: tuple[str, ...], *,
+                         open_dataset: Callable[[str], object],
+                         ) -> tuple[np.ndarray, Affine, tuple[str, ...]]:
+    """One window assembled from the two or four tiles a crop straddles.
+
+    A crop on a 3-degree boundary used to be refused outright, which cost it
+    its cover label entirely - 224 of the 54,416 crops in the 50k build, and
+    they are not randomly placed: they sit on the tile seams, which in this
+    corpus run through the Slovenia/Italy frontier. A crop with no cover label
+    reaches the scene stage as `cover_admits_nothing` and ends up disputed, so
+    the loss is silent rather than loud.
+
+    Mosaicking is exact rather than approximate here, and that is why it is
+    worth doing at all: every WorldCover tile shares ONE global grid - origin
+    (-180, 90), `WORLDCOVER_DEG_PER_PIXEL`, EPSG:4326 - so a pixel's global
+    row/column is arithmetic, and the tiles abut without overlap or
+    resampling. Nothing is interpolated; the pixels are placed where they
+    already belong.
+
+    Pixels no tile covers stay 0, which is WorldCover's own "no data" and what
+    `cover_label` already treats as unclassified. That matters at a coastline,
+    where a genuine gap must not be filled with a neighbour's class.
+    """
+    import rasterio.windows
+
+    west, south, east, north = envelope
+    deg = WORLDCOVER_DEG_PER_PIXEL
+    tile_px = int(round(TILE_DEG / deg))
+
+    # The destination window, in GLOBAL pixel coordinates of the shared grid.
+    gx0 = math.floor((west + 180.0) / deg)
+    gx1 = math.ceil((east + 180.0) / deg)
+    gy0 = math.floor((90.0 - north) / deg)
+    gy1 = math.ceil((90.0 - south) / deg)
+    out = np.zeros((max(1, gy1 - gy0), max(1, gx1 - gx0)), dtype=np.uint8)
+    transform = Affine(deg, 0.0, -180.0 + gx0 * deg,
+                       0.0, -deg, 90.0 - gy0 * deg)
+
+    for key in keys:
+        with open_dataset(key) as ds:  # type: ignore[union-attr]
+            # Where this tile sits on the global grid, from its own transform
+            # rather than from its name: the name is a label, the transform is
+            # the georeferencing.
+            tx = int(round((ds.transform.c + 180.0) / deg))
+            ty = int(round((90.0 - ds.transform.f) / deg))
+            ox0, ox1 = max(gx0, tx), min(gx1, tx + tile_px)
+            oy0, oy1 = max(gy0, ty), min(gy1, ty + tile_px)
+            if ox1 <= ox0 or oy1 <= oy0:
+                continue          # the padding touched a tile it does not use
+            win = rasterio.windows.Window(ox0 - tx, oy0 - ty,
+                                          ox1 - ox0, oy1 - oy0)
+            out[oy0 - gy0:oy1 - gy0, ox0 - gx0:ox1 - gx0] = ds.read(1, window=win)
+    return out, transform, keys
 
 
 @dataclass(frozen=True)

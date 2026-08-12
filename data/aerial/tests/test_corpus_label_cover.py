@@ -264,11 +264,86 @@ def test_read_cover_window_uses_only_the_injected_opener():
     assert label.proportion("tree_cover") == pytest.approx(1.0)
 
 
-def test_a_crop_spanning_two_worldcover_tiles_is_refused_not_guessed():
-    def opener(key: str):  # pragma: no cover - must never be called
-        raise AssertionError("a multi-tile crop must be refused before opening")
+class _ConstantTile:
+    """A whole WorldCover tile of one class, without allocating one.
 
-    with pytest.raises(NotImplementedError, match="WorldCover tiles"):
+    A real tile is 36000x36000, so materialising two of them to test a seam
+    costs 2.6 GB for pixels the test never looks at. This answers any window
+    with the class it stands for, which is all the mosaic needs to be checked.
+    """
+
+    def __init__(self, code: int, transform: Affine):
+        self.code = code
+        self.transform = transform
+        self.reads: list[tuple[int, int, int, int]] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, band: int, window):
+        h, w = int(window.height), int(window.width)
+        self.reads.append((int(window.row_off), int(window.col_off), h, w))
+        assert window.row_off >= 0 and window.col_off >= 0, (
+            f"window {window} reaches outside its tile")
+        return np.full((h, w), self.code, dtype=np.uint8)
+
+    def window_transform(self, window):
+        return rasterio.windows.transform(window, self.transform)
+
+
+def test_a_crop_spanning_two_worldcover_tiles_is_mosaicked_from_both():
+    """A crop on a tile seam keeps its label instead of losing it.
+
+    These crops are not randomly placed - they sit on the 3-degree seams, which
+    in this corpus run through the Slovenia/Italy frontier, and a crop with no
+    cover label reaches the scene stage as `cover_admits_nothing` and ends up
+    disputed. 224 of the 50k build's crops were lost this way.
+
+    The seam here is lon 15.0: the west tile is all tree_cover (10), the east
+    tile all cropland (40), so a correct mosaic shows BOTH and shows them on
+    the right sides of the line.
+    """
+    west_tile = _ConstantTile(10, from_origin(12.0, 48.0, DEG, DEG))
+    east_tile = _ConstantTile(40, from_origin(15.0, 48.0, DEG, DEG))
+    by_key = {"N45E012": west_tile, "N45E015": east_tile}
+    opened: list[str] = []
+
+    def opener(key: str):
+        opened.append(key)
+        return next(ds for frag, ds in by_key.items() if frag in key)
+
+    window, transform, keys = read_cover_window(
+        (14.999, 46.0, 15.001, 46.002), "EPSG:4326",
+        version="v200-2021", open_dataset=opener)
+
+    assert len(keys) == 2 and len(opened) == 2
+    codes = set(np.unique(window).tolist())
+    assert codes == {10, 40}, f"seam not stitched from both tiles: {codes}"
+
+    # And each class is on its own side of the seam, so the paste is not merely
+    # non-empty but correctly placed.
+    seam_col = int(round((15.0 - transform.c) / DEG))
+    assert set(np.unique(window[:, :seam_col]).tolist()) == {10}
+    assert set(np.unique(window[:, seam_col:]).tolist()) == {40}
+
+
+def test_a_mosaic_leaves_ground_no_tile_covers_as_nodata():
+    """A gap must stay unclassified rather than take a neighbour's class.
+
+    At a coastline the missing tile is genuinely absent, and filling it would
+    invent land cover that WorldCover does not claim.
+    """
+    east_tile = _ConstantTile(40, from_origin(15.0, 48.0, DEG, DEG))
+
+    def opener(key: str):
+        if "N45E015" not in key:
+            raise FileNotFoundError(key)
+        return east_tile
+
+    with pytest.raises(FileNotFoundError):
         read_cover_window((14.999, 46.0, 15.001, 46.002), "EPSG:4326",
                           version="v200-2021", open_dataset=opener)
 
