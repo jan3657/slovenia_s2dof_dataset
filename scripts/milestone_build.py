@@ -1,0 +1,209 @@
+#!/usr/bin/env python
+"""Build, validate and freeze one milestone of the aerial corpus.
+
+A milestone is a target crop count that has been through every stage and
+satisfies every invariant in `data.aerial.corpus.milestone`. This script is the
+only thing that writes `COMPLETE.json`, and it writes it last, after the
+invariants pass against the packaged documents on disk.
+
+It is deliberately restartable and deliberately dumb about ordering: given a
+milestone that is already complete it exits 0 without touching anything, so the
+scheduler can re-run the whole chain after a node failure and only the
+unfinished work runs again. An already-frozen milestone is never rewritten -
+`freeze` refuses if the release directory exists and is complete, which is what
+keeps a failure in M2 from invalidating M1.
+
+    python scripts/milestone_build.py --milestone 50k --stage build
+    python scripts/milestone_build.py --milestone 50k --stage freeze
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from data.aerial.corpus.milestone import (  # noqa: E402
+    complete_document, validate,
+)
+
+# Where milestones and the shared crop store live. On a volume with no quota:
+# the home directory has a 2.00 TB cap that 1M crops (1.89 TB of PNGs, plus
+# their shards) does not fit inside, and discovering that at 28% of a fetch is
+# how a week is lost.
+WORK_ROOT = Path(os.environ.get("AERIAL_WORK_ROOT",
+                                "/ceph/projects/e7/jd3099/s2dof"))
+
+# The one shared, content-addressed crop store. Later milestones re-use every
+# crop an earlier one fetched rather than downloading it again: crop filenames
+# are `<product>__<crs>__<tile>`, which is a deterministic function of the
+# ground and the source, so the same crop always lands on the same path.
+STORE = Path(os.environ.get("AERIAL_STORE",
+                            "/ceph/grid/home/jd3099/corpus/pilot50k"))
+
+MILESTONES = {
+    "50k": {"target": 50_000, "dir": "50k"},
+    "200k": {"target": 200_000, "dir": "200k"},
+    "1m": {"target": 1_000_000, "dir": "1m"},
+}
+
+# The eight sources with crops on disk today. Named explicitly rather than
+# taken from the gate, because the gate also passes products that have never
+# been fetched and a build that silently skipped one would prove nothing about
+# it. M2 widens this list; M1 must not wait for that.
+M1_SOURCES = ["us_naip", "es_pnoa", "ch_swisstopo", "nz_linz",
+              "nl_pdok", "de_niedersachsen", "it_fvg", "si_dof"]
+
+
+def milestone_root(name: str) -> Path:
+    return WORK_ROOT / "milestones" / MILESTONES[name]["dir"]
+
+
+def complete_path(name: str) -> Path:
+    return milestone_root(name) / "COMPLETE.json"
+
+
+def is_complete(name: str) -> bool:
+    path = complete_path(name)
+    if not path.exists():
+        return False
+    try:
+        return bool(json.loads(path.read_text()).get("ok"))
+    except (json.JSONDecodeError, OSError):
+        return False
+
+
+def build_command(name: str, *, target: int, sources: list[str]) -> list[str]:
+    """The exact command that produces this milestone's package.
+
+    Returned as a list so it can be both executed and recorded verbatim: a
+    milestone whose `build_command` is a prose approximation is not
+    reproducible, whatever the document claims.
+    """
+    return [
+        sys.executable, "-u", str(REPO_ROOT / "scripts" / "smoke_build.py"),
+        "--resume-fetched", "--fetched-only", "--private-research",
+        "--out", str(STORE),
+        "--limit", str(target),
+        "--workers", "4",
+        "--only-source", *sources,
+    ]
+
+
+def stage_build(name: str, sources: list[str]) -> int:
+    """Run the pipeline to a package. Idempotent at the milestone level."""
+    if is_complete(name):
+        print(f"milestone {name} already complete; nothing to build", flush=True)
+        return 0
+    target = MILESTONES[name]["target"]
+    cmd = build_command(name, target=target, sources=sources)
+    root = milestone_root(name)
+    root.mkdir(parents=True, exist_ok=True)
+    log = root / "build.log"
+    print(f"milestone {name}: building to {target} crops\n  {' '.join(cmd)}",
+          flush=True)
+    started = time.time()
+    with open(log, "a") as handle:
+        handle.write(f"\n=== build {name} started {time.ctime(started)} ===\n")
+        handle.flush()
+        rc = subprocess.call(cmd, cwd=REPO_ROOT, stdout=handle,
+                             stderr=subprocess.STDOUT)
+    print(f"milestone {name}: build exit={rc} in "
+          f"{(time.time() - started) / 60:.1f} min (log: {log})", flush=True)
+    return rc
+
+
+def stage_freeze(name: str, sources: list[str]) -> int:
+    """Validate the package, copy it into an immutable release dir, and only
+    then write COMPLETE.json.
+
+    The order matters. Validating after the copy would leave a half-frozen
+    directory that looks finished; writing COMPLETE.json before the copy would
+    claim a freeze that does not exist yet.
+    """
+    if is_complete(name):
+        print(f"milestone {name} already frozen; refusing to rewrite it",
+              flush=True)
+        return 0
+    target = MILESTONES[name]["target"]
+    # `package()` writes to `private/` under a non-distributable profile: it
+    # refuses to write one into a directory named "release", and that refusal
+    # is the point rather than an inconvenience to route around.
+    package_dir = STORE / "private"
+    if not (package_dir / "metadata.parquet").exists():
+        print(f"milestone {name}: no package at {package_dir}; run --stage build",
+              file=sys.stderr, flush=True)
+        return 2
+
+    result = validate(package_dir, name=name, target=target)
+    root = milestone_root(name)
+    root.mkdir(parents=True, exist_ok=True)
+
+    # The report is written whether or not it passed. A milestone that fell
+    # short must leave behind the evidence of exactly how short, or the next
+    # run rediscovers it from scratch.
+    report = complete_document(
+        result, package_dir=root / "package",
+        build_command=" ".join(build_command(name, target=target,
+                                             sources=sources)))
+    (root / "VALIDATION.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n")
+
+    for inv in result.invariants:
+        print(f"  [{'PASS' if inv.ok else 'FAIL'}] {inv.name}: {inv.detail}",
+              flush=True)
+
+    if not result.ok:
+        names = ", ".join(i.name for i in result.failures)
+        print(f"milestone {name}: NOT frozen - failing invariants: {names}\n"
+              f"  evidence: {root / 'VALIDATION.json'}", file=sys.stderr,
+              flush=True)
+        return 1
+
+    frozen = root / "package"
+    if frozen.exists():
+        shutil.rmtree(frozen)
+    shutil.copytree(package_dir, frozen)
+    # Read-only, because "immutable" that relies on nobody typing into it is a
+    # description rather than a property.
+    for path in frozen.rglob("*"):
+        if path.is_file():
+            path.chmod(0o444)
+
+    complete_path(name).write_text(json.dumps(report, indent=2,
+                                              sort_keys=True) + "\n")
+    print(f"milestone {name}: COMPLETE - {result.shipped} crops frozen at "
+          f"{frozen}", flush=True)
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--milestone", required=True, choices=sorted(MILESTONES))
+    parser.add_argument("--stage", required=True,
+                        choices=["build", "freeze", "status"])
+    parser.add_argument("--sources", nargs="+", default=None,
+                        help="source ids this milestone covers; defaults to the "
+                             "eight with crops on disk")
+    args = parser.parse_args(argv)
+    sources = args.sources or M1_SOURCES
+
+    if args.stage == "status":
+        for name in sorted(MILESTONES):
+            print(f"{name}: {'COMPLETE' if is_complete(name) else 'pending'}")
+        return 0
+    if args.stage == "build":
+        return stage_build(args.milestone, sources)
+    return stage_freeze(args.milestone, sources)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2256,7 +2256,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     plans = build_plans()
     planned = {p.key for p in plans}
     report["build"] = dict(stamp)
-    missing = set(report["gate"]["release_ready"]) - planned
+    # A product that passes the gate but has no AOI plan would be skipped in
+    # silence, and a smoke build that skips a product proves nothing about it.
+    #
+    # `--only-source` narrows what this run claims to cover, so it narrows what
+    # the guard demands: naming the sources IS the statement that the others
+    # are out of scope, and it is recorded in the report. Without it the guard
+    # is unchanged and still covers everything the gate passed. This is what
+    # lets a milestone build over an existing pool proceed while a source that
+    # has no crops yet - at_bev, admitted by the private gate on 2026-08-11 and
+    # not yet fetched - is still waiting for its plan.
+    covered = set(report["gate"]["release_ready"])
+    if args.only_source:
+        in_scope = set(args.only_source)
+        covered = {key for key in covered if key.split("/")[0] in in_scope}
+    missing = covered - planned
     if missing:
         raise SystemExit(f"no AOI plan for release-ready product(s) {sorted(missing)}; "
                          f"a smoke build that skips a product proves nothing about it")

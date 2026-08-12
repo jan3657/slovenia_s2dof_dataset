@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=s2dof-milestone
+#SBATCH --partition=e7
+#SBATCH --time=14-00:00:00
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=192G
+# One GPU, because the scene-family labeller is RemoteCLIP ViT-L/14 and it is
+# the only stage that is not numpy. Measured 12.6 ms/crop on an L40S against
+# 105 ms just to decode and preprocess, so the GPU is not the bottleneck - but
+# without one the encode falls back to CPU and competes with QC for the same
+# cores. `label_scene.select_device()` picks cuda when it is there.
+#SBATCH --gres=gpu:1
+#SBATCH --output=/ceph/projects/e7/jd3099/s2dof/logs/%x-%j.out
+#SBATCH --error=/ceph/projects/e7/jd3099/s2dof/logs/%x-%j.out
+#
+# The milestone chain, owned by the scheduler rather than by a login shell.
+#
+# Why the scheduler and not nohup: `nohup` on nsc-login2 dies at logout
+# (Linger=no, and nsc-login round-robins across three addresses, so which login
+# node you land on is luck). `e7` gives 14 days with no per-user cap, 64 cores
+# against a login node's 12, and a job id that survives everything.
+#
+# Why the proxy and not direct egress: compute nodes hold RFC1918 IPv4 with no
+# NAT, so a direct route reaches only the dual-stack hosts - measured, 3 of 17.
+# `egress.py` decides this per node and needs no help here; what it must NOT
+# find is a stale NO_PROXY, which libcurl lets override GDAL_HTTP_PROXY.
+#
+# Each stage is idempotent and refuses to touch a milestone that is already
+# complete, so re-queueing this script after a failure re-runs only what did
+# not finish. A failure in a later milestone cannot reach an earlier one: the
+# freeze stage refuses to rewrite a COMPLETE.json.
+#
+#   sbatch scripts/slurm_milestone.sbatch            # whole chain
+#   sbatch scripts/slurm_milestone.sbatch 50k        # one milestone
+set -uo pipefail
+
+PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+VENV=/ceph/grid/home/jd3099/venvs/satellite_upscaling
+export AERIAL_WORK_ROOT=${AERIAL_WORK_ROOT:-/ceph/projects/e7/jd3099/s2dof}
+export AERIAL_STORE=${AERIAL_STORE:-/ceph/grid/home/jd3099/corpus/pilot50k}
+
+# Leave two cores for the parent, as `parallel.default_workers` does; setting it
+# explicitly means the value does not change with whatever the scheduler
+# happened to allocate.
+export AERIAL_WORKERS=${AERIAL_WORKERS:-30}
+
+# A wildcard no_proxy is the 2026-08-10 stall: 14 of 17 hosts had no route,
+# timed out, and shed 16,494 crops. Clear it and let egress.py decide.
+unset NO_PROXY no_proxy
+
+cd "$PROJECT_DIR" || exit 2
+# shellcheck disable=SC1091
+source "$VENV/bin/activate" || exit 2
+
+MILESTONES=("${@:-50k 200k 1m}")
+# shellcheck disable=SC2206
+MILESTONES=(${MILESTONES[*]})
+
+echo "=== milestone chain on $(hostname) job ${SLURM_JOB_ID:-none} ==="
+echo "  work root : $AERIAL_WORK_ROOT"
+echo "  store     : $AERIAL_STORE"
+echo "  milestones: ${MILESTONES[*]}"
+echo "  started   : $(date '+%F %T')"
+
+for M in "${MILESTONES[@]}"; do
+    echo ""
+    echo "=== milestone $M ==="
+    if python scripts/milestone_build.py --milestone "$M" --stage status \
+            | grep -q "^$M: COMPLETE"; then
+        echo "  already complete; skipping"
+        continue
+    fi
+
+    python scripts/milestone_build.py --milestone "$M" --stage build
+    build_rc=$?
+    if [ "$build_rc" -ne 0 ]; then
+        echo "  build failed (exit $build_rc); stopping before later milestones"
+        exit "$build_rc"
+    fi
+
+    python scripts/milestone_build.py --milestone "$M" --stage freeze
+    freeze_rc=$?
+    if [ "$freeze_rc" -ne 0 ]; then
+        # A milestone that validated short is a real result, recorded in
+        # VALIDATION.json. Stopping here is deliberate: the next milestone
+        # builds on this one's crops, and continuing past a failed invariant
+        # would carry the defect forward rather than leave it visible.
+        echo "  freeze refused (exit $freeze_rc); see VALIDATION.json"
+        exit "$freeze_rc"
+    fi
+    echo "  milestone $M COMPLETE"
+done
+
+echo ""
+echo "=== chain finished $(date '+%F %T') ==="
