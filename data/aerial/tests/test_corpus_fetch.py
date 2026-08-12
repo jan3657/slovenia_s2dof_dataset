@@ -1693,6 +1693,62 @@ def test_a_host_whose_permits_are_gone_is_not_revived(tmp_path):
     assert b.is_open("h")
 
 
+def test_a_fully_resumed_run_builds_no_drivers_at_all(tmp_path):
+    """A resume over crops that are all on disk makes no contact with a host.
+
+    `fetch_crop` answered `skipped` from the sidecar, but only after
+    `run_group` had built a driver pair - an HTTP session, opened inside the
+    host's semaphore. Over the 57,961 already-fetched groups of the 50k
+    milestone that is a quarter of an hour of a resume spent opening sessions
+    to be told nothing, serialised at the lane's width.
+    """
+    entries = _entries_for(_cell_tifs(tmp_path, 2))
+    root = tmp_path / "corpus"
+    fetch_pool(entries, driver_for=lambda e: (CogRaster(), _LocalTransport()),
+               out_root=root, workers=2)
+
+    calls = []
+
+    def counting_driver_for(entry):
+        calls.append(entry.crop_id)
+        raise AssertionError("a settled group must not build a driver")
+
+    report = fetch_pool(entries, out_root=root, driver_for=counting_driver_for,
+                        workers=2)
+    assert calls == [], f"built {len(calls)} drivers for crops already on disk"
+    assert report.written == 0
+    assert report.skipped == len(entries)
+
+
+def test_a_settled_group_is_collected_even_when_its_host_is_open(tmp_path):
+    """A crop already on disk makes no request, so a tripped host cannot shed
+    it. Resuming after a run that opened a breaker must still see its work."""
+    from data.aerial.corpus import fetch as fetch_module
+
+    entries = _entries_for(_cell_tifs(tmp_path, 2))
+    root = tmp_path / "corpus"
+    fetch_pool(entries, driver_for=lambda e: (CogRaster(), _LocalTransport()),
+               out_root=root, workers=2)
+
+    class AlwaysOpen(fetch_module._HostBreaker):
+        def is_open(self, host):        # every host is tripped
+            return True
+
+    def never_called(entry):
+        raise AssertionError("a settled group must not build a driver")
+
+    original = fetch_module._HostBreaker
+    fetch_module._HostBreaker = AlwaysOpen
+    try:
+        report = fetch_pool(entries, out_root=root, workers=2,
+                            driver_for=never_called)
+    finally:
+        fetch_module._HostBreaker = original
+
+    assert report.skipped == len(entries)
+    assert report.rejections.get("host_circuit_open", 0) == 0
+
+
 def test_a_late_thread_gives_its_permit_back(tmp_path):
     """A slot retired by a timeout is restored when its thread finishes.
 

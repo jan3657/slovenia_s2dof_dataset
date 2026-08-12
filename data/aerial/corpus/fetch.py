@@ -1116,9 +1116,46 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                            out_root=out_root, tile_cache=tile_cache)
                 for entry in group]
 
+    def settled_group(group: list[PoolEntry]) -> list[FetchOutcome] | None:
+        """The outcomes for a group that is already entirely on disk, or None.
+
+        `fetch_crop` answers `skipped` from a sidecar before it reads anything,
+        but only after `run_group` has built a driver pair - which opens an
+        HTTP session, and does it inside the host's semaphore, so a resume
+        serialises session construction at the lane's width. Over 57,961
+        already-fetched groups that is the whole first quarter-hour of a resume
+        spent contacting hosts to be told nothing.
+
+        Deciding it here changes no outcome: every crop returns exactly what
+        `fetch_crop` would have returned, read from the same sidecars.
+        """
+        outcomes = []
+        for entry in group:
+            _png, sidecar_path, reject_path = _sidecar_paths(out_root, entry)
+            if sidecar_path.exists():
+                outcomes.append(FetchOutcome(
+                    entry.crop_id, "skipped", "already_ingested",
+                    record=read_ingest_record(sidecar_path)))
+            elif reject_path.exists():
+                prior = json.loads(reject_path.read_text())
+                outcomes.append(FetchOutcome(
+                    entry.crop_id, "skipped", prior["reason"],
+                    prior.get("detail", "")))
+            else:
+                return None          # something here still needs the network
+        return outcomes
+
     def one_group(item) -> list[FetchOutcome]:
         key, group = item
         host = host_of(group[0])
+        # Before the breaker and before the semaphore, because a group that is
+        # already on disk needs neither: it makes no request, so it cannot be
+        # shed by a tripped host and must not queue behind one. A resume over a
+        # host whose breaker is open still collects its finished crops.
+        settled = settled_group(group)
+        if settled is not None:
+            release_tiles(group)
+            return settled
         if breaker.is_open(host):
             # Held, not shed: the tiles stay claimed because the deferred phase
             # still owes their single release.
