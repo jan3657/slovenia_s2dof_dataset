@@ -76,22 +76,33 @@ for M in "${MILESTONES[@]}"; do
     # missing and a top-up either supplies it or does not. Retrying past that
     # would spin against a shortfall the fetch cannot close, which is a supply
     # problem to report rather than to grind at.
-    for attempt in 1 2; do
-        python scripts/milestone_build.py --milestone "$M" --stage build
-        build_rc=$?
-        if [ "$build_rc" -ne 0 ]; then
-            echo "  build failed (exit $build_rc); stopping before later milestones"
-            exit "$build_rc"
-        fi
-
-        python scripts/milestone_build.py --milestone "$M" --stage freeze
-        freeze_rc=$?
-        [ "$freeze_rc" -eq 0 ] && break
-
-        if [ "$attempt" -eq 1 ]; then
-            echo "  freeze refused; topping up the fetch and rebuilding once"
-            python scripts/milestone_build.py --milestone "$M" --stage topup
-        fi
+    #
+    # AERIAL_STAGES overrides the sequence, so a run whose build already
+    # produced a package can resume at `topup` instead of spending two hours
+    # rebuilding a package it is about to replace. The default is the full
+    # sequence and is what an unattended re-queue gets.
+    freeze_rc=1
+    for STAGE in ${AERIAL_STAGES:-build freeze topup build freeze}; do
+        python scripts/milestone_build.py --milestone "$M" --stage "$STAGE"
+        rc=$?
+        case "$STAGE" in
+            freeze)
+                freeze_rc=$rc
+                [ "$rc" -eq 0 ] && break        # frozen; the rest is moot
+                echo "  freeze refused (exit $rc); continuing the sequence"
+                ;;
+            build)
+                if [ "$rc" -ne 0 ]; then
+                    echo "  build failed (exit $rc); stopping before later milestones"
+                    exit "$rc"
+                fi
+                ;;
+            topup)
+                # A topup that fetched nothing is not fatal on its own: the
+                # rebuild that follows reports the shortfall properly.
+                [ "$rc" -ne 0 ] && echo "  topup exit $rc; rebuilding anyway"
+                ;;
+        esac
     done
 
     if [ "$freeze_rc" -ne 0 ]; then
