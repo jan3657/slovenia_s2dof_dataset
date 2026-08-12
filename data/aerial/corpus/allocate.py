@@ -101,8 +101,8 @@ def quota_table(total: int, family_shares: Mapping[str, Fraction]
 # Evaluation order. `blocking_cap` names the FIRST cap that would be violated;
 # the fill loop counts rejections per cap, so a cell blocked by two caps shows
 # both in aggregate in the shortfall report.
-CAP_NAMES = ("provider", "survey", "admin_region", "source_tile",
-             "spatial_cell", "min_separation")
+CAP_NAMES = ("provider", "source_share", "survey", "admin_region",
+             "source_tile", "spatial_cell", "min_separation")
 
 
 @dataclass(frozen=True)
@@ -123,6 +123,16 @@ class Caps:
       which the dataset card states explicitly rather than leaving implicit.
     """
     provider_share: Fraction = Fraction(50, 100)
+    # Corpus-wide, and the only cap that is. Every other share cap is keyed
+    # `(block, ...)`, and the provider cap - the one that is about who supplied
+    # the pixels - exempts `naip` outright for the reason stated above. So
+    # nothing bounded a single source's share of the WHOLE corpus, and the
+    # first 50k build shipped 61.6% NAIP with every per-block cap satisfied.
+    #
+    # Parent v1.4 §3 caps NAIP at 35%. This build carries an approved soft cap
+    # of 50%, which is a weakening of the spec and is recorded as such in the
+    # milestone document rather than left implicit here.
+    source_share: Fraction = Fraction(50, 100)
     survey_share: Fraction = Fraction(15, 100)
     admin_region_share: Fraction = Fraction(20, 100)
     per_source_tile: int = 4
@@ -148,7 +158,12 @@ class CapLedger:
         self.block_targets = dict(block_targets)
         self._counts: dict[str, dict] = {
             name: defaultdict(int) for name in
-            ("provider", "survey", "admin_region", "source_tile", "spatial_cell")}
+            ("provider", "survey", "admin_region", "source_tile",
+             "spatial_cell", "source_share")}
+        # The corpus target, not a block's: the source cap is the one cap that
+        # spans blocks, because a source serving two blocks is still one
+        # source and a per-block reset would let it reach the share twice.
+        self._corpus_target = sum(self.block_targets.values())
         self._sep = SpatialIndex(caps.min_separation_m)
 
     def limit(self, name: str, block: str) -> int:
@@ -157,9 +172,14 @@ class CapLedger:
                  "admin_region": self.caps.admin_region_share}[name]
         return int(Fraction(share) * self.block_targets.get(block, 0))
 
+    def source_limit(self) -> int:
+        """How many crops one source may contribute to the whole corpus."""
+        return int(Fraction(self.caps.source_share) * self._corpus_target)
+
     @staticmethod
     def _keys(c) -> dict[str, object]:
         return {"provider": (c.block, c.provider),
+                "source_share": getattr(c, "source_id", None),
                 "survey": (c.block, c.survey_id),
                 "admin_region": (c.block, c.admin_region),
                 "source_tile": c.tile_id,
@@ -170,6 +190,8 @@ class CapLedger:
         if c.block not in self.caps.provider_cap_exempt_blocks:
             if self._counts["provider"][keys["provider"]] >= self.limit("provider", c.block):
                 return "provider"
+        if self._counts["source_share"][keys["source_share"]] >= self.source_limit():
+            return "source_share"
         for name in ("survey", "admin_region"):
             if self._counts[name][keys[name]] >= self.limit(name, c.block):
                 return name

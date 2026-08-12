@@ -128,8 +128,8 @@ _M_PER_DEG = math.pi * 6_371_007.181 / 180.0
 # caps. The share caps are fractions OF THE BLOCK TARGET, and these unit tests
 # use targets of 5-20 crops, where int(0.15 * 5) == 0 would block everything.
 LOOSE = Caps(provider_share=Fraction(10), survey_share=Fraction(10),
-             admin_region_share=Fraction(10), per_source_tile=999,
-             per_spatial_cell_default=999)
+             admin_region_share=Fraction(10), source_share=Fraction(10),
+             per_source_tile=999, per_spatial_cell_default=999)
 
 
 @dataclass(frozen=True)
@@ -138,6 +138,7 @@ class C:
     cap test states its own inputs; end-to-end tests use corpus_factory."""
     crop_id: str
     block: str = "naip"
+    source_id: str = "us_naip"
     provider: str = "usda"
     survey_id: str = "s0"
     admin_region: str = "R0"
@@ -149,9 +150,9 @@ class C:
     dedup_survivor: bool = True
 
 
-def test_cap_names_are_the_documented_six():
-    assert CAP_NAMES == ("provider", "survey", "admin_region", "source_tile",
-                         "spatial_cell", "min_separation")
+def test_cap_names_are_the_documented_caps_in_evaluation_order():
+    assert CAP_NAMES == ("provider", "source_share", "survey", "admin_region",
+                         "source_tile", "spatial_cell", "min_separation")
 
 
 def test_default_caps_are_the_design_numbers():
@@ -191,6 +192,75 @@ def test_provider_cap_does_apply_to_the_other_two_blocks():
     blocked = C(crop_id="x9", block="eu_rest", tile_id="t9",
                 spatial_cell_id="c9", centroid_lonlat=(16.0, 46.0))
     assert ledger.blocking_cap(blocked) == "provider"
+
+
+def test_no_single_source_may_exceed_its_share_of_the_whole_corpus():
+    """The corpus-wide anti-dominance cap, which no per-block cap supplies.
+
+    Every existing cap is keyed `(block, ...)`, and the provider cap - the only
+    one about who supplied the pixels - exempts `naip` outright, because parent
+    §3 defines that block as a single programme. Nothing therefore bounded one
+    source's share of the CORPUS, and the first 50k build shipped 61.6% NAIP
+    while every per-block cap was satisfied.
+
+    Adding supply cannot fix that on its own: the allocator would keep taking
+    NAIP wherever NAIP was admissible, and keep failing the same invariant.
+    """
+    ledger = CapLedger(replace(LOOSE, source_share=Fraction(50, 100)),
+                       {"naip": 6, "eu_rest": 4})
+    for i in range(5):
+        c = C(crop_id=f"n{i}", block="naip", source_id="us_naip",
+              tile_id=f"t{i}", spatial_cell_id=f"c{i}",
+              centroid_lonlat=(15.0 + i * 0.1, 46.0))
+        assert ledger.blocking_cap(c) is None, f"blocked early at {i}"
+        ledger.admit(c)
+
+    # Half of the ten-crop corpus is now us_naip, so the next one is refused
+    # even though its own block still has room and no per-block cap binds.
+    over = C(crop_id="n9", block="naip", source_id="us_naip", tile_id="t9",
+             spatial_cell_id="c9", centroid_lonlat=(17.0, 46.0))
+    assert ledger.blocking_cap(over) == "source_share"
+
+    # A different source is unaffected: the cap is per source, not a global
+    # brake on the allocator.
+    other = C(crop_id="e0", block="eu_rest", source_id="es_pnoa", tile_id="t8",
+              spatial_cell_id="c8", centroid_lonlat=(18.0, 46.0))
+    assert ledger.blocking_cap(other) is None
+
+
+def test_the_source_cap_is_counted_across_blocks_not_within_one():
+    """A source serving two blocks is still one source.
+
+    us_naip only serves `naip` today, but ch_swisstopo already appears in
+    si_neighbours and at_bev is planned for eu_rest; a cap that reset per block
+    would let a source reach 50% of each and dominate the corpus anyway.
+    """
+    ledger = CapLedger(replace(LOOSE, source_share=Fraction(50, 100)),
+                       {"naip": 4, "eu_rest": 4})
+    for i, block in enumerate(("naip", "naip", "eu_rest", "eu_rest")):
+        ledger.admit(C(crop_id=f"x{i}", block=block, source_id="one_source",
+                       tile_id=f"t{i}", spatial_cell_id=f"c{i}",
+                       centroid_lonlat=(15.0 + i * 0.1, 46.0)))
+    blocked = C(crop_id="x9", block="eu_rest", source_id="one_source",
+                tile_id="t9", spatial_cell_id="c9", centroid_lonlat=(19.0, 46.0))
+    assert ledger.blocking_cap(blocked) == "source_share"
+
+
+def test_releasing_a_crop_gives_its_source_budget_back():
+    """`admit` and `release` are exact inverses; the entropy repair swaps
+    crops out and would otherwise leak source budget on every swap."""
+    ledger = CapLedger(replace(LOOSE, source_share=Fraction(50, 100)),
+                       {"naip": 4})
+    crops = [C(crop_id=f"x{i}", source_id="us_naip", tile_id=f"t{i}",
+               spatial_cell_id=f"c{i}", centroid_lonlat=(15.0 + i * 0.1, 46.0))
+             for i in range(2)]
+    for c in crops:
+        ledger.admit(c)
+    extra = C(crop_id="x9", source_id="us_naip", tile_id="t9",
+              spatial_cell_id="c9", centroid_lonlat=(17.0, 46.0))
+    assert ledger.blocking_cap(extra) == "source_share"
+    ledger.release(crops[0])
+    assert ledger.blocking_cap(extra) is None
 
 
 def test_source_tile_cap_is_four():

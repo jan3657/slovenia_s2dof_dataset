@@ -456,11 +456,18 @@ def test_the_qc_report_accounts_for_every_candidate_exactly_once(corpus):
 
 
 def test_the_qc_report_names_every_cap_even_when_it_never_bound(corpus):
+    """Against CAP_NAMES itself, not a copy of it.
+
+    A hardcoded list here says nothing about the report's contract and
+    silently goes stale: it did exactly that when the corpus-wide
+    `source_share` cap was added, failing on the one report that had correctly
+    started naming it.
+    """
+    from data.aerial.corpus.allocate import CAP_NAMES
+
     report = qc_report(corpus["candidates"], corpus["alloc"],
                        corpus["split_result"], _rows(corpus))
-    assert set(report["cap_rejections"]) == {
-        "provider", "survey", "admin_region", "source_tile", "spatial_cell",
-        "min_separation"}
+    assert set(report["cap_rejections"]) == set(CAP_NAMES)
 
 
 def test_distribution_statistics_cover_block_family_season_provider_region(corpus):
