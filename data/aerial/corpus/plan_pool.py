@@ -37,6 +37,8 @@ import dataclasses
 import hashlib
 import json
 import math
+import os
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from fractions import Fraction
@@ -671,10 +673,23 @@ def write_pool(result: PoolResult, path: Path, *, stamp: Mapping | None = None) 
     payload = _pool_to_json(result)
     if stamp is not None:
         payload["build"] = dict(stamp)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, sort_keys=True,
-                              separators=(",", ":")) + "\n")
-    tmp.replace(path)
+    # A UNIQUE temp name, not `path + ".tmp"`. Two writers sharing one temp
+    # name do not merely interleave: the first `replace` moves the file out
+    # from under the second, whose own `replace` then fails with
+    # FileNotFoundError. That is a live hazard now that lanes run concurrently
+    # over one output root - `fetch._atomic_write` already uses `mkstemp` for
+    # the same reason, and this was the one artefact that did not.
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent),
+                                    prefix=path.name + ".", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(payload, sort_keys=True,
+                                    separators=(",", ":")) + "\n")
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
