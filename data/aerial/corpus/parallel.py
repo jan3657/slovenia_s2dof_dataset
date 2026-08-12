@@ -15,6 +15,15 @@ Processes, not threads: the work is CPU-bound numpy and the GIL would serialise
 threads. The functions passed here must therefore be module-level and their
 arguments picklable.
 
+Those processes are started by `forkserver`, never by `fork`. This map runs
+AFTER `fetch_pool`, in a process that by explicit design still holds parked
+libcurl/GDAL bodies, the stall watchdog, and the resolver's daemon threads. A
+`fork` child inherits the parent's memory - including every held mutex - but
+only the calling thread, so a worker landing mid-GDAL or mid-PROJ lock blocks
+on a lock no surviving thread can ever release: no traceback, no CPU, no
+timeout. `forkserver` forks from a clean single-threaded server captured before
+those threads exist, so the child starts with no inherited locks.
+
 `ordered_map_threads` is the same contract over a THREAD pool, for the stages
 whose per-item cost is a network wait rather than numpy - WorldCover
 refinement, where every worker sits in libcurl. Same ordering guarantee, same
@@ -23,6 +32,7 @@ waits on, and both live here so that worker policy has one home either way.
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -30,6 +40,16 @@ from typing import TypeVar
 
 T = TypeVar("T")
 R = TypeVar("R")
+
+
+def _pool_context() -> multiprocessing.context.BaseContext:
+    """The start method every process pool in this pipeline uses.
+
+    One function so the choice has a single home and a test can assert it
+    without starting a pool. See the module docstring for why `fork` is a
+    deadlock here rather than a preference.
+    """
+    return multiprocessing.get_context("forkserver")
 
 
 def default_workers() -> int:
@@ -76,7 +96,8 @@ def ordered_map(fn: Callable[[T], R], items: Sequence[T], *,
     items = list(items)
     if workers <= 1 or len(items) <= 1:
         return tuple(fn(item) for item in items)
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=workers,
+                             mp_context=_pool_context()) as pool:
         return tuple(pool.map(fn, items, chunksize=chunksize))
 
 

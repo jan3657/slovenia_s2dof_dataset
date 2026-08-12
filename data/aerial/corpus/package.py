@@ -28,6 +28,7 @@ from typing import Mapping, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from PIL import Image
 
 from data.aerial.corpus.allocate import CAP_NAMES
 from data.aerial.corpus.ccr import CANONICAL_GSD_M, ccr_gaps, ccr_to_json
@@ -47,6 +48,14 @@ _TAR_MODE = 0o644
 
 class PackagingRefused(RuntimeError):
     """Packaging found a reason the corpus may not be written as a release."""
+
+
+class CorruptCrop(PackagingRefused):
+    """A crop's bytes on disk no longer parse as the image its sidecar claims.
+
+    Distinct from `PackagingRefused` because the remedy is different: a rights
+    refusal needs a licence decision, whereas this needs the crop re-fetched.
+    """
 
 
 # Directory names that assert publication. A non-distributable build written
@@ -262,13 +271,53 @@ def write_shards(rows: Sequence[Mapping], out_dir: Path, *, crops_root: Path,
                 sidecar = json.dumps(dict(row), sort_keys=True).encode()
                 _tar_add(tar, f"{row['crop_id']}.json", sidecar)
                 png = (Path(crops_root) / row["png_path"]).read_bytes()
+                _verify_png(png, row["crop_id"])
                 _tar_add(tar, f"{row['crop_id']}.png", png)
-        blob = path.read_bytes()
+        digest, size = _digest_file(path)
         shards.append(ShardRecord(name=name,
                                   crop_ids=tuple(r["crop_id"] for r in chunk),
-                                  sha256=hashlib.sha256(blob).hexdigest(),
-                                  bytes=len(blob)))
+                                  sha256=digest,
+                                  bytes=size))
     return tuple(shards)
+
+
+def _verify_png(payload: bytes, crop_id: str) -> None:
+    """Re-check a crop's PNG structure against the bytes about to be shipped.
+
+    `fetch._atomic_write` is mkstemp+replace with no `fsync` on either the file
+    or its directory, so on CephFS a node loss can commit the rename ahead of
+    the data. That leaves a truncated PNG whose sidecar records a successful
+    fetch, and nothing between fetch and here ever re-read those bytes.
+
+    `verify()` checks the chunk CRCs - which is what catches truncation - for
+    ~2.8 ms, against ~17 ms to decode the pixels in full. Over a million crops
+    that is 47 minutes rather than 4.7 hours, for the same answer to the
+    question actually being asked.
+    """
+    try:
+        Image.open(io.BytesIO(payload)).verify()
+    except Exception as exc:
+        raise CorruptCrop(
+            f"crop {crop_id!r} failed PNG verification ({exc}); its sidecar "
+            f"records a successful fetch, so the file was damaged after it was "
+            f"written. Refusing to ship it - delete the crop and its sidecar to "
+            f"have the next fetch re-acquire it.") from exc
+
+
+def _digest_file(path: Path, block: int = 1 << 20) -> tuple[str, int]:
+    """sha256 and size of a file, streamed.
+
+    `smoke_build` sizes shards as `limit // 2` - two shards for the whole
+    corpus however large - so reading one into a `bytes` to hash it allocates
+    47 GB at the 50k milestone and 943 GB at 1M. Nothing about a digest needs
+    the bytes resident; `freeze_release` already streams in 1 MiB blocks.
+    """
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as handle:
+        while chunk := handle.read(block):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
 
 
 def write_metadata_table(rows: Sequence[Mapping], path: Path) -> Path:

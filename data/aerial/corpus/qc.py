@@ -408,10 +408,22 @@ def check_oblique(geometry: str) -> CheckResult:
 def delivered_bbox(provenance: Provenance) -> tuple[float, float, float, float]:
     """The ground one native read actually delivered. Transform and window are
     both NATIVE, so a 0.5 m source reading a 2048 px window lands on the same
-    1024 m of ground as a 1.0 m source reading 1024 px."""
+    1024 m of ground as a 1.0 m source reading 1024 px.
+
+    The corners are SORTED, not named positionally. `f` is the northern edge
+    only when `e` is negative; on a south-up raster (row 0 at the southern
+    edge, as AT BEV's national DOP BigTIFFs are stored) it is the southern
+    edge, and naming them positionally inverts the box. An inverted box makes
+    `uncovered_gap_m` report a hole exactly the height of the crop, failing a
+    geometrically correct read. This is the same assumption
+    `rasterio.windows.from_bounds` makes, and the reason
+    `drivers/raster/affine_window` and `probe/checks` both sort here too.
+    """
     a, _, c, _, e, f = provenance.transform
     _, _, w, h = provenance.native_window
-    return (c, f + e * h, c + a * w, f)
+    xmin, xmax = sorted((c, c + a * w))
+    ymin, ymax = sorted((f, f + e * h))
+    return (xmin, ymin, xmax, ymax)
 
 
 def uncovered_gap_m(bbox: tuple[float, float, float, float],

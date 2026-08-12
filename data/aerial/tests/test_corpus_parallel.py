@@ -8,6 +8,7 @@ import os
 import time
 from unittest import mock
 
+from data.aerial.corpus import parallel
 from data.aerial.corpus.parallel import (
     default_workers, ordered_map, ordered_map_threads)
 
@@ -40,6 +41,24 @@ def test_one_worker_runs_inline_and_still_returns_a_tuple():
 
 def test_empty_input_is_allowed():
     assert ordered_map(_identity, [], workers=4) == ()
+
+
+def test_pool_does_not_fork_the_parent_process():
+    """`fork` from this parent is a deadlock, not a style preference.
+
+    `ordered_map` runs AFTER `fetch_pool`, in a process that by explicit design
+    still holds parked libcurl/GDAL bodies (`fetch.py`: "THE RUN COMPLETES ...
+    WITH THREADS STILL PARKED"), plus the stall watchdog and the resolver's
+    daemons. A child forked from a multithreaded parent inherits the memory of
+    every mutex but only the calling thread, so a worker that lands mid-GDAL or
+    mid-PROJ lock waits on a lock no surviving thread can release: no
+    traceback, no CPU, no timeout.
+
+    `forkserver` forks from a clean single-threaded server started before the
+    threads exist, which is why it is the fix rather than a preference.
+    """
+    ctx = parallel._pool_context()
+    assert ctx.get_start_method() == "forkserver"
 
 
 # --- the thread-pool sibling ------------------------------------------------

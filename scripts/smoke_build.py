@@ -2012,6 +2012,16 @@ def build_parser() -> argparse.ArgumentParser:
                              "sidecar; any crop it did not fetch is attempted "
                              "here, so run this only against a completed fetch "
                              "unless this machine can reach the endpoints too")
+    parser.add_argument("--fetched-only", action="store_true",
+                        help="--resume-fetched only: restrict the pool to crops "
+                             "already on disk and attempt no fetch at all. This "
+                             "is how a milestone is built over a knowingly "
+                             "incomplete fetch: resuming normally would retry "
+                             "every unfetched entry, and a retry this node "
+                             "cannot route persists a read_failed that retires "
+                             "the crop for good. Implies --allow-incomplete, "
+                             "because the whole point is that the fetch is "
+                             "incomplete and that is fine")
     parser.add_argument("--allow-incomplete", action="store_true",
                         help="resume even though some pool entries were never "
                              "fetched. Every one of them is retried here, and a "
@@ -2190,7 +2200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from data.aerial.corpus.candidate import read_parquet
     from data.aerial.corpus.ccr import build_ccr
     from data.aerial.corpus.ingest import POOL_FILENAME, run_ingest
-    from data.aerial.corpus.package import package
+    from data.aerial.corpus.package import SHARD_SIZE, package
     from data.aerial.corpus.plan_pool import (
         QUOTA_FAMILY_SHARES, pool_targets, read_pool,
     )
@@ -2297,6 +2307,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                                   "unfetched": unfetched,
                                   "unfetched_by_host": missing,
                                   "allow_incomplete": args.allow_incomplete}
+        if args.fetched_only:
+            # Restrict rather than retry: see `filter_pool_to_fetched`. Recorded
+            # in full, because "the pool shrank by 16,478" is a fact about this
+            # build that its report must carry rather than imply.
+            on_disk = filter_pool_to_fetched(out_root, pool.entries)
+            print(f"--fetched-only: {len(on_disk)} of {len(pool.entries)} pool "
+                  f"entries have pixels on disk; attempting no fetch", flush=True)
+            report["fetched_only"] = {
+                "pool_entries": len(pool.entries),
+                "kept": len(on_disk),
+                "dropped": len(pool.entries) - len(on_disk),
+                "dropped_by_host": missing}
+            pool = replace(pool, entries=tuple(on_disk))
+            missing, unfetched = {}, 0
         if unfetched and not args.allow_incomplete:
             raise SystemExit(
                 f"--resume-fetched: {unfetched} of {len(pool.entries)} pool "
@@ -2500,7 +2524,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                   # private build could not package at all: its redistribution
                   # rights are `unknown`, so verify_release_ready refused.
                   uses=build_uses,
-                  shard_size=max(1, args.limit // 2))
+                  # Two shards is right for a 200-crop smoke build and wrong
+                  # for every real one: at --limit 50000 it is a 47 GB tar, at
+                  # 1M a 943 GB one - unresumable to copy and unusable to
+                  # stream. Cap at the module's own SHARD_SIZE so a shard stays
+                  # a shard; the smoke build is below the cap and unchanged.
+                  shard_size=max(1, min(args.limit // 2, SHARD_SIZE)))
     report["timings"]["package_s"] = round(time.monotonic() - t_pkg, 1)
     report["package"] = {"rows": pkg.rows, "shards": len(pkg.shards),
                          "files": list(pkg.files),
@@ -2548,6 +2577,39 @@ def unfetched_by_host(out_root: Path, entries) -> dict:
         host = host_of(entry)
         missing[host] = missing.get(host, 0) + 1
     return dict(sorted(missing.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def filter_pool_to_fetched(out_root: Path, entries) -> list:
+    """The pool entries whose crop actually has pixels on disk.
+
+    `--resume-fetched` RETRIES every entry the earlier fetch did not write, and
+    that is usually right. It is wrong for a milestone build over a fetch that
+    is knowingly incomplete: a retry this node cannot route persists a
+    `read_failed` sidecar that retires the crop permanently, which is how 165
+    good crops were lost once already, and 16k unroutable entries would spend
+    the run's whole thread budget before the first QC check ran.
+
+    So this restricts the pool instead. The fetch stage then has nothing to
+    attempt - every remaining entry is `skipped`/`already_ingested` - and the
+    downstream stages run over exactly the crops that exist. Nothing is
+    retired, and nothing is faked: the pool that comes back IS the corpus on
+    disk, and the caller records how much of the original pool it dropped.
+
+    A crop with only a `.reject.json` is not kept. It has no pixels, so it
+    cannot be a candidate, and carrying it would only re-report a rejection
+    that the fetch already recorded.
+    """
+    from data.aerial.corpus.fetch import crop_png_path
+
+    kept = [entry for entry in entries
+            if (Path(out_root) / crop_png_path(entry)).with_suffix(".json").exists()]
+    if not kept:
+        raise SystemExit(
+            f"--fetched-only found no crops on disk under {out_root}: every one "
+            f"of the {len(list(entries))} pool entries is missing its "
+            f"`<crop_id>.json` sidecar. That is an empty or wrong --out, not a "
+            f"corpus of zero crops.")
+    return kept
 
 
 def _reject_breakdown(out_root: Path) -> dict:

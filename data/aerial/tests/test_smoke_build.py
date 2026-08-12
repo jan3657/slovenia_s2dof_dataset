@@ -287,6 +287,46 @@ def test_unfetched_entries_are_counted_by_host(tmp_path):
         "b.example": 1}
 
 
+def test_fetched_only_keeps_exactly_the_crops_that_are_on_disk(tmp_path):
+    """`--fetched-only` restricts the pool to crops that already exist.
+
+    The milestone build runs the downstream stages over a fetch that is
+    deliberately incomplete. Resuming it normally would RETRY every unfetched
+    entry, and a retry this node cannot route persists a `read_failed` that
+    retires the crop for good - the mechanism that permanently lost 165 good
+    crops once already. Restricting the pool means the fetch stage has nothing
+    to attempt, so the downstream stages run over exactly what is on disk and
+    nothing is retired to get there.
+
+    A crop that was REJECTED is not on disk as a crop, so it is dropped too:
+    the pool this leaves behind is the set of crops that have pixels.
+    """
+    from data.aerial.corpus.fetch import crop_png_path
+    import scripts.smoke_build as smoke
+
+    done, rejected, missing = (
+        _pool_entry("dof050__epsg3794__450_98", "https://a.example/x"),
+        _pool_entry("dof050__epsg3794__451_98", "https://a.example/x"),
+        _pool_entry("dof050__epsg3794__452_98", "https://b.example/x"))
+    for entry, suffix in ((done, ".json"), (rejected, ".reject.json")):
+        png = tmp_path / crop_png_path(entry)
+        png.parent.mkdir(parents=True, exist_ok=True)
+        png.with_name(f"{entry.crop_id}{suffix}").write_text("{}")
+
+    kept = smoke.filter_pool_to_fetched(tmp_path, [done, rejected, missing])
+    assert [e.crop_id for e in kept] == [done.crop_id]
+
+
+def test_fetched_only_on_an_empty_tree_is_an_error_not_an_empty_build(tmp_path):
+    """Nothing on disk means the wrong --out, not a corpus of zero crops."""
+    import pytest
+    import scripts.smoke_build as smoke
+
+    entry = _pool_entry("dof050__epsg3794__450_98", "https://a.example/x")
+    with pytest.raises(SystemExit, match="no crops on disk"):
+        smoke.filter_pool_to_fetched(tmp_path, [entry])
+
+
 def test_resume_fetched_refuses_an_incomplete_fetch(tmp_path, monkeypatch):
     import pytest
     import scripts.smoke_build as smoke

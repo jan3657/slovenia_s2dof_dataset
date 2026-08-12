@@ -302,6 +302,26 @@ def test_a_correctly_placed_read_passes_the_orthorectification_check():
     assert check_orthorectification(_prov(), bbox).status == "pass"
 
 
+def test_a_south_up_read_covers_its_ground_like_any_other():
+    """A south-up raster is not a defective one.
+
+    AT BEV's national DOP BigTIFFs store row 0 at the SOUTHERN edge: `e` is
+    positive and `f` is the south edge, not the north. `affine_window` and
+    `probe/checks` were both taught to sort the corners rather than name them
+    positionally; `delivered_bbox` was not, and returned an inverted box whose
+    `uncovered_gap_m` came back as the full crop height.
+
+    That fabricates an `orthorectification_error` on every crop from a source
+    whose georeferencing is perfectly correct - which reads as "this publisher
+    is broken" and invites dropping a good source.
+    """
+    bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
+    south_up = _prov(transform=(1.0, 0.0, 460_800.0, 0.0, 1.0, 100_352.0))
+    r = check_orthorectification(south_up, bbox)
+    assert r.status == "pass", r.detail
+    assert r.metrics["uncovered_gap_m"] == 0.0
+
+
 def test_a_displaced_read_is_an_orthorectification_error():
     bbox = (460_800.0, 100_352.0, 461_824.0, 101_376.0)
     shifted = _prov(transform=(1.0, 0.0, 460_812.0, 0.0, -1.0, 101_376.0))

@@ -19,8 +19,8 @@ from data.aerial.corpus.ccr import build_ccr
 from data.aerial.corpus.label_cover import CoverLabel
 from data.aerial.corpus.label_scene import SceneLabel, load_family_table
 from data.aerial.corpus.package import (
-    PackagingRefused, build_rows, refetch_record, verify_release_ready,
-    write_metadata_table, write_shards,
+    CorruptCrop, PackagingRefused, build_rows, refetch_record,
+    verify_release_ready, write_metadata_table, write_shards,
 )
 from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
 from data.aerial.corpus.season import season_shortfalls, season_table
@@ -317,6 +317,56 @@ def test_every_shipped_crop_appears_in_exactly_one_shard(corpus, tmp_path):
     seen = [cid for s in shards for cid in s.crop_ids]
     assert sorted(seen) == sorted(r["crop_id"] for r in rows)
     assert len(seen) == len(set(seen))
+
+
+def test_a_shard_is_hashed_without_being_read_into_memory(corpus, tmp_path,
+                                                          monkeypatch):
+    """The digest is streamed, so shard size does not set peak RSS.
+
+    `smoke_build` sizes shards as `limit // 2`, i.e. two shards for the whole
+    corpus however large it is. Hashing them by `path.read_bytes()` allocates
+    the entire tar: 47 GB at the 50k milestone and 943 GB at 1M. Nothing about
+    a digest requires the bytes to be resident, and `freeze_release` already
+    streams in 1 MiB blocks.
+    """
+    rows = _rows(corpus)
+    original = Path.read_bytes
+
+    def refuse(self, *a, **kw):
+        if self.suffix == ".tar":
+            raise AssertionError(f"whole shard read into memory: {self}")
+        return original(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    shards = write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                          shard_size=4)
+    monkeypatch.undo()
+    for s in shards:
+        blob = (tmp_path / "s" / s.name).read_bytes()
+        assert hashlib.sha256(blob).hexdigest() == s.sha256
+        assert s.bytes == len(blob)
+
+
+def test_a_truncated_png_refuses_to_ship(corpus, tmp_path):
+    """Every crop's PNG structure is re-checked against the bytes being tarred.
+
+    A crop is written to CephFS with no fsync (`fetch._atomic_write` does
+    mkstemp+replace only), survives a resume, and is read back by a different
+    process days later. On a node loss the rename can commit ahead of the data,
+    leaving a truncated file whose sidecar says the crop succeeded. Nothing
+    re-examined those bytes between fetch and the tar.
+
+    `Image.verify()` checks the chunk CRCs, which is what catches truncation,
+    and costs ~2.8 ms against ~17 ms for a full decode - 47 min rather than
+    4.7 h over a million crops.
+    """
+    rows = _rows(corpus)
+    victim = Path(corpus["crops_root"]) / rows[0]["png_path"]
+    blob = victim.read_bytes()
+    victim.write_bytes(blob[:len(blob) // 2])
+    with pytest.raises(CorruptCrop, match=rows[0]["crop_id"]):
+        write_shards(rows, tmp_path / "s", crops_root=corpus["crops_root"],
+                     shard_size=4)
 
 
 def test_a_row_whose_png_is_missing_refuses_rather_than_shipping_a_gap(
