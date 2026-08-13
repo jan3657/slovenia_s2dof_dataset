@@ -20,7 +20,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import tarfile
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -263,22 +265,42 @@ def write_shards(rows: Sequence[Mapping], out_dir: Path, *, crops_root: Path,
         chunk = ordered[index:index + shard_size]
         name = SHARD_NAME.format(index=index // shard_size)
         path = out_dir / name
-        with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as tar:
-            for row in chunk:
-                # `.json` before `.png` so the whole member list is sorted:
-                # WebDataset groups by basename and does not care, but a
-                # sorted listing is one less thing that can differ per run.
-                sidecar = json.dumps(dict(row), sort_keys=True).encode()
-                _tar_add(tar, f"{row['crop_id']}.json", sidecar)
-                png = (Path(crops_root) / row["png_path"]).read_bytes()
-                _verify_png(png, row["crop_id"])
-                _tar_add(tar, f"{row['crop_id']}.png", png)
+        # Built under a unique temporary name and renamed into place only once
+        # complete. A build that dies partway through otherwise leaves a
+        # truncated tar sitting at a finished shard's name, where it looks real
+        # to anything listing the directory and reaches the digest check as a
+        # corrupt corpus rather than as an interrupted build.
+        fd, tmp_name = tempfile.mkstemp(dir=str(out_dir), prefix=name + ".",
+                                        suffix=".part")
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            _fill_shard(tmp, chunk, crops_root)
+            tmp.replace(path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         digest, size = _digest_file(path)
         shards.append(ShardRecord(name=name,
                                   crop_ids=tuple(r["crop_id"] for r in chunk),
                                   sha256=digest,
                                   bytes=size))
     return tuple(shards)
+
+
+def _fill_shard(path: Path, chunk, crops_root: Path) -> None:
+    """Write one shard's members. Separated so the atomic-rename dance around
+    it stays readable."""
+    with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as tar:
+        for row in chunk:
+            # `.json` before `.png` so the whole member list is sorted:
+            # WebDataset groups by basename and does not care, but a sorted
+            # listing is one less thing that can differ per run.
+            sidecar = json.dumps(dict(row), sort_keys=True).encode()
+            _tar_add(tar, f"{row['crop_id']}.json", sidecar)
+            png = (Path(crops_root) / row["png_path"]).read_bytes()
+            _verify_png(png, row["crop_id"])
+            _tar_add(tar, f"{row['crop_id']}.png", png)
 
 
 def _verify_png(payload: bytes, crop_id: str) -> None:

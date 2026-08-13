@@ -347,6 +347,36 @@ def test_a_shard_is_hashed_without_being_read_into_memory(corpus, tmp_path,
         assert s.bytes == len(blob)
 
 
+def test_a_crash_mid_shard_leaves_no_shard_rather_than_half_of_one(
+        corpus, tmp_path, monkeypatch):
+    """A shard appears at its final name only once it is complete.
+
+    A build that dies partway through packaging used to leave a truncated
+    `crops-000NN.tar` sitting at the name a finished shard uses. It looks real
+    to anything that lists the directory, and the only thing that noticed was
+    the digest check - which reported it as a corrupt corpus rather than as an
+    interrupted build. Those need to be distinguishable.
+    """
+    rows = _rows(corpus)
+    real_add = tarfile.TarFile.addfile
+    calls = {"n": 0}
+
+    def die_partway(self, tarinfo, fileobj=None):
+        calls["n"] += 1
+        if calls["n"] > 1:          # after the first member, whatever the fixture size
+            raise RuntimeError("build died mid-shard")
+        return real_add(self, tarinfo, fileobj)
+
+    monkeypatch.setattr(tarfile.TarFile, "addfile", die_partway)
+    out = tmp_path / "s"
+    with pytest.raises(RuntimeError, match="died mid-shard"):
+        write_shards(rows, out, crops_root=corpus["crops_root"], shard_size=4)
+    monkeypatch.undo()
+
+    assert list(out.glob("crops-*.tar")) == [], (
+        "a partial shard was left at a finished shard's name")
+
+
 def test_a_truncated_png_refuses_to_ship(corpus, tmp_path):
     """Every crop's PNG structure is re-checked against the bytes being tarred.
 
