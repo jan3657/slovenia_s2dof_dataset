@@ -19,9 +19,9 @@ import pytest
 
 from data.aerial.corpus.milestone import (
     MAX_SOURCE_SHARE, QUOTA_TOLERANCE, check_built_quota, check_crop_count,
-    check_dedup, check_delivered_gsd, check_quota_units, check_rights_gate,
-    check_shard_digests, check_source_share, check_split_buffer,
-    complete_document, validate,
+    check_dedup, check_delivered_gsd, check_quota_units,
+    check_quota_units_present, check_rights_gate, check_shard_digests,
+    check_source_share, check_split_buffer, complete_document, validate,
 )
 from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES
 from data.aerial.corpus.splits import BUFFER_M
@@ -79,15 +79,66 @@ def test_the_design_mix_satisfies_every_quota_unit():
     assert check_built_quota(_rows()).ok
 
 
-def test_a_corpus_short_on_built_fails_even_when_it_hits_the_crop_count():
-    """The failure mode a scale-up is most likely to produce: the right number
-    of crops, reached by taking whatever was cheap to fetch."""
+def test_a_corpus_short_on_built_is_reported_but_does_not_block():
+    """The quota units are a target to work towards, not a gate.
+
+    Owner decision 2026-08-13: these are rough stratification numbers and the
+    achieved coverage may legitimately vary - the supply of alpine and dense
+    urban ground is what it is, and refusing a corpus over it would block on
+    geography rather than on quality. So a unit below target is REPORTED, with
+    its exact deviation, and does not refuse the freeze.
+
+    Reported, not silenced: the share, the target and the shortfall all reach
+    `VALIDATION.json`, so nobody has to rediscover that a corpus is 25% built
+    against a 36% target.
+    """
     starved = dict(_MIX, built=20, agriculture=38)
     assert sum(starved.values()) == 100
     result = check_built_quota(_rows(starved))
-    assert not result.ok
+    assert not result.ok, "the deviation must still be visible"
+    assert result.advisory is True, "a quota miss must not block the freeze"
     assert result.metrics["share"] == pytest.approx(0.20)
-    assert not check_quota_units(_rows(starved)).ok
+
+    units = check_quota_units(_rows(starved))
+    assert not units.ok and units.advisory is True
+    assert units.metrics["short_by"]["built"] == pytest.approx(0.16, abs=1e-6)
+
+
+def test_an_advisory_miss_does_not_fail_the_milestone(tmp_path):
+    """The whole point: a corpus that misses a quota still freezes."""
+    rows = _balanced()
+    for row in rows:                      # wipe mountain out entirely but one
+        if row["family"] == "mountain":
+            row["family"] = "forest"
+    rows[0]["family"] = "mountain"
+    package = _package(tmp_path / "pkg", rows)
+    result = validate(package, name="50k", target=100)
+    names = [i.name for i in result.failures]
+    assert "quota_units" not in names, f"quota still blocking: {names}"
+    assert result.ok, [i.detail for i in result.failures]
+
+
+def test_a_quota_unit_that_is_entirely_absent_still_fails():
+    """"Roughly 4%" and "none at all" are different claims.
+
+    The advisory rule covers sampling variation and real scarcity; it must not
+    quietly accept a corpus with no mountain crops whatsoever, which would mean
+    the labeller or the pool is broken rather than the ground being scarce.
+    """
+    gone = dict(_MIX, mountain=0, forest=22)
+    assert sum(gone.values()) == 100
+    result = check_quota_units_present(_rows(gone))
+    assert not result.ok
+    assert result.advisory is False, "a missing unit must block"
+    assert "mountain" in result.metrics["absent"]
+
+
+def test_a_unit_far_below_target_but_present_is_allowed():
+    """M1's real mix: mountain at 1.88% against a 4% target is scarcity, not a
+    broken pipeline, and must freeze."""
+    scaled = {u: c * 100 for u, c in _MIX.items()}
+    scarce = dict(scaled, mountain=188, forest=1800 + (400 - 188))
+    assert check_quota_units_present(_rows(scarce)).ok
 
 
 def test_a_unit_inside_tolerance_still_passes():

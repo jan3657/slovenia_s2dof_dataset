@@ -194,8 +194,16 @@ def stage_freeze(name: str, sources: list[str]) -> int:
         json.dumps(report, indent=2, sort_keys=True) + "\n")
 
     for inv in result.invariants:
-        print(f"  [{'PASS' if inv.ok else 'FAIL'}] {inv.name}: {inv.detail}",
-              flush=True)
+        if inv.ok:
+            mark = "PASS"
+        else:
+            # A missed target is not a failure, and printing it as one trains
+            # the reader to ignore real failures.
+            mark = "MISS" if inv.advisory else "FAIL"
+        print(f"  [{mark}] {inv.name}: {inv.detail}", flush=True)
+    if result.deviations:
+        print("  targets missed (recorded, not blocking): "
+              + ", ".join(i.name for i in result.deviations), flush=True)
 
     if not result.ok:
         names = ", ".join(i.name for i in result.failures)

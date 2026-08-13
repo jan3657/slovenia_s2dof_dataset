@@ -13,9 +13,24 @@ and not from the in-memory objects of the build. A build that miscounts its own
 output would otherwise validate itself against its own mistake, and the whole
 point of a freeze is to be checkable by someone who did not run it.
 
-Shortfalls are recorded, never rounded away. A milestone that reaches 47,900 of
-50,000 crops at the right mix is a real result and says so; one that reaches
-50,000 by quietly dropping the built quota is not, and fails.
+Two kinds of miss, recorded identically and treated differently.
+
+A BLOCKING invariant is a claim about correctness or licence: the crop count,
+the source cap, the split buffer, delivered GSD, the rights gate, dedup, the
+shard digests, the build stamp. Any of these failing means the corpus is wrong.
+
+An ADVISORY one is a claim about shape. The six quota units are rough
+stratification targets (owner decision 2026-08-13) and achieved coverage varies
+with what ground actually exists under an open licence - alpine and dense urban
+supply is scarce, and refusing a corpus over it would block on geography rather
+than on quality. Seasons are the same: this imagery is leaf-on or leaf-off and
+essentially never winter, so a four-season quota is unsatisfiable by
+construction.
+
+Advisory does NOT mean unrecorded. Every deviation, its target and its exact
+size reach `VALIDATION.json` and the top-level `deviations` list, so a reader
+learns that a corpus is 25% built against a 36% target without having to go
+looking. What advisory buys is that such a corpus can be frozen and used.
 """
 from __future__ import annotations
 
@@ -40,16 +55,28 @@ QUOTA_TOLERANCE = 0.004
 # 50%, which is a weakening of the spec and is therefore recorded in the
 # milestone document rather than left implicit in a constant.
 MAX_SOURCE_SHARE = 0.50
+
+# A quota unit below this fraction of its target is not scarce, it is missing.
+# The shares themselves are advisory (owner decision 2026-08-13: they are rough
+# stratification numbers and achieved coverage may vary), but "roughly 4%" and
+# "none at all" are different claims and only the first is a coverage outcome.
+GROSS_SHARE_FLOOR = 0.25
 NAIP_SOURCE_ID = "us_naip"
 
 
 @dataclass(frozen=True)
 class Invariant:
-    """One checkable property of a finished milestone."""
+    """One checkable property of a finished milestone.
+
+    `advisory` separates "this corpus is wrong" from "this corpus is not the
+    shape we aimed for". Both are recorded identically; only the first refuses
+    the freeze.
+    """
     name: str
     ok: bool
     detail: str
     metrics: Mapping[str, object] = field(default_factory=dict)
+    advisory: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,11 +88,18 @@ class MilestoneResult:
 
     @property
     def ok(self) -> bool:
-        return all(i.ok for i in self.invariants)
+        return all(i.ok for i in self.invariants if not i.advisory)
 
     @property
     def failures(self) -> tuple[Invariant, ...]:
-        return tuple(i for i in self.invariants if not i.ok)
+        """Blocking failures only. Advisory misses are in `deviations`."""
+        return tuple(i for i in self.invariants if not i.ok and not i.advisory)
+
+    @property
+    def deviations(self) -> tuple[Invariant, ...]:
+        """Targets the corpus did not hit, which it is allowed not to hit.
+        Recorded so a reader never has to rediscover them."""
+        return tuple(i for i in self.invariants if not i.ok and i.advisory)
 
 
 def _rows(package_dir: Path) -> list[dict]:
@@ -146,7 +180,8 @@ def check_quota_units(rows: Sequence[Mapping]) -> Invariant:
         else f"below target: {short}",
         {"shares": {k: round(v, 5) for k, v in sorted(shares.items())},
          "targets": {k: float(v) for k, v in QUOTA_FAMILY_SHARES.items()},
-         "tolerance": QUOTA_TOLERANCE, "short_by": short})
+         "tolerance": QUOTA_TOLERANCE, "short_by": short},
+        advisory=True)
 
 
 def check_built_quota(rows: Sequence[Mapping]) -> Invariant:
@@ -158,7 +193,37 @@ def check_built_quota(rows: Sequence[Mapping]) -> Invariant:
     return Invariant(
         "built_quota", share >= target - QUOTA_TOLERANCE,
         f"built {share:.4f} against target {target:.4f}",
-        {"built": built, "share": round(share, 5), "target": target})
+        {"built": built, "share": round(share, 5), "target": target},
+        advisory=True)
+
+
+def check_quota_units_present(rows: Sequence[Mapping]) -> Invariant:
+    """Every quota unit is represented at all. BLOCKING, unlike the shares.
+
+    The shares are advisory because achieved coverage legitimately varies with
+    what ground exists under an open licence - mountain at 1.88% against a 4%
+    target is scarcity, and refusing it would block on geography. A unit at
+    ZERO is a different claim: it means the labeller, the pool or the fetch is
+    broken, not that alpine terrain ran out.
+
+    `GROSS_SHARE_FLOOR` of the target is where "scarce" stops and "absent in
+    all but name" starts.
+    """
+    counts: dict[str, int] = {}
+    for row in rows:
+        unit = _unit_of(row)
+        if unit:
+            counts[unit] = counts.get(unit, 0) + 1
+    shares = _share(counts, len(rows))
+    absent = {unit: round(shares.get(unit, 0.0), 5)
+              for unit, target in QUOTA_FAMILY_SHARES.items()
+              if shares.get(unit, 0.0) < float(target) * GROSS_SHARE_FLOOR}
+    return Invariant(
+        "quota_units_present", not absent,
+        "every quota unit is represented" if not absent
+        else f"effectively absent: {absent}",
+        {"floor_fraction_of_target": GROSS_SHARE_FLOOR, "absent": absent,
+         "shares": {k: round(v, 5) for k, v in sorted(shares.items())}})
 
 
 def check_source_share(rows: Sequence[Mapping]) -> Invariant:
@@ -323,6 +388,7 @@ def validate(package_dir: Path, *, name: str, target: int) -> MilestoneResult:
         check_crop_count(rows, target),
         check_built_quota(rows),
         check_quota_units(rows),
+        check_quota_units_present(rows),
         check_source_share(rows),
         guarded("split_buffer", check_split_buffer, package_dir),
         check_delivered_gsd(rows),
@@ -346,7 +412,12 @@ def complete_document(result: MilestoneResult, *, package_dir: Path,
         "package_dir": str(package_dir),
         "build_command": build_command,
         "invariants": [
-            {"name": i.name, "ok": i.ok, "detail": i.detail,
-             "metrics": dict(i.metrics)} for i in result.invariants],
+            {"name": i.name, "ok": i.ok, "advisory": i.advisory,
+             "detail": i.detail, "metrics": dict(i.metrics)}
+            for i in result.invariants],
+        # Targets the corpus was allowed to miss, surfaced at the top level so
+        # a reader of this document cannot fail to see them.
+        "deviations": [{"name": i.name, "detail": i.detail}
+                       for i in result.deviations],
         **(dict(extra) if extra else {}),
     }
