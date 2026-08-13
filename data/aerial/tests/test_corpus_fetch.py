@@ -1139,8 +1139,16 @@ def test_the_breaker_stops_scheduling_a_host_that_keeps_timing_out(tmp_path):
     assert len(attempts) == 3, f"the breaker let more groups through: {attempts}"
     assert report.rejections == {"fetch_timeout": 3, "host_circuit_open": 3}
     assert report.breaker_trips == {"dead.example": "consecutive_timeouts"}
-    assert report.host_timeouts == {"dead.example": 3}
-    assert report.host_permits_retired == {"dead.example": 3}
+    # Tied to the abandoned-group count rather than a literal. Every group the
+    # pool abandons charges the host exactly one timeout, and that identity is
+    # the property; the absolute number also depends on whether a body reached
+    # the raster before its 0.3 s budget expired, which is a race the test
+    # should not be asserting on.
+    assert report.host_timeouts == {
+        "dead.example": report.rejections["fetch_timeout"]}
+    # Same identity: one abandoned group retires exactly one permit.
+    assert report.host_permits_retired == {
+        "dead.example": report.rejections["fetch_timeout"]}
 
 
 def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cancel(
@@ -1150,18 +1158,24 @@ def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cance
     thread keeps the host slot it holds. The slot is retired with it, which is
     what stops the pool scheduling more work behind a wedge.
 
-    Two workers, three groups, one host, and `host_failure_limit` set far
-    above the group count so the CONSECUTIVE-timeout rule cannot fire. What
-    sheds the third group is the other rule: once `workers` slots have been
-    retired the host has no capacity left at all, so nothing can ever run
-    there again and waiting on it would be waiting on arithmetic. It is shed
-    at once rather than queued.
+    The slot is REPLACED while the thread is written off, so a wedged read
+    costs a thread rather than the source - tying the two together shed 6,604
+    crops on 4 timeouts on 2026-08-12. What the pool must still guarantee is
+    that the work queued behind wedges is BOUNDED: `max_retired` is that
+    bound, and past it the host is written off and nothing further is spent
+    on it.
+
+    Two workers, six groups, one host, `max_retired=2`, and
+    `host_failure_limit` far above the group count so the CONSECUTIVE-timeout
+    rule cannot fire. Exactly `workers + max_retired` = 4 groups are
+    attempted, which is the documented bound on how many bodies one host can
+    ever hold; the remaining two are shed at once rather than queued.
     """
     from data.aerial.corpus.fetch import fetch_pool
 
     gate = threading.Event()
     attempts, lock = [], threading.Lock()
-    dead = _hosted_entries(tmp_path, "dead.example", 3)
+    dead = _hosted_entries(tmp_path, "dead.example", 6)
 
     try:
         report = _run_bounded(
@@ -1170,22 +1184,24 @@ def test_a_timed_out_group_retires_its_host_slot_rather_than_pretending_to_cance
                                    _HangingRaster(gate, attempts, lock),
                                    _LocalTransport()),
                                out_root=tmp_path / "corpus", workers=2,
-                               group_timeout_s=0.3, host_failure_limit=99),
+                               group_timeout_s=0.3, host_failure_limit=99,
+                               max_retired=2),
             seconds=60)
     finally:
         gate.set()
 
-    assert len(attempts) == 2, (
-        f"a timed-out group released its host slot, so the pool scheduled "
-        f"more work behind a wedged read: {attempts}")
-    assert report.rejections == {"fetch_timeout": 2, "host_circuit_open": 1}
+    # workers + max_retired: the bound the module documents, stated as an
+    # arithmetic expression rather than a literal so the two cannot drift.
+    assert len(attempts) == 2 + 2, (
+        f"work behind a wedged read is not bounded by max_retired: {attempts}")
+    assert report.rejections == {"fetch_timeout": 4, "host_circuit_open": 2}
     # `permits_exhausted`, NOT `consecutive_timeouts`: the failure limit was
     # never reached. An operator has to be able to tell "this endpoint is
     # dead" from "we abandoned enough groups here that the host has no width
     # left", because the second can happen to a host that still works.
     assert report.breaker_trips == {"dead.example": "permits_exhausted"}
-    assert report.host_timeouts == {"dead.example": 2}
-    assert report.host_permits_retired == {"dead.example": 2}
+    assert report.host_timeouts == {"dead.example": 4}
+    assert report.host_permits_retired == {"dead.example": 4}
 
 
 def test_a_group_queueing_behind_healthy_work_is_never_charged_to_the_breaker(
@@ -1683,9 +1699,9 @@ def test_a_host_whose_permits_are_gone_is_not_revived(tmp_path):
     from consuming the process."""
     from data.aerial.corpus.fetch import _HostBreaker
 
-    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
-    b.record_retired_permit("h")
-    b.record_retired_permit("h")
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0, max_retired=2)
+    for _ in range(3):
+        b.record_retired_permit("h")
     assert b.is_open("h")
     assert b.tripped == {"h": "permits_exhausted"}
     assert b.reopen_if_cooled("h") is False, (
@@ -1749,6 +1765,49 @@ def test_a_settled_group_is_collected_even_when_its_host_is_open(tmp_path):
     assert report.rejections.get("host_circuit_open", 0) == 0
 
 
+def test_a_wedged_group_is_replaced_rather_than_ending_the_host(tmp_path):
+    """A wedged read costs a thread, not the whole source.
+
+    `permits` equalled `workers`, so the number of concurrent reads and the
+    number of wedged reads a host may suffer were one number doing two jobs.
+    At the measured lane width of 2 that killed a lane after TWO wedged groups:
+    on 2026-08-12 `nz_linz` wrote 8 crops and shed 4,230, and `ch_swisstopo`
+    wrote 214 and shed 2,374, each on exactly 2 host timeouts.
+
+    Restoring a permit when the thread finishes late does not help here -
+    these threads never finish. So a retirement now mints a REPLACEMENT permit
+    while the wedged thread is written off, and the host keeps its width.
+
+    The guarantee that a wedged host cannot eat the process is preserved by
+    bounding the replacements instead: at most `permits + max_retired` body
+    threads can ever exist for one host.
+    """
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0, max_retired=6)
+    for i in range(6):
+        assert b.record_retired_permit("h") is True, f"no replacement at {i}"
+        assert not b.is_open("h"), f"host died after {i + 1} wedged groups"
+
+    # The budget is a real bound, not an invitation: past it the host is done
+    # and no further thread is spent on it.
+    assert b.record_retired_permit("h") is False
+    assert b.is_open("h")
+    assert b.tripped == {"h": "permits_exhausted"}
+
+
+def test_the_replacement_budget_defaults_to_more_than_the_lane_width(tmp_path):
+    """Whatever the default is, it must not be `permits` - that is the bug."""
+    from data.aerial.corpus.fetch import _HostBreaker
+
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
+    b.record_retired_permit("h")
+    b.record_retired_permit("h")
+    assert not b.is_open("h"), (
+        "two wedged groups still ended the host; the permit budget is still "
+        "tied to the lane width")
+
+
 def test_a_late_thread_gives_its_permit_back(tmp_path):
     """A slot retired by a timeout is restored when its thread finishes.
 
@@ -1778,9 +1837,9 @@ def test_restoring_a_permit_does_not_reopen_a_tripped_host(tmp_path):
     arithmetic that judgement reads."""
     from data.aerial.corpus.fetch import _HostBreaker
 
-    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0)
-    b.record_retired_permit("h")
-    b.record_retired_permit("h")
+    b = _HostBreaker(limit=99, permits=2, cooldown_s=0.0, max_retired=2)
+    for _ in range(3):
+        b.record_retired_permit("h")
     assert b.is_open("h")
 
     b.restore_retired_permit("h")
@@ -1792,9 +1851,10 @@ def test_a_permit_is_never_restored_below_zero(tmp_path):
     must not mint width that was never taken."""
     from data.aerial.corpus.fetch import _HostBreaker
 
-    b = _HostBreaker(limit=99, permits=1, cooldown_s=0.0)
+    b = _HostBreaker(limit=99, permits=1, cooldown_s=0.0, max_retired=1)
     b.restore_retired_permit("h")
     b.restore_retired_permit("h")
+    b.record_retired_permit("h")
     b.record_retired_permit("h")
     assert b.is_open("h"), (
         "restores below zero created width, so the one real retirement did "
@@ -1882,12 +1942,17 @@ def test_a_host_that_tripped_on_timeouts_but_lost_all_its_permits_is_not_revived
     """
     from data.aerial.corpus.fetch import _HostBreaker
 
-    b = _HostBreaker(limit=2, permits=2, cooldown_s=0.0)
-    # times out twice -> opens on consecutive_timeouts, and both timeouts also
-    # retired their permits, so the host has no width left either
+    # `max_retired=2` so the two retirements really do exhaust the width.
+    # With the default replacement budget they would not: a retired permit is
+    # replaced now, which is the point of that change, so a test about ZERO
+    # width has to spend the whole budget to reach zero.
+    b = _HostBreaker(limit=2, permits=2, cooldown_s=0.0, max_retired=2)
+    # times out twice -> opens on consecutive_timeouts; the retirements below
+    # then spend the replacement budget, so the host has no width left either
     for _ in range(2):
         b.record_timeout("h")
         b.record_retired_permit("h")
+    b.record_retired_permit("h")          # past the budget: width is now zero
 
     assert b.tripped == {"h": "consecutive_timeouts"}
     assert b.reopen_if_cooled("h") is False, (

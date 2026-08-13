@@ -519,6 +519,14 @@ DEFAULT_GROUP_TIMEOUT_S = 900.0
 # `host_failure_limit x group_timeout_s` of one thread before it fires.
 DEFAULT_HOST_FAILURE_LIMIT = 3
 
+# How many wedged groups one host may cost before it is written off for the
+# run. Separate from `workers`, which is the number of CONCURRENT reads: a
+# lane 2 reads wide must still survive more than 2 wedged reads, and tying the
+# two together is what shed 6,604 crops on 4 timeouts on 2026-08-12. Each
+# retirement leaks one parked thread, so this also bounds that leak at
+# `workers + this` bodies per host.
+DEFAULT_MAX_RETIRED_PERMITS = 8
+
 # How long a host dropped for `consecutive_timeouts` waits before it is worth
 # one more try. Long enough that a source having a bad few minutes has actually
 # had them - the observed faults cleared well inside this - and short enough
@@ -608,9 +616,16 @@ class _HostBreaker:
     def __init__(self, limit: int, permits: int,
                  cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S,
                  max_recoveries: int = 1,
+                 max_retired: int | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._limit = max(1, int(limit))
         self._permits = max(1, int(permits))
+        # How many wedged groups a host may cost before it is written off.
+        # DELIBERATELY not `permits`: that made the number of concurrent reads
+        # and the number of survivable wedged reads one value, so a lane at
+        # width 2 died on its second wedged group with thousands of crops left.
+        self._max_retired = (max(1, int(max_retired)) if max_retired is not None
+                             else DEFAULT_MAX_RETIRED_PERMITS)
         self._cooldown = float(cooldown_s)
         self._max_recoveries = int(max_recoveries)
         self._clock = clock
@@ -644,12 +659,23 @@ class _HostBreaker:
             self._consecutive[host] += 1
             self._maybe_open(host)
 
-    def record_retired_permit(self, host: str) -> None:
-        """A slot on this host that is not coming back yet, because the thread
-        holding it has not come back."""
+    def record_retired_permit(self, host: str) -> bool:
+        """A slot whose thread has not come back. True if it may be REPLACED.
+
+        A wedged read costs a thread; it should not cost the source. The
+        caller mints a replacement permit when this returns True, so the
+        host keeps its width while the wedged thread is written off, and at
+        most `permits + max_retired` bodies can ever exist for one host - the
+        bound that stops a wedged host eating the process.
+
+        Measured 2026-08-12, with the budget tied to the lane width: `nz_linz`
+        wrote 8 crops and shed 4,230, `ch_swisstopo` wrote 214 and shed 2,374,
+        each on exactly TWO host timeouts at `--workers 2`.
+        """
         with self._lock:
             self._retired[host] += 1
             self._maybe_open(host)
+            return self._retired[host] <= self._max_retired
 
     def restore_retired_permit(self, host: str) -> None:
         """A slot whose thread finished after all, so the width is real again.
@@ -680,7 +706,7 @@ class _HostBreaker:
         if self._consecutive[host] >= self._limit:
             self._open[host] = "consecutive_timeouts"
             self._opened_at[host] = self._clock()
-        elif self._retired[host] >= self._permits:
+        elif self._retired[host] > self._max_retired:
             self._open[host] = "permits_exhausted"
             self._opened_at[host] = self._clock()
         if host in self._open:
@@ -705,7 +731,7 @@ class _HostBreaker:
 
         Caller holds the lock.
         """
-        return self._retired[host] < self._permits
+        return self._retired[host] <= self._max_retired
 
     def reopen_if_cooled(self, host: str) -> bool:
         """Give a host that stopped answering one more chance, once.
@@ -872,7 +898,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                discard_after_group: bool = True,
                group_timeout_s: float = DEFAULT_GROUP_TIMEOUT_S,
                host_failure_limit: int = DEFAULT_HOST_FAILURE_LIMIT,
-               breaker_cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S) -> FetchReport:
+               breaker_cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S,
+               max_retired: int = DEFAULT_MAX_RETIRED_PERMITS) -> FetchReport:
     """Ingest every entry, resumably and in parallel, ONE SOURCE TILE SET AT A TIME.
 
     Work is grouped by the crop's whole TILE SET and dispatched per group, not
@@ -1064,7 +1091,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
             return sem
 
     breaker = _HostBreaker(host_failure_limit, max(1, workers),
-                           cooldown_s=breaker_cooldown_s)
+                           cooldown_s=breaker_cooldown_s,
+                           max_retired=max_retired)
 
     # Groups held back from a host that is currently open, per host.
     #
@@ -1192,7 +1220,8 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
         # Who still owes the semaphore a release, and whether the body outran
         # the supervisor's patience. One lock over both, because the whole
         # difficulty is the instant where each is deciding about the other.
-        slot = {"body_done": False, "abandoned": False, "released": False}
+        slot = {"body_done": False, "abandoned": False, "released": False,
+                "replaced": False}
         slot_lock = threading.Lock()
 
         def release_slot() -> None:
@@ -1212,11 +1241,17 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                 with slot_lock:
                     slot["body_done"] = True
                     give_back = slot["abandoned"]
+                    replaced = slot["replaced"]
                 done.set()
                 # Only when the supervisor has already walked away. Otherwise
                 # the supervisor owns the release, as it always did.
                 if give_back:
-                    release_slot()
+                    # If the supervisor already minted a replacement, the host
+                    # has its width back and releasing again would hand out a
+                    # second permit for one lost thread. Give back the retired
+                    # BUDGET either way: this thread is no longer leaked.
+                    if not replaced:
+                        release_slot()
                     breaker.restore_retired_permit(host)
 
         # Daemon: if the read is wedged in libcurl this thread never returns,
@@ -1234,14 +1269,20 @@ def fetch_pool(entries: Sequence[PoolEntry], *, driver_for, out_root: Path,
                     finished = True          # it landed; treat it as it landed
                 else:
                     slot["abandoned"] = True
+                    # Decided HERE, under the same lock that abandons, so a
+                    # body landing in this window cannot also release: exactly
+                    # one permit circulates per group either way.
+                    breaker.record_timeout(host)
+                    slot["replaced"] = breaker.record_retired_permit(host)
+                    if slot["replaced"]:
+                        sem.release()
         try:
             if not finished:
-                breaker.record_timeout(host)
-                breaker.record_retired_permit(host)
                 return abandoned(group, "fetch_timeout",
                                  f"group exceeded its {group_timeout_s}s budget on "
                                  f"host {host!r}; the read cannot be cancelled, so "
-                                 f"its host slot is retired until the thread returns")
+                                 f"its thread is written off and the host's slot "
+                                 f"is replaced")
             if "error" in box:
                 # `driver_for` raising is a configuration fault, not a host
                 # fault: it has always aborted the run and still does.
