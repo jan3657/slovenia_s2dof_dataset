@@ -1,0 +1,170 @@
+
+=== checking the pool ===
+  pool.json: 74,439 entries
+
+=== checking direct egress (no proxy) ===
+  reachable without a proxy (HTTP 404) - good
+
+=== fetching (workers=8 per host) ===
+  started 2026-08-03 22:07:21
+  log: /ceph/grid/home/jd3099/corpus/pilot50k/fetch_login.log
+
+  This is long. Run it under nohup or screen so a dropped SSH session
+  does not kill it:
+      nohup bash scripts/fetch_on_login_node.sh /ceph/grid/home/jd3099/corpus/pilot50k 8 &
+
+Traceback (most recent call last):
+  File "/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset/scripts/smoke_build.py", line 91, in <module>
+    from pyproj import Transformer                                    # noqa: E402
+ModuleNotFoundError: No module named 'pyproj'
+
+=== result ===
+  crops on disk : 137  (224M)
+  reject sidecars: 2
+  exit code      : 1
+  written 117, skipped 0, rejected 74322 of 74439 pool entries
+  fetch_rejections: {"fetch_timeout": 34, "host_circuit_open": 74269, "resolve_timeout": 17, "valid_fraction_below_minimum": 2}
+  fetch_host_timeouts: {"data.geo.admin.ch": 8, "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": 8, "ipi.eprostor.gov.si": 4, "irdat-ortofoto.regione.fvg.it": 5, "naipeuwest.blob.core.windows.net": 8, "nz-imagery.s3-ap-southeast-2.amazonaws.com": 8, "service.pdok.nl": 4, "www.ign.es": 4}
+  fetch_breaker_trips: {"data.geo.admin.ch": "consecutive_timeouts", "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": "consecutive_timeouts", "ipi.eprostor.gov.si": "consecutive_timeouts", "irdat-ortofoto.regione.fvg.it": "consecutive_timeouts", "naipeuwest.blob.core.windows.net": "consecutive_timeouts", "nz-imagery.s3-ap-southeast-2.amazonaws.com": "consecutive_timeouts", "service.pdok.nl": "consecutive_timeouts", "www.ign.es": "consecutive_timeouts"}
+
+  Timeout and circuit-breaker sheds are NOT written as reject sidecars, which
+  is deliberate: those crops stay retryable. Re-running this script picks them
+  up. Only 'read_failed' persists a sidecar and retires a crop.
+
+  When the counts stop improving between runs, continue on a COMPUTE node:
+
+      cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+      python scripts/smoke_build.py --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+  which reuses this same pool and runs QC, dedup, labelling and packaging.
+
+=== checking the pool ===
+  pool.json: 74,439 entries
+
+=== checking direct egress (no proxy) ===
+  reachable without a proxy (HTTP 404) - good
+
+=== fetching (workers=8 per host) ===
+  started 2026-08-03 22:10:00
+  log: /ceph/grid/home/jd3099/corpus/pilot50k/fetch_login.log
+
+  This is long. Run it under nohup or screen so a dropped SSH session
+  does not kill it:
+      nohup bash scripts/fetch_on_login_node.sh /ceph/grid/home/jd3099/corpus/pilot50k 8 &
+
+
+=== checking the pool ===
+  pool.json: 74,439 entries
+
+=== checking direct egress (no proxy) ===
+  reachable without a proxy (HTTP 404) - good
+
+=== fetching (workers=8 per host) ===
+  started 2026-08-03 22:10:52
+  log: /ceph/grid/home/jd3099/corpus/pilot50k/fetch_login.log
+
+  This is long. Run it under nohup or screen so a dropped SSH session
+  does not kill it:
+      nohup bash scripts/fetch_on_login_node.sh /ceph/grid/home/jd3099/corpus/pilot50k 8 &
+
+gate: 8 release-ready products
+gate: 8 release-ready products
+resuming the persisted pool: 74439 entries from /ceph/grid/home/jd3099/corpus/pilot50k/pool.json (74318 unfetched, allowed)
+stage: ingest (pool -> fetch)
+resuming the persisted pool: 74439 entries from /ceph/grid/home/jd3099/corpus/pilot50k/pool.json (74318 unfetched, allowed)
+stage: ingest (pool -> fetch)
+/ceph/grid/home/jd3099/venvs/satellite_upscaling/lib/python3.11/site-packages/rasterio/warp.py:387: NotGeoreferencedWarning: Dataset has no geotransform, gcps, or rpcs. The identity matrix will be returned.
+  dest = _reproject(
+/ceph/grid/home/jd3099/venvs/satellite_upscaling/lib/python3.11/site-packages/rasterio/warp.py:387: NotGeoreferencedWarning: Dataset has no geotransform, gcps, or rpcs. The identity matrix will be returned.
+  dest = _reproject(
+  pool 74439 -> written 0, rejected 74320, skipped 119
+  stopped after fetch; resume with --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+  pool 74439 -> written 0, rejected 74319, skipped 120
+  stopped after fetch; resume with --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+=== result ===
+
+=== result ===
+  crops on disk : 137  (224M)
+  reject sidecars: 35
+  exit code      : 0
+  crops on disk : 137  (224M)
+  reject sidecars: 35
+  exit code      : 0
+  written 0, skipped 120, rejected 74319 of 74439 pool entries
+  fetch_rejections: {"fetch_timeout": 59, "host_circuit_open": 74257, "resolve_timeout": 3}
+  fetch_host_timeouts: {"data.geo.admin.ch": 8, "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": 8, "ipi.eprostor.gov.si": 8, "irdat-ortofoto.regione.fvg.it": 8, "naipeuwest.blob.core.windows.net": 8, "nz-imagery.s3-ap-southeast-2.amazonaws.com": 8, "service.pdok.nl": 3, "www.ign.es": 8}
+  fetch_breaker_trips: {"data.geo.admin.ch": "consecutive_timeouts", "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": "consecutive_timeouts", "ipi.eprostor.gov.si": "consecutive_timeouts", "irdat-ortofoto.regione.fvg.it": "consecutive_timeouts", "naipeuwest.blob.core.windows.net": "consecutive_timeouts", "nz-imagery.s3-ap-southeast-2.amazonaws.com": "consecutive_timeouts", "service.pdok.nl": "consecutive_timeouts", "www.ign.es": "consecutive_timeouts"}
+  written 0, skipped 120, rejected 74319 of 74439 pool entries
+  fetch_rejections: {"fetch_timeout": 59, "host_circuit_open": 74257, "resolve_timeout": 3}
+  fetch_host_timeouts: {"data.geo.admin.ch": 8, "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": 8, "ipi.eprostor.gov.si": 8, "irdat-ortofoto.regione.fvg.it": 8, "naipeuwest.blob.core.windows.net": 8, "nz-imagery.s3-ap-southeast-2.amazonaws.com": 8, "service.pdok.nl": 3, "www.ign.es": 8}
+  fetch_breaker_trips: {"data.geo.admin.ch": "consecutive_timeouts", "dop20-rgb.s3.eu-de.cloud-object-storage.appdomain.cloud": "consecutive_timeouts", "ipi.eprostor.gov.si": "consecutive_timeouts", "irdat-ortofoto.regione.fvg.it": "consecutive_timeouts", "naipeuwest.blob.core.windows.net": "consecutive_timeouts", "nz-imagery.s3-ap-southeast-2.amazonaws.com": "consecutive_timeouts", "service.pdok.nl": "consecutive_timeouts", "www.ign.es": "consecutive_timeouts"}
+
+  Timeout and circuit-breaker sheds are NOT written as reject sidecars, which
+  is deliberate: those crops stay retryable. Re-running this script picks them
+  up. Only 'read_failed' persists a sidecar and retires a crop.
+
+  When the counts stop improving between runs, continue on a COMPUTE node:
+
+      cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+      python scripts/smoke_build.py --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+  which reuses this same pool and runs QC, dedup, labelling and packaging.
+
+  Timeout and circuit-breaker sheds are NOT written as reject sidecars, which
+  is deliberate: those crops stay retryable. Re-running this script picks them
+  up. Only 'read_failed' persists a sidecar and retires a crop.
+
+  When the counts stop improving between runs, continue on a COMPUTE node:
+
+      cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+      python scripts/smoke_build.py --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+  which reuses this same pool and runs QC, dedup, labelling and packaging.
+
+=== checking the pool ===
+  pool.json: 74,439 entries
+
+=== checking direct egress (no proxy) ===
+  reachable without a proxy (HTTP 404) - good
+
+=== fetching (workers=8 per host) ===
+  started 2026-08-04 14:44:11
+  log: /ceph/grid/home/jd3099/corpus/pilot50k/fetch_login.log
+
+  This is long, and nohup is NOT enough on these login nodes: systemd
+  tears down the whole user slice at logout unless lingering is on.
+  Measured 2026-08-03, three runs died that way. Launch it detached:
+      loginctl enable-linger          # once per account
+      systemd-run --user --unit=fetch \
+          bash scripts/fetch_on_login_node.sh /ceph/grid/home/jd3099/corpus/pilot50k 8
+      systemctl --user is-active fetch     # check
+      journalctl --user -u fetch -f        # follow
+
+gate: 8 release-ready products
+resuming the persisted pool: 74439 entries from /ceph/grid/home/jd3099/corpus/pilot50k/pool.json (74285 unfetched, allowed)
+stage: ingest (pool -> fetch)
+/ceph/grid/home/jd3099/venvs/satellite_upscaling/lib/python3.11/site-packages/rasterio/warp.py:387: NotGeoreferencedWarning: Dataset has no geotransform, gcps, or rpcs. The identity matrix will be returned.
+  dest = _reproject(
+  pool 74439 -> written 46184, rejected 28101, skipped 154
+  stopped after fetch; resume with --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+=== result ===
+  crops on disk : 47681  (82G)
+  reject sidecars: 223
+  exit code      : 0
+  written 46184, skipped 154, rejected 28101 of 74439 pool entries
+  fetch_rejections: {"fetch_timeout": 20, "host_circuit_open": 27886, "read_failed": 157, "resolve_timeout": 7, "tile_window_error": 7, "valid_fraction_below_minimum": 24}
+  fetch_host_timeouts: {"data.geo.admin.ch": 8, "nz-imagery.s3-ap-southeast-2.amazonaws.com": 8, "service.pdok.nl": 3, "www.ign.es": 4}
+  fetch_breaker_trips: {"data.geo.admin.ch": "consecutive_timeouts", "nz-imagery.s3-ap-southeast-2.amazonaws.com": "consecutive_timeouts", "service.pdok.nl": "consecutive_timeouts", "www.ign.es": "consecutive_timeouts"}
+
+  Timeout and circuit-breaker sheds are NOT written as reject sidecars, which
+  is deliberate: those crops stay retryable. Re-running this script picks them
+  up. Only 'read_failed' persists a sidecar and retires a crop.
+
+  When the counts stop improving between runs, continue on a COMPUTE node:
+
+      cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+      python scripts/smoke_build.py --resume-fetched --out /ceph/grid/home/jd3099/corpus/pilot50k
+
+  which reuses this same pool and runs QC, dedup, labelling and packaging.
