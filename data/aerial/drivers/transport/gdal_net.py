@@ -78,4 +78,14 @@ def gdal_network_env() -> dict[str, str]:
     return {"GDAL_HTTP_TIMEOUT": str(GDAL_HTTP_TIMEOUT_S),
             "GDAL_HTTP_CONNECTTIMEOUT": str(GDAL_HTTP_CONNECTTIMEOUT_S),
             "GDAL_HTTP_MAX_RETRY": str(GDAL_HTTP_MAX_RETRY),
-            "GDAL_HTTP_RETRY_DELAY": str(GDAL_HTTP_RETRY_DELAY_S)}
+            "GDAL_HTTP_RETRY_DELAY": str(GDAL_HTTP_RETRY_DELAY_S),
+            # Not a timeout, but it belongs with them: it decides how much
+            # network one OPEN costs. Without it /vsicurl lists the object's
+            # directory hunting for `.ovr`, `.aux.xml` and `.msk` siblings on
+            # every open, and `cog.read_native` opens each file twice.
+            # Measured 2026-08-13 on real nz-imagery hrefs, counterbalanced
+            # over disjoint urls with the tuned arm first: median open 0.706 s
+            # against 3.182 s. `label_cover`, `s2_temporal` and
+            # `select_national` have always set it; the fetch path, which does
+            # far more opens than any of them, did not.
+            "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR"}

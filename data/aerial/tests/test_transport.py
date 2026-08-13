@@ -162,6 +162,23 @@ def test_gdal_env_sets_http_timeouts():
     assert int(env["GDAL_HTTP_CONNECTTIMEOUT"]) > 0
 
 
+def test_gdal_env_does_not_list_a_directory_to_open_one_file():
+    """`/vsicurl` probes for `.ovr`, `.aux.xml` and `.msk` siblings on EVERY
+    open unless told not to, and `cog.read_native` opens each file TWICE - once
+    for the overview list, once at the chosen level.
+
+    Measured 2026-08-13 against real nz-imagery hrefs, counterbalanced on
+    DISJOINT urls with the tuned arm run FIRST so cache warming could only
+    flatter the untuned one: median open 0.706 s tuned against 3.182 s plain.
+    That is ~5 s per crop on a bucket holding 1.4 million objects, and it is
+    why every other module in this repo that touches /vsicurl already sets it -
+    `label_cover`, `s2_temporal`, `select_national`. The fetch path was the
+    one that did not.
+    """
+    env = HttpsTransport().gdal_env()
+    assert env["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
+
+
 def test_gdal_env_retries_a_stalled_read_rather_than_failing_the_crop():
     """A timeout that gives up on first stall would turn a slow public
     endpoint into a rejected crop. Bounded retry is the point: give up on a
@@ -181,7 +198,8 @@ def test_the_gdal_network_timeouts_have_exactly_one_home():
 
     shared = gdal_network_env()
     assert set(shared) == {"GDAL_HTTP_TIMEOUT", "GDAL_HTTP_CONNECTTIMEOUT",
-                           "GDAL_HTTP_MAX_RETRY", "GDAL_HTTP_RETRY_DELAY"}
+                           "GDAL_HTTP_MAX_RETRY", "GDAL_HTTP_RETRY_DELAY",
+                           "GDAL_DISABLE_READDIR_ON_OPEN"}
     for env in (HttpsTransport().gdal_env(), S3Transport(auth="none").gdal_env()):
         for key, value in shared.items():
             assert env[key] == value

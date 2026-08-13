@@ -143,13 +143,13 @@ def worldcover_gdal_env() -> dict[str, str]:
     `transport.gdal_net`, the one home, because a fourth copy of them is how
     this stage came to be missing the fix in the first place.
 
-    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is not a timeout but belongs to
-    the same liveness argument: without it GDAL lists the prefix on every open,
-    which on a bucket this size is a network round trip per crop for nothing.
+    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` used to be set here too. It now
+    comes from `gdal_network_env()` with everything else, for the reason stated
+    above: this stage is where a private copy of a shared setting last went
+    stale.
     """
     return {"AWS_NO_SIGN_REQUEST": "YES",
             "AWS_DEFAULT_REGION": WORLDCOVER_REGION,
-            "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
             **gdal_network_env()}
 
 
