@@ -43,6 +43,17 @@ DEFAULT_LANES=(es_pnoa nz_linz ch_swisstopo nl_pdok)
 # 2026-08-14: they shed 6,077 crops between them on 10 timeouts.
 declare -A LANE_GROUP_TIMEOUT=( [ch_swisstopo]=2700 [nz_linz]=2700 )
 declare -A LANE_FAILURE_LIMIT=( [ch_swisstopo]=8 [nz_linz]=8 )
+
+# Per-lane width, measured rather than assumed. The narrow default is right
+# for a lane whose reads are cheap; these two are the opposite, and their cost
+# is WAITING on a big read rather than saturating anything - nz_linz measured
+# 720 crops/h at width 8 against 36 at width 2. Widening is only safe because
+# a wedged read now costs a thread instead of the source (a2f133c) and the
+# breaker bounds above are sized for the read.
+#
+# This does NOT reintroduce the 2026-08-12 wedge: that was ONE PROCESS spanning
+# four hosts at 32 in flight, not one host read wide. One lane, one host.
+declare -A LANE_WIDTH=( [ch_swisstopo]=6 [nz_linz]=8 )
 LANES=("${@:-${DEFAULT_LANES[@]}}")
 
 mkdir -p "$LOGDIR" || exit 2
@@ -63,6 +74,7 @@ for SOURCE in "${LANES[@]}"; do
         source "$VENV/bin/activate" || exit 2
         unset NO_PROXY no_proxy      # see egress.py: a wildcard here is the stall
         echo "=== lane $SOURCE started $(date '+%F %T') ==="
+        W="${LANE_WIDTH[$SOURCE]:-2}"
         TUNING=()
         [ -n "${LANE_GROUP_TIMEOUT[$SOURCE]:-}" ] \
             && TUNING+=(--group-timeout "${LANE_GROUP_TIMEOUT[$SOURCE]}")
@@ -72,7 +84,7 @@ for SOURCE in "${LANES[@]}"; do
             --resume-fetched --allow-incomplete --private-research \
             --stop-after fetch \
             --out "$OUT" --limit 50000 \
-            --workers 2 --max-in-flight 4 \
+            --workers "$W" --max-in-flight "$W" \
             "${TUNING[@]}" \
             --only-source "$SOURCE"
         echo "=== lane $SOURCE finished $(date '+%F %T') exit=$? ==="
