@@ -33,6 +33,16 @@ LOGDIR=${AERIAL_LOGDIR:-/ceph/projects/e7/jd3099/s2dof/logs}
 # host's request rate and trip its breaker - the failure this design exists to
 # avoid.
 DEFAULT_LANES=(es_pnoa nz_linz ch_swisstopo nl_pdok)
+
+# Per-lane breaker bounds, because they are facts about a SOURCE and not about
+# the pipeline. `ch_swisstopo` reads ~105 Mpx per 1 Mpx crop (0.1 m native, and
+# `overview_fidelity: unusable` so it cannot take the cheap levels) and
+# `nz_linz` is a 0.25 m COG over a 1.4-million-object bucket. Both are slow
+# BECAUSE THEY ARE WORKING, so the defaults - a 900 s group budget and 3
+# consecutive timeouts - are a hang detector firing on healthy reads. Measured
+# 2026-08-14: they shed 6,077 crops between them on 10 timeouts.
+declare -A LANE_GROUP_TIMEOUT=( [ch_swisstopo]=2700 [nz_linz]=2700 )
+declare -A LANE_FAILURE_LIMIT=( [ch_swisstopo]=8 [nz_linz]=8 )
 LANES=("${@:-${DEFAULT_LANES[@]}}")
 
 mkdir -p "$LOGDIR" || exit 2
@@ -53,11 +63,17 @@ for SOURCE in "${LANES[@]}"; do
         source "$VENV/bin/activate" || exit 2
         unset NO_PROXY no_proxy      # see egress.py: a wildcard here is the stall
         echo "=== lane $SOURCE started $(date '+%F %T') ==="
+        TUNING=()
+        [ -n "${LANE_GROUP_TIMEOUT[$SOURCE]:-}" ] \
+            && TUNING+=(--group-timeout "${LANE_GROUP_TIMEOUT[$SOURCE]}")
+        [ -n "${LANE_FAILURE_LIMIT[$SOURCE]:-}" ] \
+            && TUNING+=(--host-failure-limit "${LANE_FAILURE_LIMIT[$SOURCE]}")
         python -u scripts/smoke_build.py \
             --resume-fetched --allow-incomplete --private-research \
             --stop-after fetch \
             --out "$OUT" --limit 50000 \
             --workers 2 --max-in-flight 4 \
+            "${TUNING[@]}" \
             --only-source "$SOURCE"
         echo "=== lane $SOURCE finished $(date '+%F %T') exit=$? ==="
     ) > "$LOGDIR/lane_$SOURCE.log" 2>&1 &

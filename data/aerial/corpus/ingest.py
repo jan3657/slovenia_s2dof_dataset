@@ -23,7 +23,8 @@ from data.aerial.corpus.dedup import (
     ratings_from_registry,
 )
 from data.aerial.corpus.discover_pool import DEFERRED_CAP_REASONS
-from data.aerial.corpus.fetch import (
+from data.aerial.corpus.fetch import (  # noqa: F401
+    DEFAULT_GROUP_TIMEOUT_S, DEFAULT_HOST_FAILURE_LIMIT,
     DEFAULT_WORKERS, FetchReport, IngestRecord, fetch_pool, load_rgb,
     load_valid_mask, registry_driver_factory,
 )
@@ -251,6 +252,13 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
                boundaries=None, driver_for=None,
                workers: int = DEFAULT_WORKERS,
                max_in_flight: int | None = None,
+               # The breaker's two bounds. Reachable from here because they
+               # are per-SOURCE facts, not global constants: a source reading
+               # ~105 Mpx per crop needs a longer group budget and more
+               # patience than one reading 2.9, and the defaults suit the
+               # second. Left unset they are `fetch_pool`'s own.
+               group_timeout_s: float = DEFAULT_GROUP_TIMEOUT_S,
+               host_failure_limit: int = DEFAULT_HOST_FAILURE_LIMIT,
                qc_workers: int | None = None,
                dedup_workers: int | None = None,
                uses: Sequence[str] = DEFAULT_USES,
@@ -325,7 +333,9 @@ def run_ingest(*, registry: Registry, probe_store, tiles_by_product=None,
     if driver_for is None:
         driver_for = registry_driver_factory(registry)
     report = fetch_pool(pool.entries, driver_for=driver_for, out_root=out_root,
-                        workers=workers, max_in_flight=max_in_flight)
+                        workers=workers, max_in_flight=max_in_flight,
+                        group_timeout_s=group_timeout_s,
+                        host_failure_limit=host_failure_limit)
 
     if stop_after_fetch:
         # The network half is done. Everything below is CPU work over crops

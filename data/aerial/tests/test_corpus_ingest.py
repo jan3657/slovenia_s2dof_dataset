@@ -702,3 +702,42 @@ def test_parallel_qc_returns_exactly_what_serial_qc_returns(tmp_path):
 
     assert parallel == serial
     assert [c.crop_id for c in parallel] == [r.crop_id for r in records]
+
+
+def test_the_breaker_bounds_are_reachable_from_a_caller(tmp_path, monkeypatch):
+    """`group_timeout_s` and `host_failure_limit` decide whether a slow source
+    survives its own reads, and until now neither could be set from outside
+    `fetch_pool`: `run_ingest` accepted `workers` and `max_in_flight` and
+    nothing else, so every production run used the defaults whatever the source.
+
+    That cost 6,077 crops on 2026-08-14. swisstopo reads ~105 Mpx per 1 Mpx
+    crop and cannot use its overviews (`overview_fidelity: unusable`), so three
+    CONSECUTIVE slow groups - the default limit - is easy to reach on a source
+    that is working exactly as designed, and the whole backlog sheds behind it.
+    """
+    from data.aerial.corpus import fetch as fetch_module
+
+    seen = {}
+
+    def spy(entries, **kwargs):
+        seen.update(kwargs)
+        raise _StopIngest
+
+    monkeypatch.setattr(fetch_module, "fetch_pool", spy)
+    monkeypatch.setattr("data.aerial.corpus.ingest.fetch_pool", spy)
+    try:
+        run_ingest(registry=_registry(), probe_store=_store(tmp_path),
+                   tiles_by_product={("si_dof", "dof050"): _tiles(None)},
+                   targets={"si_neighbours": TARGET}, seed=7,
+                   boundaries=_boundaries(), out_root=tmp_path / "corpus",
+                   stop_after_fetch=True, workers=2,
+                   group_timeout_s=1800.0, host_failure_limit=9,
+                   driver_for=lambda e: (None, None))
+    except _StopIngest:
+        pass
+    assert seen.get("group_timeout_s") == 1800.0
+    assert seen.get("host_failure_limit") == 9
+
+
+class _StopIngest(Exception):
+    """Stops the run at the fetch call, which is all this test is about."""

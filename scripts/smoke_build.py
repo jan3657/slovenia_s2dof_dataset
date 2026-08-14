@@ -2060,6 +2060,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "slices, since re-fetching the same crops warms the "
                              "sources and fakes the result (2026-08-04: wide beat "
                              "narrow 234s vs 325s, counterbalanced)")
+    parser.add_argument("--group-timeout", type=float, default=None,
+                        help="wall-clock budget for ONE crop group, seconds. "
+                             "Per SOURCE, not global: swisstopo reads ~105 Mpx "
+                             "per 1 Mpx crop and cannot use its overviews, so "
+                             "the default that suits a 2.9 Mpx NAIP read is a "
+                             "hang detector that fires on healthy work")
+    parser.add_argument("--host-failure-limit", type=int, default=None,
+                        help="consecutive timed-out groups before a host is "
+                             "dropped for the run. Three killed both alpine "
+                             "lanes on 2026-08-14 and shed 6,077 crops from "
+                             "10 timeouts; an expensive source needs more")
     parser.add_argument("--skip-calibrate", action="store_true")
     parser.add_argument("--stop-after", default="",
                         choices=["", "discovery", "fetch", "ingest", "label",
@@ -2442,6 +2453,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_root=out_root, seed=args.seed,
         targets=targets, workers=args.workers,
         max_in_flight=args.max_in_flight,
+        **({"group_timeout_s": args.group_timeout}
+           if args.group_timeout else {}),
+        **({"host_failure_limit": args.host_failure_limit}
+           if args.host_failure_limit else {}),
         state_root=state_root,
         driver_for=smoke_driver_factory(plans, registry, meter))
     report["timings"]["ingest_s"] = round(time.monotonic() - t_ing, 1)
