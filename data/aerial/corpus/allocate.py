@@ -289,6 +289,11 @@ class AllocationResult:
     transition_swaps: int
     transition_repair_exhausted: bool
     caps: Caps
+    # How many crops came from the backfill pass rather than from a quota cell.
+    # Reported because a corpus whose shape came from backfill is a different
+    # object from one whose shape came from the quota table, and a reader must
+    # be able to tell which they have.
+    backfilled: int = 0
 
     @property
     def shortfall_cells(self) -> tuple[CellReport, ...]:
@@ -322,6 +327,9 @@ class _Allocation:
         self.cursor = {q.key: 0 for q in quotas}
         self.filled = {q.key: 0 for q in quotas}
         self.absorbed = {q.key: 0 for q in quotas}
+        self.backfilled: dict[tuple[str, str], int] = defaultdict(int)
+        # The whole corpus's target, which no single cell knows.
+        self.total_target = sum(q.target for q in quotas)
         self.rejections = {q.key: defaultdict(int) for q in quotas}
         self.selected: dict[str, tuple[str, str]] = {}
         self.members: dict[tuple[str, str], list[str]] = {q.key: [] for q in quotas}
@@ -385,6 +393,51 @@ class _Allocation:
                     deficit -= got
                 if progress == 0:
                     break
+
+    def run_backfill(self) -> int:
+        """Reach the TOTAL crop count from wherever ground actually exists.
+
+        `run_reapportion` moves a shortfall only WITHIN its block, which is
+        right when the block has other families to absorb it and useless when
+        the block itself is empty: southern holds 725 usable NZ crops against a
+        7,500 target, so no amount of within-block reapportionment finds the
+        other 6,775 and the corpus lands short by a whole block.
+
+        Owner decision 2026-08-13: the block and family shares are rough
+        stratification targets, and achieved coverage may vary with what ground
+        exists under an open licence. The crop COUNT is the thing to hit. So
+        once both apportionment passes have done what they can, this takes the
+        remaining allowance to any eligible candidate.
+
+        What it does NOT relax is any cap. `blocking_cap` is still consulted
+        for every crop, so the corpus-wide source share, the 2 km separation,
+        the source-tile and spatial-cell limits all still bind. Backfill
+        changes the SHAPE of the corpus, never its anti-dominance guarantees -
+        the shape is advisory, dominance is not.
+
+        Deterministic: cells in sorted key order, each cell's own pool already
+        ordered by `_order`, and the cursor never rewinds - so a rebuild from
+        the same pool selects the same crops.
+        """
+        want = self.total_target - len(self.selected)
+        if want <= 0:
+            return 0
+        taken = 0
+        # Round-robin across cells rather than draining one: the corpus should
+        # broaden into whatever supply exists, not empty the largest cell first.
+        progress = True
+        while taken < want and progress:
+            progress = False
+            for key in sorted(self.by_cell):
+                if taken >= want:
+                    break
+                got = self.fill(key, 1)
+                if got:
+                    self.filled[key] = self.filled.get(key, 0) + got
+                    self.backfilled[key] = self.backfilled.get(key, 0) + got
+                    taken += got
+                    progress = True
+        return taken
 
     def transition_count(self) -> int:
         return sum(1 for cid in self.selected if self.cover[cid].is_transition)
@@ -467,6 +520,7 @@ class _Allocation:
                         - sum(self.filled[q.key] for q in self.quotas if q.block == b)),
         ) for b in BLOCKS)
         total = len(self.selected)
+        backfilled = sum(self.backfilled.values())
         return AllocationResult(
             selected=tuple(sorted(self.selected)),
             by_cell={k: tuple(v) for k, v in self.members.items() if v},
@@ -474,7 +528,7 @@ class _Allocation:
             transition_fraction=(self.transition_count() / total) if total else 0.0,
             transition_swaps=swaps,
             transition_repair_exhausted=getattr(self, "repair_exhausted", False),
-            caps=self.caps)
+            caps=self.caps, backfilled=backfilled)
 
 
 def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
@@ -487,5 +541,6 @@ def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
                         caps or Caps(), seed)
     state.run_fill()
     state.run_reapportion()
+    state.run_backfill()
     swaps = state.run_entropy_repair(min_transition_fraction, max_repair_attempts)
     return state.result(swaps)

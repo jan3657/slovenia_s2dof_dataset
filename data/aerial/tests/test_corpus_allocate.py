@@ -439,6 +439,65 @@ def test_a_shortfall_is_reapportioned_inside_its_block_only():
     assert blocks["naip"].deficit == 0
 
 
+def test_backfill_reaches_the_total_when_a_block_cannot_be_filled():
+    """Owner decision 2026-08-13: the stratification numbers are targets to
+    work towards, and the achieved coverage may vary. Reaching the CROP COUNT
+    is what matters.
+
+    Within-block reapportionment cannot do this: a block whose supply is simply
+    absent - southern holds 725 usable NZ crops against a 7,500 target - has
+    nothing to reapportion to, so the corpus lands short by the whole block.
+    Backfill takes the remaining allowance to whatever ground exists.
+
+    Every hard cap still applies: source share, separation, source tile,
+    spatial cell. Backfill relaxes the SHAPE, never the anti-dominance rules.
+    """
+    cands, cover, scene = merge(
+        pool(2, block="southern", family="agriculture"),
+        pool(60, block="naip", family="agriculture"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 20,
+                                  ("naip", "agriculture"): 20}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert len(res.selected) == 40, (
+        f"backfill did not reach the total: {len(res.selected)} of 40")
+    blocks = {b.block: b for b in res.blocks}
+    assert blocks["southern"].filled == 2, "southern supply is genuinely 2"
+    assert blocks["naip"].filled == 38, "the rest came from where ground exists"
+
+
+def test_backfill_never_breaks_a_cap():
+    """The count is negotiable; anti-dominance is not."""
+    cands, cover, scene = merge(
+        pool(2, block="southern", family="agriculture"),
+        pool(60, block="naip", family="agriculture"))
+    # One crop per spatial cell: the pool factory puts each crop in its own,
+    # so tighten the SOURCE cap instead and check it still binds under backfill.
+    tight = replace(LOOSE, source_share=Fraction(50, 100))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 20,
+                                  ("naip", "agriculture"): 20}),
+                   family_shares=FAMILY_SHARES, caps=tight)
+    from collections import Counter
+    by_source = Counter(c.source_id for c in cands
+                        if c.crop_id in set(res.selected))
+    cap = int(0.5 * 40)
+    assert max(by_source.values()) <= cap, (
+        f"backfill broke the source cap: {dict(by_source)} against {cap}")
+
+
+def test_backfill_is_reported_rather_than_silent():
+    """A corpus whose shape came from backfill must say so."""
+    cands, cover, scene = merge(
+        pool(2, block="southern", family="agriculture"),
+        pool(60, block="naip", family="agriculture"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 20,
+                                  ("naip", "agriculture"): 20}),
+                   family_shares=FAMILY_SHARES, caps=LOOSE)
+    assert res.backfilled == 18, f"backfill count not reported: {res.backfilled}"
+
+
 def test_a_block_that_cannot_be_filled_reports_a_block_deficit():
     cands, cover, scene = pool(3, block="southern", family="agriculture")
     res = allocate(cands, cover=cover, scene=scene,
