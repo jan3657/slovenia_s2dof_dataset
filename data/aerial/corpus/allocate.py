@@ -294,6 +294,10 @@ class AllocationResult:
     # object from one whose shape came from the quota table, and a reader must
     # be able to tell which they have.
     backfilled: int = 0
+    # source_id -> crops dropped so that source's share of the SHIPPED corpus
+    # respects the cap. Reported because a corpus that had to be trimmed for
+    # dominance is a fact about the supply, not an implementation detail.
+    source_capped: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def shortfall_cells(self) -> tuple[CellReport, ...]:
@@ -328,6 +332,9 @@ class _Allocation:
         self.filled = {q.key: 0 for q in quotas}
         self.absorbed = {q.key: 0 for q in quotas}
         self.backfilled: dict[tuple[str, str], int] = defaultdict(int)
+        self.source_capped: dict[str, int] = defaultdict(int)
+        # crop_id -> candidate, so the rebalance can look one up by id.
+        self.candidate = {c.crop_id: c for c in candidates}
         # The whole corpus's target, which no single cell knows.
         self.total_target = sum(q.target for q in quotas)
         self.rejections = {q.key: defaultdict(int) for q in quotas}
@@ -439,6 +446,75 @@ class _Allocation:
                     progress = True
         return taken
 
+    def run_source_cap_rebalance(self) -> int:
+        """Re-apply the source cap to the corpus that ACTUALLY ships.
+
+        `CapLedger` sizes the source limit as `share x corpus_target`, which is
+        right while the allocator still expects to reach that target and wrong
+        the moment it does not. M1 shipped 37,742 against a 50,000 target with
+        22,968 NAIP crops: comfortably under the 25,000 the target-based limit
+        allowed, and 60.9% of what actually shipped. The allocator enforced one
+        denominator and the milestone checked another, so a corpus that fell
+        short silently loosened its own anti-dominance rule in proportion.
+
+        A cap on a share can only be checked against a finished corpus, so it
+        is re-applied here, at the end, and the excess is DROPPED rather than
+        reported. Dropping shrinks the corpus, which shrinks the denominator,
+        which can put a source back over - so this iterates to a fixed point.
+        It stops as soon as the cap holds, keeping the largest corpus the cap
+        allows rather than overshooting.
+
+        Lowest quality first, then crop id: a drop has to choose, and choosing
+        the worst crop of the dominant source is both the obvious choice and a
+        deterministic one.
+        """
+        share = float(Fraction(self.caps.source_share))
+        if share >= 1.0:
+            return 0
+        dropped = 0
+        while True:
+            by_source: dict[str, list] = defaultdict(list)
+            for cid in self.selected:
+                by_source[self.candidate[cid].source_id].append(cid)
+            total = len(self.selected)
+            if total == 0:
+                return dropped
+            worst_source = max(by_source, key=lambda s: len(by_source[s]))
+            held = len(by_source[worst_source])
+            if held <= share * total:
+                return dropped                      # the cap holds
+
+            # Solve for the count directly rather than nibbling: with `others`
+            # crops from every other source, this source may keep at most
+            # `share * others / (1 - share)` and still be within the cap of the
+            # corpus they jointly form.
+            others = total - held
+            keep = int(others * share / (1.0 - share))
+            if keep >= held:
+                return dropped                      # nothing to gain
+            if keep == 0 and others == 0:
+                # One source is the whole corpus, so no amount of dropping can
+                # bring its share down - emptying the corpus would "satisfy"
+                # the cap by destroying the thing it protects. Leave it and let
+                # the milestone report the breach.
+                self.source_cap_unsatisfiable = worst_source
+                return dropped
+
+            # Lowest quality first, then crop id: a drop has to choose, and the
+            # worst crop of the dominant source is both the obvious choice and
+            # a deterministic one.
+            worst = sorted(by_source[worst_source],
+                           key=lambda cid: (self.candidate[cid].quality_score,
+                                            cid))[:held - keep]
+            for cid in worst:
+                c = self.candidate[cid]
+                key = self.selected.pop(cid)
+                self.ledger.release(c)
+                self.members[key].remove(cid)
+                self.filled[key] -= 1
+                self.source_capped[c.source_id] += 1
+                dropped += 1
+
     def transition_count(self) -> int:
         return sum(1 for cid in self.selected if self.cover[cid].is_transition)
 
@@ -528,7 +604,8 @@ class _Allocation:
             transition_fraction=(self.transition_count() / total) if total else 0.0,
             transition_swaps=swaps,
             transition_repair_exhausted=getattr(self, "repair_exhausted", False),
-            caps=self.caps, backfilled=backfilled)
+            caps=self.caps, backfilled=backfilled,
+            source_capped=dict(self.source_capped))
 
 
 def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
@@ -542,5 +619,8 @@ def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
     state.run_fill()
     state.run_reapportion()
     state.run_backfill()
+    # Last, because it needs the finished corpus: a share cap can only be
+    # checked against a denominator that has stopped moving.
+    state.run_source_cap_rebalance()
     swaps = state.run_entropy_repair(min_transition_fraction, max_repair_attempts)
     return state.result(swaps)

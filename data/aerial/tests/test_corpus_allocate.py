@@ -469,10 +469,10 @@ def test_backfill_reaches_the_total_when_a_block_cannot_be_filled():
 def test_backfill_never_breaks_a_cap():
     """The count is negotiable; anti-dominance is not."""
     cands, cover, scene = merge(
-        pool(2, block="southern", family="agriculture"),
-        pool(60, block="naip", family="agriculture"))
-    # One crop per spatial cell: the pool factory puts each crop in its own,
-    # so tighten the SOURCE cap instead and check it still binds under backfill.
+        pool(20, block="southern", family="agriculture", source_id="nz_linz"),
+        pool(60, block="naip", family="agriculture", source_id="us_naip"))
+    # Two sources, because a 50% cap over a single-source pool is not a cap
+    # that can hold - it is a corpus that would have to be emptied to "pass".
     tight = replace(LOOSE, source_share=Fraction(50, 100))
     res = allocate(cands, cover=cover, scene=scene,
                    quotas=quotas({("southern", "agriculture"): 20,
@@ -778,3 +778,49 @@ def test_entropy_repair_budget_is_deterministic():
                      max_repair_attempts=1) for _ in range(3)]
     picked = [tuple(sorted(r.selected)) for r in runs]
     assert picked[0] == picked[1] == picked[2]
+
+
+def test_the_source_cap_binds_on_the_corpus_that_ships_not_the_target():
+    """A short corpus must not loosen the cap in proportion.
+
+    `CapLedger` sizes the source limit as `share x corpus_target`, which is
+    right while the allocator still expects to reach that target and wrong the
+    moment it does not. M1 shipped 37,742 against a 50,000 target with 22,968
+    NAIP crops: under the 25,000 the target-based limit allowed, and 60.9% of
+    what actually shipped. The allocator enforced one denominator and the
+    milestone checked another.
+
+    So the cap is re-applied to the achieved corpus at the end, dropping the
+    excess rather than reporting it.
+    """
+    cands, cover, scene = merge(
+        pool(4, block="southern", family="agriculture", source_id="nz_linz"),
+        pool(60, block="naip", family="agriculture", source_id="us_naip"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 30,
+                                  ("naip", "agriculture"): 30}),
+                   family_shares=FAMILY_SHARES,
+                   caps=replace(LOOSE, source_share=Fraction(50, 100)))
+    from collections import Counter
+    shipped = Counter(c.source_id for c in cands if c.crop_id in set(res.selected))
+    total = sum(shipped.values())
+    assert total > 0
+    for source, n in shipped.items():
+        assert n <= total * 0.5 + 1e-9, (
+            f"{source} is {n}/{total} = {n/total:.1%} of the corpus that shipped")
+
+
+def test_the_rebalance_keeps_the_largest_corpus_the_cap_allows():
+    """Trimming must stop as soon as the cap holds, not overshoot.
+
+    With 4 non-NAIP and plenty of NAIP, the largest corpus at 50% is 8.
+    """
+    cands, cover, scene = merge(
+        pool(4, block="southern", family="agriculture", source_id="nz_linz"),
+        pool(60, block="naip", family="agriculture", source_id="us_naip"))
+    res = allocate(cands, cover=cover, scene=scene,
+                   quotas=quotas({("southern", "agriculture"): 30,
+                                  ("naip", "agriculture"): 30}),
+                   family_shares=FAMILY_SHARES,
+                   caps=replace(LOOSE, source_share=Fraction(50, 100)))
+    assert len(res.selected) == 8, f"expected 8, got {len(res.selected)}"
