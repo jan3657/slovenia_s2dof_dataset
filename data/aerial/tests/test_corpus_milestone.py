@@ -118,6 +118,49 @@ def test_an_advisory_miss_does_not_fail_the_milestone(tmp_path):
     assert result.ok, [i.detail for i in result.failures]
 
 
+def test_a_shortfall_freezes_only_when_it_is_explicitly_accepted(tmp_path):
+    """Falling short is a decision, and the decision is recorded.
+
+    M1 ships ~37,800 against a 50,000 target because the 2 km separation makes
+    the pool's ground, not its imagery, the limit. That is a real result and
+    was accepted deliberately - but a milestone that silently redefined its own
+    target would make the number meaningless, so acceptance is an argument the
+    caller passes and a field the document carries.
+    """
+    package = _package(tmp_path / "pkg", _balanced())
+
+    refused = validate(package, name="50k", target=200)
+    assert not refused.ok
+    assert [i.name for i in refused.failures] == ["crop_count"]
+
+    accepted = validate(package, name="50k", target=200, accept_shortfall=True)
+    assert accepted.ok, [i.detail for i in accepted.failures]
+    count = next(i for i in accepted.invariants if i.name == "crop_count")
+    assert count.advisory is True and not count.ok
+    assert count.metrics["shortfall"] == 100
+
+
+def test_an_accepted_shortfall_is_named_in_the_document(tmp_path):
+    """A reader of COMPLETE.json must see that the target was not met."""
+    package = _package(tmp_path / "pkg", _balanced())
+    result = validate(package, name="50k", target=200, accept_shortfall=True)
+    doc = complete_document(result, package_dir=package,
+                            build_command="python scripts/smoke_build.py --x",
+                            shortfall_accepted="ground-limited at 2 km separation")
+    assert doc["ok"] is True
+    assert doc["target_met"] is False
+    assert doc["shortfall"] == 100
+    assert "2 km separation" in doc["shortfall_accepted"]
+
+
+def test_a_document_with_no_shortfall_says_the_target_was_met(tmp_path):
+    package = _package(tmp_path / "pkg", _balanced())
+    doc = complete_document(validate(package, name="50k", target=100),
+                            package_dir=package, build_command="x")
+    assert doc["target_met"] is True and doc["shortfall"] == 0
+    assert doc.get("shortfall_accepted") is None
+
+
 def test_a_quota_unit_that_is_entirely_absent_still_fails():
     """"Roughly 4%" and "none at all" are different claims.
 

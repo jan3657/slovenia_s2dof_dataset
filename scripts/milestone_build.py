@@ -157,7 +157,22 @@ def stage_topup(name: str, sources: list[str]) -> int:
     return rc
 
 
-def stage_freeze(name: str, sources: list[str]) -> int:
+# Why M1 freezes below its target, recorded in the document itself rather than
+# left to whoever reads the number later. The 2 km minimum separation on a
+# 1,024 m lattice makes GROUND the limit, not imagery: the allocator's own cap
+# counts put 10,831 rejections on `min_separation` against 0 on `source_share`
+# and 0 on `spatial_cell`. More sources, not more relaxation, is the remedy -
+# and that is M2's work.
+SHORTFALL_REASON = (
+    "ground-limited: the 2 km minimum separation on a 1,024 m lattice caps how "
+    "many mutually-separated crops the current pool's footprint contains "
+    "(10,831 min_separation cap rejections against 0 for source_share and 0 "
+    "for spatial_cell). Accepted 2026-08-14; the remedy is source expansion, "
+    "which M2 carries.")
+
+
+def stage_freeze(name: str, sources: list[str],
+                 accept_shortfall: bool = False) -> int:
     """Validate the package, copy it into an immutable release dir, and only
     then write COMPLETE.json.
 
@@ -179,7 +194,8 @@ def stage_freeze(name: str, sources: list[str]) -> int:
               file=sys.stderr, flush=True)
         return 2
 
-    result = validate(package_dir, name=name, target=target)
+    result = validate(package_dir, name=name, target=target,
+                      accept_shortfall=accept_shortfall)
     root = milestone_root(name)
     root.mkdir(parents=True, exist_ok=True)
 
@@ -189,7 +205,8 @@ def stage_freeze(name: str, sources: list[str]) -> int:
     report = complete_document(
         result, package_dir=root / "package",
         build_command=" ".join(build_command(name, target=target,
-                                             sources=sources)))
+                                             sources=sources)),
+        shortfall_accepted=SHORTFALL_REASON if accept_shortfall else None)
     (root / "VALIDATION.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n")
 
@@ -234,6 +251,11 @@ def main(argv=None) -> int:
     parser.add_argument("--milestone", required=True, choices=sorted(MILESTONES))
     parser.add_argument("--stage", required=True,
                         choices=["build", "topup", "freeze", "status"])
+    parser.add_argument("--accept-shortfall", action="store_true",
+                        help="freeze a milestone that ships fewer crops than "
+                             "its target. The shortfall, and the reason it was "
+                             "accepted, are written into COMPLETE.json - a "
+                             "milestone never redefines its own target")
     parser.add_argument("--sources", nargs="+", default=None,
                         help="source ids this milestone covers; defaults to the "
                              "eight with crops on disk")
@@ -248,7 +270,7 @@ def main(argv=None) -> int:
         return stage_build(args.milestone, sources)
     if args.stage == "topup":
         return stage_topup(args.milestone, sources)
-    return stage_freeze(args.milestone, sources)
+    return stage_freeze(args.milestone, sources, args.accept_shortfall)
 
 
 if __name__ == "__main__":

@@ -83,7 +83,14 @@ for M in "${MILESTONES[@]}"; do
     # sequence and is what an unattended re-queue gets.
     freeze_rc=1
     for STAGE in ${AERIAL_STAGES:-build freeze topup build freeze}; do
-        python scripts/milestone_build.py --milestone "$M" --stage "$STAGE"
+        # `--accept-shortfall` is passed only to `freeze`, and only when the
+        # operator set it: a milestone never decides on its own that it is
+        # allowed to be smaller than its name.
+        EXTRA=""
+        [ "$STAGE" = "freeze" ] && [ -n "${AERIAL_ACCEPT_SHORTFALL:-}" ] \
+            && EXTRA="--accept-shortfall"
+        # shellcheck disable=SC2086
+        python scripts/milestone_build.py --milestone "$M" --stage "$STAGE" $EXTRA
         rc=$?
         case "$STAGE" in
             freeze)

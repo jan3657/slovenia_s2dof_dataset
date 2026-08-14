@@ -37,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from data.aerial.corpus.plan_pool import QUOTA_FAMILY_SHARES, QUOTA_UNIT_OF
@@ -366,7 +366,8 @@ def check_build_profile(package_dir: Path) -> Invariant:
         {"build_profile": profile, "distributable": stamp.get("distributable")})
 
 
-def validate(package_dir: Path, *, name: str, target: int) -> MilestoneResult:
+def validate(package_dir: Path, *, name: str, target: int,
+             accept_shortfall: bool = False) -> MilestoneResult:
     """Every invariant, against the documents this package actually wrote.
 
     A check whose document is absent fails as that check, naming the file. It
@@ -384,8 +385,15 @@ def validate(package_dir: Path, *, name: str, target: int) -> MilestoneResult:
             return Invariant(check_name, False, f"cannot be checked: {exc}",
                              {"missing_document": True})
 
+    count = check_crop_count(rows, target)
+    if accept_shortfall and not count.ok:
+        # Falling short is a decision, not a defect - but it is the caller's
+        # decision, made once and recorded, never one this function takes on
+        # its own. A milestone that quietly redefined its target would make
+        # every number in this document meaningless.
+        count = replace(count, advisory=True)
     invariants = (
-        check_crop_count(rows, target),
+        count,
         check_built_quota(rows),
         check_quota_units(rows),
         check_quota_units_present(rows),
@@ -402,12 +410,23 @@ def validate(package_dir: Path, *, name: str, target: int) -> MilestoneResult:
 
 
 def complete_document(result: MilestoneResult, *, package_dir: Path,
-                      build_command: str, extra: Mapping | None = None) -> dict:
-    """What `COMPLETE.json` says. Includes the command that rebuilds it."""
+                      build_command: str, extra: Mapping | None = None,
+                      shortfall_accepted: str | None = None) -> dict:
+    """What `COMPLETE.json` says. Includes the command that rebuilds it.
+
+    `target_met` is stated separately from `ok`, because they are different
+    questions and a reader deserves both. `ok` says every blocking invariant
+    held; `target_met` says whether the milestone reached the count it is named
+    after. A frozen milestone can be sound and still be smaller than its name.
+    """
+    shortfall = max(0, result.target - result.shipped)
     return {
         "milestone": result.name,
         "target": result.target,
         "shipped": result.shipped,
+        "target_met": shortfall == 0,
+        "shortfall": shortfall,
+        "shortfall_accepted": shortfall_accepted if shortfall else None,
         "ok": result.ok,
         "package_dir": str(package_dir),
         "build_command": build_command,
