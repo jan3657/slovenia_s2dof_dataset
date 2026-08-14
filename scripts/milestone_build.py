@@ -62,6 +62,20 @@ MILESTONES = {
 M1_SOURCES = ["us_naip", "es_pnoa", "ch_swisstopo", "nz_linz",
               "nl_pdok", "de_niedersachsen", "it_fvg", "si_dof"]
 
+# M2 and M3 add Austria, which is why `at_bev` was wired: it is the one source
+# that is alpine AND urban, and those are the two units M1 came up short on
+# (mountain ~2% against 4%, built ~25% against 36%). It reaches the fetch only
+# under `private_research`, its redistribution right being `unknown`, which
+# every milestone here already uses.
+EXPANDED_SOURCES = M1_SOURCES + ["at_bev"]
+
+# Which source list each milestone draws on. M1 is deliberately frozen against
+# the eight it was built from: re-running it later must reproduce it, and a
+# ninth source would silently change what "M1" means.
+MILESTONE_SOURCES = {"50k": M1_SOURCES,
+                     "200k": EXPANDED_SOURCES,
+                     "1m": EXPANDED_SOURCES}
+
 
 def milestone_root(name: str) -> Path:
     return WORK_ROOT / "milestones" / MILESTONES[name]["dir"]
@@ -171,6 +185,80 @@ SHORTFALL_REASON = (
     "which M2 carries.")
 
 
+def stage_expand(name: str, sources: list[str]) -> int:
+    """Rebuild the pool over the whole national footprint of every source.
+
+    M1 drew from AOI boxes and topped out at 74,439 entries, which is why it is
+    ground-limited rather than imagery-limited: the 2 km separation on a
+    1,024 m lattice means the corpus size is set by how much SEPARATED ground
+    the pool contains, and the boxes contain a fixed amount of it. `--national`
+    replaces the boxes with each product's real footprint, which is the only
+    thing that moves that number.
+
+    Discovery only - `--stop-after discovery` - because the pool is the
+    artefact this stage owes. Fetching it is `topup`'s job, and keeping them
+    apart means a pool that fails to build cannot half-fetch.
+    """
+    target = MILESTONES[name]["target"]
+    root = milestone_root(name)
+    root.mkdir(parents=True, exist_ok=True)
+    log = root / "expand.log"
+    cmd = [
+        sys.executable, "-u", str(REPO_ROOT / "scripts" / "smoke_build.py"),
+        "--national", "--private-research",
+        "--stop-after", "discovery",
+        "--out", str(STORE),
+        "--limit", str(target),
+        "--allow-stale-index",
+        "--only-source", *sources,
+    ]
+    print(f"milestone {name}: expanding the pool to {target}\n  {' '.join(cmd)}",
+          flush=True)
+    started = time.time()
+    with open(log, "a") as handle:
+        handle.write(f"\n=== expand {name} started {time.ctime(started)} ===\n")
+        handle.flush()
+        rc = subprocess.call(cmd, cwd=REPO_ROOT, stdout=handle,
+                             stderr=subprocess.STDOUT)
+    print(f"milestone {name}: expand exit={rc} in "
+          f"{(time.time() - started) / 60:.1f} min (log: {log})", flush=True)
+    return rc
+
+
+def stage_fetch(name: str, sources: list[str]) -> int:
+    """Fetch the expanded pool, one lane per source, in bursts.
+
+    Not `topup`: that runs one process over every source, which is the
+    configuration measured at 48 crops/h against 960 for one lane per source.
+    `run_lane_until_done.sh` runs each lane in bursts with a cooldown, because
+    the expensive hosts stop answering after a few hundred crops rather than
+    merely slowing down.
+    """
+    root = milestone_root(name)
+    root.mkdir(parents=True, exist_ok=True)
+    log = root / "fetch.log"
+    print(f"milestone {name}: fetching {len(sources)} lanes", flush=True)
+    started = time.time()
+    rc = 0
+    with open(log, "a") as handle:
+        handle.write(f"\n=== fetch {name} started {time.ctime(started)} ===\n")
+        handle.flush()
+        # Sequential across lanes rather than concurrent: lanes contend on the
+        # crops tree, and a lane that has to wait for CephFS is a lane whose
+        # host is idling. The loop inside each lane is where the parallelism
+        # that matters lives.
+        for source in sources:
+            handle.write(f"\n--- lane {source} ---\n")
+            handle.flush()
+            rc |= subprocess.call(
+                [str(REPO_ROOT / "scripts" / "run_lane_until_done.sh"), source],
+                cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT,
+                env={**os.environ, "MAX_CYCLES": os.environ.get("MAX_CYCLES", "12")})
+    print(f"milestone {name}: fetch exit={rc} in "
+          f"{(time.time() - started) / 60:.1f} min (log: {log})", flush=True)
+    return rc
+
+
 def stage_freeze(name: str, sources: list[str],
                  accept_shortfall: bool = False) -> int:
     """Validate the package, copy it into an immutable release dir, and only
@@ -250,7 +338,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--milestone", required=True, choices=sorted(MILESTONES))
     parser.add_argument("--stage", required=True,
-                        choices=["build", "topup", "freeze", "status"])
+                        choices=["build", "expand", "fetch", "topup",
+                                 "freeze", "status"])
     parser.add_argument("--accept-shortfall", action="store_true",
                         help="freeze a milestone that ships fewer crops than "
                              "its target. The shortfall, and the reason it was "
@@ -260,7 +349,7 @@ def main(argv=None) -> int:
                         help="source ids this milestone covers; defaults to the "
                              "eight with crops on disk")
     args = parser.parse_args(argv)
-    sources = args.sources or M1_SOURCES
+    sources = args.sources or MILESTONE_SOURCES.get(args.milestone, M1_SOURCES)
 
     if args.stage == "status":
         for name in sorted(MILESTONES):
@@ -268,6 +357,10 @@ def main(argv=None) -> int:
         return 0
     if args.stage == "build":
         return stage_build(args.milestone, sources)
+    if args.stage == "expand":
+        return stage_expand(args.milestone, sources)
+    if args.stage == "fetch":
+        return stage_fetch(args.milestone, sources)
     if args.stage == "topup":
         return stage_topup(args.milestone, sources)
     return stage_freeze(args.milestone, sources, args.accept_shortfall)

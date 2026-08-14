@@ -81,8 +81,22 @@ for M in "${MILESTONES[@]}"; do
     # produced a package can resume at `topup` instead of spending two hours
     # rebuilding a package it is about to replace. The default is the full
     # sequence and is what an unattended re-queue gets.
+    # The default sequence per milestone. M1 already has its crops, so it
+    # builds straight away; M2 and M3 have to widen the pool and fetch first,
+    # because their limit is GROUND - the 2 km separation means corpus size is
+    # set by how much separated ground the pool holds, and M1's AOI boxes hold
+    # a fixed amount of it.
+    #
+    # `expand` is discovery only and `fetch` is lanes only, deliberately: a
+    # pool that fails to build must not half-fetch, and a fetch that stalls
+    # must not be mistaken for a pool that came up short.
+    case "$M" in
+        50k)  DEFAULT_STAGES="build freeze topup build freeze" ;;
+        *)    DEFAULT_STAGES="expand fetch build freeze" ;;
+    esac
+
     freeze_rc=1
-    for STAGE in ${AERIAL_STAGES:-build freeze topup build freeze}; do
+    for STAGE in ${AERIAL_STAGES:-$DEFAULT_STAGES}; do
         # `--accept-shortfall` is passed only to `freeze`, and only when the
         # operator set it: a milestone never decides on its own that it is
         # allowed to be smaller than its name.
@@ -104,10 +118,21 @@ for M in "${MILESTONES[@]}"; do
                     exit "$rc"
                 fi
                 ;;
-            topup)
-                # A topup that fetched nothing is not fatal on its own: the
-                # rebuild that follows reports the shortfall properly.
-                [ "$rc" -ne 0 ] && echo "  topup exit $rc; rebuilding anyway"
+            topup|fetch)
+                # A fetch that gained nothing is not fatal on its own: the
+                # build that follows reports the shortfall properly, with
+                # numbers, which is more use than an exit code from the stage
+                # that tried to close it.
+                [ "$rc" -ne 0 ] && echo "  $STAGE exit $rc; building anyway"
+                ;;
+            expand)
+                if [ "$rc" -ne 0 ]; then
+                    # Without a pool there is nothing to fetch or build, and
+                    # continuing would rebuild the PREVIOUS milestone's corpus
+                    # under this milestone's name.
+                    echo "  expand failed (exit $rc); stopping"
+                    exit "$rc"
+                fi
                 ;;
         esac
     done
