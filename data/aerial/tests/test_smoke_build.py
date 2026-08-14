@@ -476,3 +476,44 @@ def test_help_renders():
     from scripts import smoke_build as smoke_mod
 
     assert "--national" in smoke_mod.build_parser().format_help()
+
+
+# --- source expansion: AT BEV -------------------------------------------
+def test_at_bev_has_an_aoi_plan_so_the_gate_admits_it():
+    """The gate passes `at_bev/dop_rgb` under `private_research`, and until now
+    `build_plans()` had no plan for it - so every run either refused outright
+    ("no AOI plan for release-ready product(s)") or had to name its sources
+    explicitly to route around it.
+
+    Austria is the single best source for what M1 is shortest on: it is alpine
+    AND urban, which is the mountain and built supply in one country.
+    """
+    import scripts.smoke_build as smoke
+
+    plans = {p.key: p for p in smoke.build_plans()}
+    assert "at_bev/dop_rgb" in plans, sorted(plans)
+    plan = plans["at_bev/dop_rgb"]
+    assert plan.discovery is not None, "grid_cog is a real discovery route"
+    assert plan.aois, "a plan with no AOI discovers nothing"
+
+
+def test_the_at_bev_plan_covers_alpine_and_urban_ground():
+    """Both, deliberately. An Austrian plan drawn only over Vienna would add
+    built crops and none of the mountain supply that is scarcer."""
+    import scripts.smoke_build as smoke
+
+    plan = {p.key: p for p in smoke.build_plans()}["at_bev/dop_rgb"]
+    names = set(plan.aois)
+    assert {"wien", "graz"} & names, f"no urban AOI: {sorted(names)}"
+    assert {"tirol", "salzburg", "kaernten"} & names, f"no alpine AOI: {sorted(names)}"
+
+
+def test_every_at_bev_aoi_is_inside_austria():
+    """A box that strays over a border would discover tiles the BEV grid does
+    not serve, and the refusal would look like a driver fault."""
+    import scripts.smoke_build as smoke
+
+    plan = {p.key: p for p in smoke.build_plans()}["at_bev/dop_rgb"]
+    for name, (w, s, e, n) in plan.aois.items():
+        assert 9.4 < w < e < 17.2, f"{name} outside Austria's longitudes"
+        assert 46.3 < s < n < 49.1, f"{name} outside Austria's latitudes"

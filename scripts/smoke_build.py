@@ -253,6 +253,30 @@ def _synth_tiles(plan: SourcePlan) -> list[SourceTile]:
     return out
 
 
+def _at_bev_discovery():
+    """AT BEV's tile-index discovery, built from the REGISTRY's own grid.
+
+    `tile_index` computes a filename from a grid, so discovery here is
+    arithmetic and touches no network. The grid, template and endpoint live in
+    `registry.yaml` and are read from it rather than restated, because a second
+    copy of a grid is a grid that will disagree with the first - and a wrong
+    grid on this route does not fail loudly, it addresses the wrong ground.
+    """
+    from data.aerial.drivers.discovery.tile_index import TileIndexDiscovery
+    from data.aerial.sources.loader import load_registry, iter_routes
+
+    registry = load_registry(REGISTRY_PATH)
+    for source, product, route in iter_routes(registry):
+        if (source.id, product.id) == ("at_bev", "dop_rgb"):
+            d = route.discovery
+            return TileIndexDiscovery(
+                endpoint=d.endpoint, source_id=source.id, product_id=product.id,
+                grid=dict(d.grid or {}), template=d.template or "",
+                template_vars=dict(d.template_vars or {}),
+                native_gsd_m=float(product.native_gsd_m.min))
+    raise LookupError("at_bev/dop_rgb is not in the registry")
+
+
 def build_plans() -> list[SourcePlan]:
     """The eight release-ready products, each driven exactly as its probe
     harness drives it. Endpoints, collections, asset keys, layer names and
@@ -292,6 +316,34 @@ def build_plans() -> list[SourcePlan]:
                 asset_gsd_m=m_ch.ASSET_GSD_M),
             raster=m_ch.raster_driver, tiles_per_aoi=12,
             notes="1 km items against a 1024 m crop cell - see the report."),
+        SourcePlan(
+            source_id="at_bev", product_id="dop_rgb",
+            # Austria is the one source that is alpine AND urban, which is
+            # exactly the pair M1 is shortest on: mountain at ~2% against a 4%
+            # target and built at ~25% against 36%. Six AOIs so the SS7.2
+            # survey cap (product x region x year) cannot bind - BEV publishes
+            # one nationwide DOP campaign, so a single AOI would cap this
+            # product at 15% of its block pool however many tiles discovery
+            # found.
+            #
+            # Three alpine, three urban, and named for the Land they sit in so
+            # a reader can check them against a map rather than against a
+            # comment.
+            aois={"tirol": _box(11.3933, 47.2654, 0.010),      # Innsbruck, Alps
+                  "salzburg": _box(13.0550, 47.8095, 0.010),   # Alps
+                  "kaernten": _box(14.3050, 46.6247, 0.010),   # Klagenfurt, Alps
+                  "wien": _box(16.3738, 48.2082, 0.010),       # dense urban
+                  "graz": _box(15.4395, 47.0707, 0.010),       # urban
+                  "linz": _box(14.2858, 48.3069, 0.010)},      # urban
+            # The grid, template and endpoint are the registry's - this route
+            # is `tile_index`, whose discovery is arithmetic over a filename
+            # grid and makes no network call at all. Restating them here would
+            # be a second copy of a thing that must not drift.
+            discovery=_at_bev_discovery,
+            raster=lambda: CogRaster(band_order=("R", "G", "B")),
+            tiles_per_aoi=6,
+            notes="BEV DOP RGB, 0.2 m, 50 km tiles on an EPSG:3035 grid; "
+                  "alpine and urban AOIs for the mountain and built shortfall."),
         SourcePlan(
             source_id=m_it.SOURCE_ID, product_id=m_it.PRODUCT_ID,
             aois={n: _box(lon, lat, 0.006) for n, (lat, lon) in m_it.AOIS.items()},
@@ -665,6 +717,13 @@ NATIONAL_COVERAGE: dict[str, NationalCoverage] = {
     "ch_swisstopo/swissimage_dop10": NationalCoverage(
         crs="EPSG:2056",
         note="SWISSIMAGE covers the whole confederation on a rolling cycle."),
+    "at_bev/dop_rgb": NationalCoverage(
+        crs="EPSG:3035",
+        note="BEV publishes one nationwide DOP campaign, so the footprint is "
+             "Austria. EPSG:3035 because that is the grid the filenames are "
+             "computed on - `tile_index` addresses tiles by arithmetic over "
+             "it, so cutting crops in any other CRS would mean the tile a "
+             "crop names and the ground it covers were derived differently."),
     "it_fvg/trueorto_1720": NationalCoverage(
         crs="EPSG:32633",
         include_units=frozenset({"Udine", "Gorizia", "Trieste", "Pordenone"}),

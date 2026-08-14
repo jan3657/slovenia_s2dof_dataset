@@ -43,6 +43,14 @@ _MAX_TILES = 4096
 class TileIndexDiscovery:
     name = "tile_index"
 
+    # Zero, always, and REPORTED rather than absent. Discovery here is
+    # arithmetic over a filename grid - `tiles_for_bounds_native` computes
+    # names and opens nothing - so this driver can honestly claim no requests.
+    # Claiming it by having no counter at all is different: the run sums
+    # `http_requests` across whatever drivers it built, and a driver missing
+    # from that sum makes the total unfalsifiable rather than small.
+    http_requests = 0
+
     def __init__(self, endpoint: str = "", source_id: str = "", product_id: str = "",
                  grid: dict | None = None, template: str = "",
                  template_vars: dict | None = None, native_gsd_m: float = 0.0,

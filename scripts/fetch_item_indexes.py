@@ -152,6 +152,16 @@ INDEXED_ROUTES: dict[str, IndexSpec] = {
 #: measurement that says so. The silent-starvation guard on this file is that
 #: every route must be in exactly one of the two tables.
 NOT_INDEXED: dict[str, str] = {
+    "at_bev/dop_rgb": (
+        "Not indexable because there is nothing to index: `tile_index` "
+        "discovery is ARITHMETIC. `tiles_for_bounds_native` computes each "
+        "filename from the EPSG:3035 grid the registry declares and opens "
+        "nothing, so the route issues zero requests per bucket and its "
+        "`http_requests` counter is a constant 0. An item index would add a "
+        "staleness surface and a harvest path to a route whose query cost is "
+        "already zero - and worse, it would be a SECOND copy of the grid, "
+        "which is the one thing that must not drift: a wrong grid here does "
+        "not fail loudly, it addresses the wrong ground."),
     "si_dof/dof050": (
         "Slovenia is ~20,270 km2 - ~50 buckets per pass, at most ~200 queries "
         "per run, and ZERO were issued at --limit 2000 because the block's "
