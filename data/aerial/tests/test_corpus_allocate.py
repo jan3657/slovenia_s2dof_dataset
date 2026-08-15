@@ -872,3 +872,25 @@ def test_trimming_refuses_to_empty_a_single_source_corpus():
             for i in range(10)]
     kept, dropped = trim_to_source_cap(rows, share=0.5)
     assert len(kept) == 10 and dropped == {}
+
+
+def test_trimming_works_on_objects_not_only_on_dicts():
+    """Production passes `CropCandidate` objects, not mappings.
+
+    The first version of this tie-break called `r.get("crop_id")`, which every
+    dict-based test satisfied and which raised `AttributeError` the moment the
+    real build reached it - a fixture that did not match production, in the
+    exact shape this file complains about elsewhere.
+    """
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    rows = ([C(crop_id=f"n{i}", source_id="us_naip") for i in range(30)]
+            + [C(crop_id=f"e{i}", source_id="es_pnoa") for i in range(10)])
+    kept, dropped = trim_to_source_cap(
+        rows, share=0.5,
+        source_key=lambda c: c.source_id,
+        quality_key=lambda c: c.quality_score)
+    from collections import Counter
+    counts = Counter(c.source_id for c in kept)
+    assert max(counts.values()) <= len(kept) * 0.5 + 1e-9, counts
+    assert len(kept) == 20 and dropped == {"us_naip": 20}

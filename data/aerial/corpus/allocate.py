@@ -609,7 +609,7 @@ class _Allocation:
 
 
 def trim_to_source_cap(rows, *, share: float, source_key=None,
-                       quality_key=None):
+                       quality_key=None, id_key=None):
     """Drop the excess so no source exceeds `share` of what SHIPS.
 
     The allocator already rebalances to this cap, and that is not enough,
@@ -634,6 +634,12 @@ def trim_to_source_cap(rows, *, share: float, source_key=None,
     """
     get_source = source_key or (lambda r: r["source_id"])
     get_quality = quality_key or (lambda r: r.get("quality_score", 0.0))
+    # Rows are dicts at packaging and `CropCandidate` objects at selection, so
+    # the tie-break cannot assume either. It reached production as
+    # `r.get("crop_id")`, which every dict-based test satisfied and which
+    # raised AttributeError on the first real build.
+    get_id = id_key or (lambda r: r["crop_id"] if isinstance(r, Mapping)
+                        else getattr(r, "crop_id", ""))
     kept = list(rows)
     dropped: dict[str, int] = {}
     while kept and 0.0 < share < 1.0:
@@ -652,7 +658,7 @@ def trim_to_source_cap(rows, *, share: float, source_key=None,
             break
         losers = {id(r) for r in sorted(
             by_source[worst],
-            key=lambda r: (get_quality(r), str(r.get("crop_id", ""))))[:held - keep_n]}
+            key=lambda r: (get_quality(r), str(get_id(r))))[:held - keep_n]}
         kept = [r for r in kept if id(r) not in losers]
         dropped[worst] = dropped.get(worst, 0) + len(losers)
     return kept, dropped
