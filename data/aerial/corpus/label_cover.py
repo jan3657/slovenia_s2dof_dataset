@@ -608,7 +608,9 @@ class CoverLabelReport:
 def label_crops(crops: Iterable, *, open_dataset: Callable[[str], object],
                 version: str = DEFAULT_WORLDCOVER_VERSION,
                 timeout_s: float | None = COVER_READ_TIMEOUT_S,
-                stall_limit: int = COVER_STALL_LIMIT) -> CoverLabelReport:
+                stall_limit: int = COVER_STALL_LIMIT,
+                workers: int = 1,
+                chunk: int | None = None) -> CoverLabelReport:
     """One cover label per crop, and the stage finishes whatever the endpoint
     does. Each item needs `crop_id`, `bbox` and `crs`.
 
@@ -627,6 +629,94 @@ def label_crops(crops: Iterable, *, open_dataset: Callable[[str], object],
     answering with an error is a bucket that is answering, and only silence is
     evidence that it has gone. `stall_limit=0` disables the shedding.
     """
+    labels: dict[str, CoverLabel] = {}
+    failures: dict[str, str] = {}
+    timeouts = 0
+    abandoned = 0
+    consecutive_stalls = 0
+
+    # THE READS ARE PARALLEL, THE ACCOUNTING IS NOT. One window per crop at
+    # 0.041 s is 44 min over M1's 64k crops and ~2.3 h at M2's 200k, and the
+    # reads are independent - but `stall_limit` counts CONSECUTIVE stalls,
+    # which only means anything in a sequence.
+    #
+    # So a chunk of reads runs on threads and its results are then walked IN
+    # ORDER: the labels and the stall count come out exactly as the serial
+    # loop would produce them, and only the waiting overlaps. Threads rather
+    # than processes because every worker sits in a file read or in libcurl,
+    # and because `open_dataset` is an injected callable that does not pickle.
+    #
+    # Shedding still works, one chunk later than before: a chunk is read
+    # before its stalls are counted, so at most `chunk` extra reads are spent
+    # after the bucket goes quiet. That is the price of the overlap, and it is
+    # bounded.
+    crops = list(crops)
+    # SERIAL BY DEFAULT, and that is a guarantee rather than caution. The stall
+    # limit exists to stop reads being ISSUED once the bucket has gone quiet,
+    # because each abandoned read parks a thread that cannot be cancelled - at
+    # 250,000 crops a dead bucket would cost 250,000 of them. Reading one at a
+    # time is what makes "two reads attempted, the rest never opened" true.
+    #
+    # Parallel mode trades a BOUNDED amount of that guarantee for the speed-up:
+    # a wave of `workers` reads is issued before its stalls are counted, so a
+    # bucket that dies mid-wave costs at most `workers` parked threads instead
+    # of one. The wave is deliberately the worker count and not a large chunk -
+    # the waste is exactly the concurrency, and nothing is gained by reading
+    # further ahead than there are threads to read with.
+    if chunk is None:
+        chunk = max(1, workers)
+
+    def read_one(crop):
+        """Returns (crop, codes, transform, keys) or (crop, exception)."""
+        try:
+            return (crop, *read_cover_window(
+                crop.bbox, crop.crs, version=version,
+                open_dataset=open_dataset, timeout_s=timeout_s))
+        except BaseException as exc:                      # noqa: BLE001
+            return (crop, exc)
+
+    def chunks(items):
+        for i in range(0, len(items), max(1, chunk)):
+            yield items[i:i + max(1, chunk)]
+
+    def read_chunk(items):
+        if workers <= 1 or len(items) <= 1:
+            return [read_one(c) for c in items]
+        from data.aerial.corpus.parallel import ordered_map_threads
+        return list(ordered_map_threads(read_one, items, workers=workers))
+
+    for group in chunks(crops):
+        if stall_limit and consecutive_stalls >= stall_limit:
+            for crop in group:
+                failures[crop.crop_id] = (
+                    f"CoverReadAbandoned: shed untried after {stall_limit} "
+                    f"consecutive reads exceeded their {timeout_s}s budget")
+                abandoned += 1
+            continue
+        for outcome in read_chunk(group):
+            crop, rest = outcome[0], outcome[1:]
+            if len(rest) == 1 and isinstance(rest[0], BaseException):
+                exc = rest[0]
+                if isinstance(exc, CoverReadTimeout):
+                    timeouts += 1
+                    consecutive_stalls += 1
+                else:
+                    consecutive_stalls = 0
+                failures[crop.crop_id] = f"{type(exc).__name__}: {exc}"
+                continue
+            codes, transform, keys = rest
+            consecutive_stalls = 0
+            labels[crop.crop_id] = cover_label(
+                crop.crop_id, codes, transform, crop_crs=crop.crs,
+                crop_bbox=crop.bbox, version=version, keys=keys)
+    return CoverLabelReport(labels=labels, failures=failures,
+                            timeouts=timeouts, abandoned=abandoned)
+
+
+def _label_crops_serial(crops, *, open_dataset, version, timeout_s,
+                        stall_limit) -> CoverLabelReport:
+    """The original one-at-a-time loop, kept as the reference the parallel
+    path is checked against."""
     labels: dict[str, CoverLabel] = {}
     failures: dict[str, str] = {}
     timeouts = 0

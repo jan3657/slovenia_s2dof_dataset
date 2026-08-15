@@ -1671,9 +1671,15 @@ def smoke_driver_factory(plans: Sequence[SourcePlan], registry, meter: _Meter):
 
 
 # --- stage 3: cover labels --------------------------------------------------
+#: How many WorldCover windows are read at once. See `cover_labels` - this is
+#: the amount of the stall guarantee the stage spends to stop being serial.
+COVER_READ_WAVE = 8
+
+
 def cover_labels(candidates, report: dict, *,
                  timeout_s: float | None = None,
-                 stall_limit: int | None = None) -> dict:
+                 stall_limit: int | None = None,
+                 workers: int | None = None) -> dict:
     """One ESA WorldCover window per crop, read anonymously over /vsis3.
 
     Windowed, not whole-tile: a WorldCover 3-degree tile is ~36000 x 36000
@@ -1697,6 +1703,7 @@ def cover_labels(candidates, report: dict, *,
         LocalFirstTileOpener, absent_tiles_from_lock, label_crops,
         worldcover_gdal_env, worldcover_tiles_dir,
     )
+    from data.aerial.corpus.parallel import default_workers
 
     t0 = time.monotonic()
     # Local mirror first, remote as the fallback - the same opener the national
@@ -1712,7 +1719,17 @@ def cover_labels(candidates, report: dict, *,
         result = label_crops(
             candidates, open_dataset=opener,
             timeout_s=COVER_READ_TIMEOUT_S if timeout_s is None else timeout_s,
-            stall_limit=COVER_STALL_LIMIT if stall_limit is None else stall_limit)
+            stall_limit=COVER_STALL_LIMIT if stall_limit is None else stall_limit,
+            # Parallel reads: 0.041 s per window is 44 min over M1's 64k
+            # crops and ~2.3 h at M2's 200k, and the reads are independent.
+            # The stall guard still bounds a dead bucket, now to one wave.
+            # A WAVE of reads is issued before its stalls are counted, so a
+            # bucket that dies mid-wave costs at most this many parked threads
+            # instead of one. Capped well below `default_workers()`: the stage
+            # is 0.041 s of WAITING per crop, so 8 already removes most of the
+            # 2.3 h this costs at 200k, and every extra thread past that buys
+            # little while widening exactly the guarantee it is spending.
+            workers=COVER_READ_WAVE if workers is None else workers)
     out = result.labels
     report["cover"] = {
         "labelled": len(out), "failed": len(result.failures),

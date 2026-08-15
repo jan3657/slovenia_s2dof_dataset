@@ -635,3 +635,61 @@ def test_the_absent_set_is_read_from_the_lockfile(tmp_path):
         {"tiles": {"N45E015": {}}, "absent": {"S51E177": {"http_status": 404}}}))
     assert absent_tiles_from_lock(tmp_path) == frozenset({"S51E177"})
     assert absent_tiles_from_lock(tmp_path / "nowhere") == frozenset()
+
+
+# --- the read is parallel, the accounting stays sequential ----------------
+def test_labels_are_identical_whether_read_serially_or_in_parallel():
+    """Parallelism must not change the corpus.
+
+    This stage is one WorldCover window per crop and it was a bare loop: 0.041 s
+    each, which is 44 min over the 64k crops of M1 and ~2.3 h at M2's 200k. The
+    reads are independent, so they parallelise - but the labels they produce
+    must be byte-identical to the serial ones, because `candidates.parquet` is
+    compared against a serial build.
+    """
+    crops = [_BboxCrop(f"c{i}",
+                       (15.004 + i * 0.02, 46.004, 15.016 + i * 0.02, 46.016))
+             for i in range(12)]
+    tile = _ConstantTile(10, from_origin(15.0, 46.02, DEG, DEG))
+
+    serial = label_crops(crops, open_dataset=lambda k: tile, version="v200-2021",
+                         workers=1)
+    parallel = label_crops(crops, open_dataset=lambda k: tile, version="v200-2021",
+                           workers=4)
+    assert list(serial.labels) == list(parallel.labels), "order changed"
+    for cid, label in serial.labels.items():
+        assert parallel.labels[cid] == label, cid
+
+
+def test_a_failing_crop_is_still_recorded_per_crop_in_parallel():
+    """One crop losing its label must not take the others with it."""
+    crops = [_BboxCrop(f"c{i}",
+                       (15.004 + i * 0.02, 46.004, 15.016 + i * 0.02, 46.016))
+             for i in range(8)]
+    tile = _ConstantTile(10, from_origin(15.0, 46.02, DEG, DEG))
+
+    def opener(key):
+        if "N45E015" in key and opener.calls in (2, 5):
+            opener.calls += 1
+            raise RuntimeError("bucket said no")
+        opener.calls += 1
+        return tile
+    opener.calls = 0
+
+    report = label_crops(crops, open_dataset=opener, version="v200-2021",
+                         workers=4)
+    assert len(report.failures) >= 1
+    assert len(report.labels) + len(report.failures) == len(crops)
+    for reason in report.failures.values():
+        assert "RuntimeError" in reason or "Timeout" in reason
+
+
+class _BboxCrop:
+    """A crop with an explicit bbox, for the parallel-read tests. Named apart
+    from `_Crop` above, which takes its bbox from the module default - shadowing
+    it broke every test that constructs one with a single argument."""
+
+    def __init__(self, crop_id, bbox, crs="EPSG:4326"):
+        self.crop_id = crop_id
+        self.bbox = bbox
+        self.crs = crs

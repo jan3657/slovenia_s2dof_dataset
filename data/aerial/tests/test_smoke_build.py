@@ -407,7 +407,12 @@ def test_cover_labels_survives_a_wedged_bucket_and_says_what_it_lost(monkeypatch
             for i in range(5)]
     report: dict = {}
     try:
-        out = smoke.cover_labels(rows, report, timeout_s=0.2, stall_limit=2)
+        # `workers=1` because THIS test is about the strict guarantee: a
+        # wedged bucket must stop reads being ISSUED, not merely unlabelled.
+        # The parallel default spends a bounded amount of that on purpose and
+        # is covered by its own test below.
+        out = smoke.cover_labels(rows, report, timeout_s=0.2, stall_limit=2,
+                                 workers=1)
     finally:
         release.set()
 
@@ -517,3 +522,48 @@ def test_every_at_bev_aoi_is_inside_austria():
     for name, (w, s, e, n) in plan.aois.items():
         assert 9.4 < w < e < 17.2, f"{name} outside Austria's longitudes"
         assert 46.3 < s < n < 49.1, f"{name} outside Austria's latitudes"
+
+
+def test_the_parallel_cover_read_bounds_what_a_wedged_bucket_costs(monkeypatch,
+                                                                   tmp_path):
+    """Parallel reads spend part of the stall guarantee, and only part.
+
+    Serially a dead bucket costs `stall_limit` reads and the rest are shed
+    untried. Reading in waves means a wave is issued before its stalls are
+    counted, so the cost becomes at most one wave - which is why the wave is
+    the concurrency and not a large chunk. Bounded, and bounded by a number the
+    stage names.
+    """
+    import threading
+
+    import rasterio
+    import scripts.smoke_build as smoke
+
+    monkeypatch.setenv("AERIAL_WORLDCOVER_DIR", str(tmp_path / "no-mirror"))
+    release = threading.Event()
+    attempts = {"n": 0}
+    lock = threading.Lock()
+
+    def wedged_open(path, *a, **kw):
+        with lock:
+            attempts["n"] += 1
+        release.wait(30)
+        raise AssertionError("a wedged read must have been abandoned")
+
+    monkeypatch.setattr(rasterio, "open", wedged_open)
+    rows = [_row(crop_id=f"dof050__epsg3794__{450 + i}_98",
+                 bbox=((450 + i) * 1024.0, 98 * 1024.0,
+                       (451 + i) * 1024.0, 99 * 1024.0))
+            for i in range(24)]
+    report: dict = {}
+    try:
+        smoke.cover_labels(rows, report, timeout_s=0.2, stall_limit=2, workers=4)
+    finally:
+        release.set()
+
+    assert attempts["n"] <= 4 + 4, (
+        f"a wedged bucket cost {attempts['n']} reads; the wave is 4, so at "
+        f"most one wave should be spent before the stalls are counted")
+    entry = report["cover"]
+    assert entry["labelled"] == 0
+    assert entry["labelled"] + entry["failed"] == len(rows)
