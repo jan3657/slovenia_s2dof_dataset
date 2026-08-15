@@ -46,8 +46,11 @@ WORK_ROOT = Path(os.environ.get("AERIAL_WORK_ROOT",
 # crop an earlier one fetched rather than downloading it again: crop filenames
 # are `<product>__<crs>__<tile>`, which is a deterministic function of the
 # ground and the source, so the same crop always lands on the same path.
+# On the project filesystem, not in home: home is capped at 2.00 TB by
+# `ceph.quota.max_bytes` and already holds 1.60, which does not fit 200k crops.
+# `/ceph/projects/e7` carries no quota.
 STORE = Path(os.environ.get("AERIAL_STORE",
-                            "/ceph/grid/home/jd3099/corpus/pilot50k"))
+                            "/ceph/projects/e7/jd3099/s2dof/store/pilot50k"))
 
 MILESTONES = {
     "50k": {"target": 50_000, "dir": "50k"},

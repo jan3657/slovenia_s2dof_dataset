@@ -25,7 +25,7 @@ set -uo pipefail
 
 PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
 VENV=/ceph/grid/home/jd3099/venvs/satellite_upscaling
-OUT=${AERIAL_STORE:-/ceph/grid/home/jd3099/corpus/pilot50k}
+OUT=${AERIAL_STORE:-/ceph/projects/e7/jd3099/s2dof/store/pilot50k}
 LOGDIR=${AERIAL_LOGDIR:-/ceph/projects/e7/jd3099/s2dof/logs}
 
 # One host per lane. Sources sharing a host must NOT be given separate lanes:

@@ -28,7 +28,7 @@ COOLDOWN_S="${COOLDOWN_S:-420}"
 MIN_PROGRESS="${MIN_PROGRESS:-5}"
 
 PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
-OUT="${AERIAL_STORE:-/ceph/grid/home/jd3099/corpus/pilot50k}"
+OUT="${AERIAL_STORE:-/ceph/projects/e7/jd3099/s2dof/store/pilot50k}"
 LOGDIR="${AERIAL_LOGDIR:-/ceph/projects/e7/jd3099/s2dof/logs}"
 
 cd "$PROJECT_DIR" || exit 2
