@@ -689,3 +689,55 @@ def test_image_embeddings_matches_the_serial_result(tmp_path):
     parallel = image_embeddings(_IdentityModel(), preprocess, paths,
                                 device="cpu", batch_size=2, workers=4)
     assert parallel == pytest.approx(serial)
+
+
+# --- the GPU has to have room, not merely exist --------------------------
+def test_auto_selection_refuses_a_gpu_without_room_rather_than_dying_on_it(
+        monkeypatch):
+    """A full card killed three M1 builds with no traceback at all.
+
+    `select_device` asked only whether CUDA was AVAILABLE. On 2026-08-15
+    another job held 29.4 GB of the 47.7 GB card, leaving 16.3 GB against the
+    22.6 GB this pass measured, and CUDA OOM inside a worker takes the process
+    without a message - so a full GPU looked exactly like a build vanishing
+    mid-labelling.
+
+    Falling back to CPU silently would be worse than the crash, and the module
+    says why: GPU and CPU kernels differ in the last decimals, so a crop with a
+    small top1-top2 margin can change family between them, and the committed
+    fixture is GPU-built. The honest answer is to refuse and say what is
+    missing.
+    """
+    from data.aerial.corpus import label_scene as ls
+
+    monkeypatch.setattr(ls, "_cuda_is_available", lambda: True)
+    monkeypatch.setattr(ls, "_cuda_free_bytes", lambda: 16.3e9)
+    with pytest.raises(ls.CudaTooFullError, match="22|GB"):
+        ls.select_device()
+
+
+def test_auto_selection_takes_a_gpu_that_does_have_room(monkeypatch):
+    from data.aerial.corpus import label_scene as ls
+
+    monkeypatch.setattr(ls, "_cuda_is_available", lambda: True)
+    monkeypatch.setattr(ls, "_cuda_free_bytes", lambda: 40e9)
+    assert ls.select_device() == "cuda"
+
+
+def test_an_explicit_device_is_still_honoured_verbatim(monkeypatch):
+    """The refusal is for AUTO-selection. An operator who asked for a device
+    gets it - including `cpu` on a machine whose GPU is full, which is the
+    documented way to proceed."""
+    from data.aerial.corpus import label_scene as ls
+
+    monkeypatch.setattr(ls, "_cuda_is_available", lambda: True)
+    monkeypatch.setattr(ls, "_cuda_free_bytes", lambda: 1e9)
+    assert ls.select_device("cpu") == "cpu"
+    assert ls.select_device("cuda") == "cuda"
+
+
+def test_no_gpu_at_all_still_selects_cpu(monkeypatch):
+    from data.aerial.corpus import label_scene as ls
+
+    monkeypatch.setattr(ls, "_cuda_is_available", lambda: False)
+    assert ls.select_device() == "cpu"

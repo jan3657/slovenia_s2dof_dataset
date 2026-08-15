@@ -405,6 +405,40 @@ def _cuda_is_available() -> bool:
     return bool(torch.cuda.is_available())
 
 
+#: What one labelling pass needs on the card, measured 2026-08-14 on an L40S:
+#: 22.6 GB resident for RemoteCLIP ViT-L/14 at batch 32. Plus headroom, because
+#: selecting at exactly the measured figure puts the pass back in OOM range on
+#: any fluctuation.
+CUDA_REQUIRED_BYTES = 26_000_000_000
+
+
+class CudaTooFullError(RuntimeError):
+    """The GPU exists but has no room for a labelling pass.
+
+    Raised rather than falling back, and rather than letting CUDA OOM take the
+    process. Three M1 builds died in `labelling` with no traceback on
+    2026-08-15 because another job held 29.4 GB of a 47.7 GB card - an OOM
+    inside a worker kills it silently, so a full GPU is indistinguishable from
+    a build vanishing.
+
+    Falling back to CPU would be worse than the crash: GPU and CPU kernels
+    differ in the last decimals, so a crop with a small top1-top2 margin can
+    change family between them, and the committed fixture is GPU-built. A run
+    that quietly produced CPU numbers would be a different corpus wearing the
+    same name.
+    """
+
+
+def _cuda_free_bytes() -> int:
+    """Free memory on the current CUDA device, or 0 if it cannot be asked."""
+    try:
+        import torch
+        free, _total = torch.cuda.mem_get_info()
+        return int(free)
+    except Exception:                                     # noqa: BLE001
+        return 0
+
+
 def select_device(requested: str | None = None) -> str:
     """Where inference runs. An explicit request is honoured verbatim.
 
@@ -418,7 +452,19 @@ def select_device(requested: str | None = None) -> str:
     """
     if requested:
         return requested
-    return "cuda" if _cuda_is_available() else "cpu"
+    if not _cuda_is_available():
+        return "cpu"
+    free = _cuda_free_bytes()
+    if free < CUDA_REQUIRED_BYTES:
+        raise CudaTooFullError(
+            f"CUDA is available but only {free / 1e9:.1f} GB is free; a "
+            f"labelling pass needs about {CUDA_REQUIRED_BYTES / 1e9:.0f} GB "
+            f"(RemoteCLIP ViT-L/14 at batch 32 measured 22.6 GB). Another "
+            f"process is holding the card. Wait for it, or pass "
+            f"`--device cpu` to accept CPU numbers deliberately - they differ "
+            f"from the GPU fixture in the last decimals, so that is a choice "
+            f"rather than a fallback.")
+    return "cuda"
 
 
 # --- model paths (integration only) -----------------------------------------
