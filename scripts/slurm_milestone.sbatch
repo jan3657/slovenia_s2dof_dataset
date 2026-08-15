@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=s2dof-milestone
 #SBATCH --partition=e7
+# The account is not optional. `fri-users` is the login default and carries
+# effectively no fairshare, so a job charged to it sits at Reason=Priority
+# behind every other group indefinitely - one 200k chain waited on it and never
+# started. `e7` owns this partition and schedules immediately.
+#SBATCH --account=e7
 #SBATCH --time=14-00:00:00
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=192G
@@ -37,7 +42,11 @@ set -uo pipefail
 PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
 VENV=/ceph/grid/home/jd3099/venvs/satellite_upscaling
 export AERIAL_WORK_ROOT=${AERIAL_WORK_ROOT:-/ceph/projects/e7/jd3099/s2dof}
-export AERIAL_STORE=${AERIAL_STORE:-/ceph/grid/home/jd3099/corpus/pilot50k}
+# The store lives on the project filesystem, not in home. Home is capped at
+# 2.00 TB by `ceph.quota.max_bytes` and sits at 1.60 TB, which is not enough
+# room for 200k crops, let alone 1M; `/ceph/projects/e7` carries no quota. The
+# `df` figure in BLOCKERS.md is the cluster, not the allowance.
+export AERIAL_STORE=${AERIAL_STORE:-/ceph/projects/e7/jd3099/s2dof/store/pilot50k}
 
 # Leave two cores for the parent, as `parallel.default_workers` does; setting it
 # explicitly means the value does not change with whatever the scheduler
