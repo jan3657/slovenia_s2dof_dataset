@@ -1544,13 +1544,28 @@ def national_discovery_report(result, plans: Sequence, *, targets,
 
 
 def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
-                       args, report: dict, out_root: Path, *, stamp=None):
+                       args, report: dict, out_root: Path, *, stamp=None,
+                       uses: Sequence[str] | None = None):
     """The `--national` discovery stage: census, cap, redistribute, draw.
 
     Returns a `DiscoveryResult`, which IS a `PoolResult`, so `run_ingest(pool=)`
     takes it unchanged and every stage after fetch is the same code the AOI
     path runs. The pool is written here rather than by `run_ingest`, which
     deliberately never overwrites a pool it was handed.
+
+    `uses` is THIS build's rights, and passing it matters more here than
+    anywhere else. Left unset, `national_plans` falls back to `DEFAULT_USES`,
+    which asks for `redistribute_pixels_crops` on top of `train_research` - so
+    a private build gated its own products under one profile at the top of
+    main() and then planned its footprints under a stricter one.
+
+    Measured against the registry that is exactly `at_bev/dop_rgb`: Austria is
+    usable for research and not for redistribution, and it is the source added
+    to answer the built and mountain shortfall. It does not go missing quietly
+    - `national_plans` raises `NationalPlanError` for any harness product no
+    national plan covers, so the mismatch stops the run on its first command
+    rather than yielding a pool one product short. Which is the guard doing its
+    job, and pointing here.
     """
     from data.aerial.corpus.discover_pool import discover_pool
     from data.aerial.corpus.ingest import POOL_FILENAME
@@ -1558,7 +1573,7 @@ def national_discovery(plans: Sequence[SourcePlan], registry, probe_store,
     from data.aerial.corpus.strata import load_strata
 
     t0 = time.monotonic()
-    dplans = national_plans(plans, registry, probe_store)
+    dplans = national_plans(plans, registry, probe_store, uses=uses)
     targets = national_targets(args.limit)
     print(f"  national: {len(dplans)} product footprint(s), targets {targets}",
           flush=True)
@@ -2446,7 +2461,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             # `tiles_by_product` stays None, which is what keeps the two paths
             # from ever being half-mixed: run_ingest consults exactly one.
             pool = national_discovery(plans, registry, probe_store, args,
-                                      report, out_root, stamp=stamp)
+                                      report, out_root, stamp=stamp,
+                                      uses=build_uses)
         else:
             report["discovery"] = {}
             tiles_by_product = discover(plans, report["discovery"])
