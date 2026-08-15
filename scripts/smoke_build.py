@@ -2589,6 +2589,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     shipped = [c for c in selected if c.crop_id in split_result.assignment]
 
+    # The source cap, applied to what SHIPS. The allocator already rebalanced
+    # to it, and that is not the last word: the 10 km split buffer discards
+    # ~10% of the selection afterwards and the discard is not uniform across
+    # sources, so the mix drifts back over. M1 was rebalanced to 50% and
+    # shipped at 51.55%.
+    #
+    # Last, because every earlier stage can still remove rows. A cap enforced
+    # before the final attrition is a cap checked against a different corpus
+    # from the one that exists.
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    shipped, capped = trim_to_source_cap(
+        shipped, share=float(Fraction(alloc.caps.source_share)),
+        source_key=lambda c: c.source_id,
+        quality_key=lambda c: c.quality_score)
+    if capped:
+        print(f"  source cap: dropped {sum(capped.values())} crops "
+              f"({capped}) so no source exceeds "
+              f"{float(Fraction(alloc.caps.source_share)):.0%} of the corpus",
+              flush=True)
+    report["source_cap_trim"] = dict(capped)
+
     # --- packaging ---
     print("stage: packaging", flush=True)
     t_pkg = time.monotonic()

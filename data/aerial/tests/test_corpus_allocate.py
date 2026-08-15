@@ -824,3 +824,51 @@ def test_the_rebalance_keeps_the_largest_corpus_the_cap_allows():
                    family_shares=FAMILY_SHARES,
                    caps=replace(LOOSE, source_share=Fraction(50, 100)))
     assert len(res.selected) == 8, f"expected 8, got {len(res.selected)}"
+
+
+# --- the cap after split attrition ---------------------------------------
+def test_trimming_to_the_source_cap_works_on_any_row_set():
+    """The cap has to hold on the rows that SHIP, and allocation is not the
+    last thing that removes rows.
+
+    The allocator rebalances to <=50% and then the 10 km split buffer discards
+    ~10% of the selection. That discard is not uniform across sources, so the
+    mix drifts back: M1 was rebalanced to 50% and shipped at 51.55%. The cap is
+    enforced at one stage and checked at a later one, with attrition in
+    between, which is the same shape of bug as sizing the cap against the
+    target instead of the corpus.
+    """
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    rows = ([{"crop_id": f"n{i}", "source_id": "us_naip", "quality_score": 0.9}
+             for i in range(60)]
+            + [{"crop_id": f"e{i}", "source_id": "es_pnoa", "quality_score": 0.9}
+               for i in range(20)])
+    kept, dropped = trim_to_source_cap(rows, share=0.5)
+    from collections import Counter
+    counts = Counter(r["source_id"] for r in kept)
+    assert max(counts.values()) <= len(kept) * 0.5 + 1e-9, counts
+    assert len(kept) == 40, f"expected the largest corpus at 50%, got {len(kept)}"
+    assert dropped == {"us_naip": 40}
+
+
+def test_trimming_leaves_a_conforming_set_untouched():
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    rows = ([{"crop_id": f"n{i}", "source_id": "us_naip", "quality_score": 0.9}
+             for i in range(10)]
+            + [{"crop_id": f"e{i}", "source_id": "es_pnoa", "quality_score": 0.9}
+               for i in range(10)])
+    kept, dropped = trim_to_source_cap(rows, share=0.5)
+    assert len(kept) == 20 and dropped == {}
+
+
+def test_trimming_refuses_to_empty_a_single_source_corpus():
+    """A cap no size can satisfy must not be "satisfied" by deleting the
+    corpus it protects."""
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    rows = [{"crop_id": f"n{i}", "source_id": "us_naip", "quality_score": 0.9}
+            for i in range(10)]
+    kept, dropped = trim_to_source_cap(rows, share=0.5)
+    assert len(kept) == 10 and dropped == {}

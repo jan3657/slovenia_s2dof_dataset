@@ -608,6 +608,56 @@ class _Allocation:
             source_capped=dict(self.source_capped))
 
 
+def trim_to_source_cap(rows, *, share: float, source_key=None,
+                       quality_key=None):
+    """Drop the excess so no source exceeds `share` of what SHIPS.
+
+    The allocator already rebalances to this cap, and that is not enough,
+    because allocation is not the last thing that removes rows: the 10 km split
+    buffer discards ~10% of the selection afterwards and the discard is not
+    uniform across sources. M1 was rebalanced to 50% and shipped at 51.55%. A
+    cap enforced at one stage and checked at a later one, with attrition in
+    between, is the same shape of bug as sizing the cap against the target
+    instead of against the corpus.
+
+    So this runs on whatever row set is about to be shipped, and returns the
+    kept rows plus what it dropped per source.
+
+    Solves for the count directly - a source may keep `share * others /
+    (1 - share)` - so it converges in one step per source and keeps the largest
+    set the cap allows. Lowest quality first, then crop id, so the choice is
+    deterministic.
+
+    A corpus of one source cannot satisfy any share below 1.0 at any size, and
+    emptying it would "pass" by deleting the thing the cap protects. That case
+    is left alone for the milestone to report.
+    """
+    get_source = source_key or (lambda r: r["source_id"])
+    get_quality = quality_key or (lambda r: r.get("quality_score", 0.0))
+    kept = list(rows)
+    dropped: dict[str, int] = {}
+    while kept and 0.0 < share < 1.0:
+        by_source: dict[str, list] = defaultdict(list)
+        for row in kept:
+            by_source[get_source(row)].append(row)
+        worst = max(by_source, key=lambda s: len(by_source[s]))
+        held = len(by_source[worst])
+        if held <= len(kept) * share:
+            break
+        others = len(kept) - held
+        if others == 0:
+            break                       # unsatisfiable at any size; leave it
+        keep_n = int(others * share / (1.0 - share))
+        if keep_n >= held:
+            break
+        losers = {id(r) for r in sorted(
+            by_source[worst],
+            key=lambda r: (get_quality(r), str(r.get("crop_id", ""))))[:held - keep_n]}
+        kept = [r for r in kept if id(r) not in losers]
+        dropped[worst] = dropped.get(worst, 0) + len(losers)
+    return kept, dropped
+
+
 def allocate(candidates: Sequence, *, cover: Mapping, scene: Mapping,
              quotas: Sequence[QuotaCell], family_shares: Mapping[str, Fraction],
              caps: Caps | None = None, seed: str = "pilot-v1",
