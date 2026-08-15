@@ -2589,12 +2589,57 @@ def main(argv: Sequence[str] | None = None) -> int:
         flush()
         return 1
 
-    # --- splits ---
-    families = {c.crop_id: (scene[c.crop_id].primary_family
-                            or scene[c.crop_id].top1_family) for c in selected}
-    split_result = make_splits(selected, families=families,
-                               seasons={c.crop_id: seasons[c.crop_id] for c in selected},
-                               cap=max(1, args.limit // 20), seed=str(args.seed))
+    # --- splits, and the source cap, together ---
+    #
+    # These two constrain each other, so they are solved together rather than
+    # in sequence. The 10 km buffer discards ~10% of the selection and the
+    # discard is not uniform across sources, so a corpus that satisfied the cap
+    # at allocation ships over it - M1 was rebalanced to 50% and shipped at
+    # 51.55%. Trimming afterwards fixes the mix and breaks the splits: the
+    # assignment still names crops the trim removed, and `build_rows` iterates
+    # the assignment, so packaging raises KeyError on the first one.
+    #
+    # So: split, trim, and if the trim removed anything, split again over what
+    # is left. It converges because each pass only ever REMOVES crops, and in
+    # practice it settles in one or two - the drift is a few percent, not a
+    # rewrite. The bound is there because a loop that cannot say when it has
+    # failed is worse than one that stops.
+    from data.aerial.corpus.allocate import trim_to_source_cap
+
+    share = float(Fraction(alloc.caps.source_share))
+    capped: dict[str, int] = {}
+    for attempt in range(1, 4):
+        families = {c.crop_id: (scene[c.crop_id].primary_family
+                                or scene[c.crop_id].top1_family)
+                    for c in selected}
+        split_result = make_splits(
+            selected, families=families,
+            seasons={c.crop_id: seasons[c.crop_id] for c in selected},
+            cap=max(1, args.limit // 20), seed=str(args.seed))
+        shipped = [c for c in selected if c.crop_id in split_result.assignment]
+
+        kept, dropped = trim_to_source_cap(
+            shipped, share=share,
+            source_key=lambda c: c.source_id,
+            quality_key=lambda c: c.quality_score)
+        if not dropped:
+            break
+        for source, n in dropped.items():
+            capped[source] = capped.get(source, 0) + n
+        print(f"  source cap: dropped {sum(dropped.values())} crops "
+              f"({dropped}) so no source exceeds {share:.0%} of the corpus; "
+              f"re-splitting what is left (pass {attempt})", flush=True)
+        keep = {c.crop_id for c in kept}
+        selected = [c for c in selected if c.crop_id in keep]
+    else:
+        # Three passes without settling means the trim and the buffer are
+        # fighting each other, which is a finding rather than something to
+        # grind at. Ship what the last pass agreed on and say so.
+        report["source_cap_unsettled"] = True
+        print("  source cap: still trimming after 3 passes; shipping the last "
+              "agreed set", flush=True)
+
+    shipped = [c for c in selected if c.crop_id in split_result.assignment]
     report["splits"] = {
         "counts": dict(split_result.counts),
         "discarded": len(split_result.discarded),
@@ -2604,28 +2649,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for k, dims in split_result.balance.items()},
         "shortfalls": [s.description for s in split_result.shortfalls],
     }
-    shipped = [c for c in selected if c.crop_id in split_result.assignment]
-
-    # The source cap, applied to what SHIPS. The allocator already rebalanced
-    # to it, and that is not the last word: the 10 km split buffer discards
-    # ~10% of the selection afterwards and the discard is not uniform across
-    # sources, so the mix drifts back over. M1 was rebalanced to 50% and
-    # shipped at 51.55%.
-    #
-    # Last, because every earlier stage can still remove rows. A cap enforced
-    # before the final attrition is a cap checked against a different corpus
-    # from the one that exists.
-    from data.aerial.corpus.allocate import trim_to_source_cap
-
-    shipped, capped = trim_to_source_cap(
-        shipped, share=float(Fraction(alloc.caps.source_share)),
-        source_key=lambda c: c.source_id,
-        quality_key=lambda c: c.quality_score)
-    if capped:
-        print(f"  source cap: dropped {sum(capped.values())} crops "
-              f"({capped}) so no source exceeds "
-              f"{float(Fraction(alloc.caps.source_share)):.0%} of the corpus",
-              flush=True)
     report["source_cap_trim"] = dict(capped)
 
     # --- packaging ---
