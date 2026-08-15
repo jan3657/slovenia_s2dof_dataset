@@ -233,27 +233,53 @@ def stage_fetch(name: str, sources: list[str]) -> int:
     `run_lane_until_done.sh` runs each lane in bursts with a cooldown, because
     the expensive hosts stop answering after a few hundred crops rather than
     merely slowing down.
+
+    Lanes run CONCURRENTLY, which is the whole measurement. What was slow was
+    one process spanning four hosts; separate processes on separate hosts were
+    never the problem, and `run_lanes.sh` has launched them side by side from
+    the start. Running them one at a time here made the milestone pay the sum
+    of nine lanes instead of the slowest, and most of each lane's wall-clock is
+    a 420 s cooldown during which its host is deliberately left alone - time
+    another source could be using and, serialised, simply is not.
+
+    Concurrency is safe because each lane already takes a per-lane `flock` in
+    `run_lanes.sh` and writes its own log and state directory; the interlock is
+    there rather than here, so a lane started twice declines rather than
+    doubling a host's request rate.
     """
     root = milestone_root(name)
     root.mkdir(parents=True, exist_ok=True)
     log = root / "fetch.log"
-    print(f"milestone {name}: fetching {len(sources)} lanes", flush=True)
+    print(f"milestone {name}: fetching {len(sources)} lanes concurrently",
+          flush=True)
     started = time.time()
     rc = 0
+    env = {**os.environ, "MAX_CYCLES": os.environ.get("MAX_CYCLES", "12")}
     with open(log, "a") as handle:
         handle.write(f"\n=== fetch {name} started {time.ctime(started)} ===\n")
         handle.flush()
-        # Sequential across lanes rather than concurrent: lanes contend on the
-        # crops tree, and a lane that has to wait for CephFS is a lane whose
-        # host is idling. The loop inside each lane is where the parallelism
-        # that matters lives.
+        # Each lane gets its own log. Nine lanes interleaving line-buffered
+        # output into one file would leave a record no one can read a single
+        # lane out of, and the lane logs are the first thing consulted when a
+        # source stalls.
+        running = []
         for source in sources:
-            handle.write(f"\n--- lane {source} ---\n")
-            handle.flush()
-            rc |= subprocess.call(
+            lane_log = root / f"fetch.{source}.log"
+            stream = open(lane_log, "a")
+            stream.write(f"\n=== lane {source} started {time.ctime()} ===\n")
+            stream.flush()
+            proc = subprocess.Popen(
                 [str(REPO_ROOT / "scripts" / "run_lane_until_done.sh"), source],
-                cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT,
-                env={**os.environ, "MAX_CYCLES": os.environ.get("MAX_CYCLES", "12")})
+                cwd=REPO_ROOT, stdout=stream, stderr=subprocess.STDOUT, env=env)
+            running.append((source, proc, stream))
+            handle.write(f"lane {source} -> pid {proc.pid} (log: {lane_log})\n")
+        handle.flush()
+        for source, proc, stream in running:
+            code = proc.wait()
+            rc |= code
+            stream.close()
+            handle.write(f"lane {source} finished exit={code}\n")
+            handle.flush()
     print(f"milestone {name}: fetch exit={rc} in "
           f"{(time.time() - started) / 60:.1f} min (log: {log})", flush=True)
     return rc
