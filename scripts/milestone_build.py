@@ -104,13 +104,22 @@ def build_command(name: str, *, target: int, sources: list[str]) -> list[str]:
     Returned as a list so it can be both executed and recorded verbatim: a
     milestone whose `build_command` is a prose approximation is not
     reproducible, whatever the document claims.
+
+    `--workers` comes from the environment because the right number is a fact
+    about the MACHINE, not about the milestone. M1 was built at 4 inside a
+    shared interactive allocation and took 162 minutes for 30k crops; the
+    milestone sbatch asks for 32 cores and exports `AERIAL_WORKERS=30`, and at
+    200k the difference is most of a day. It does not change what is built -
+    allocation is seeded, QC is per-crop, and the scene model is deterministic -
+    only how long it takes, which is why it is safe to vary between a rerun and
+    the original while the command stays recorded verbatim either way.
     """
     return [
         sys.executable, "-u", str(REPO_ROOT / "scripts" / "smoke_build.py"),
         "--resume-fetched", "--fetched-only", "--private-research",
         "--out", str(STORE),
         "--limit", str(target),
-        "--workers", "4",
+        "--workers", os.environ.get("AERIAL_WORKERS", "4"),
         "--only-source", *sources,
     ]
 
