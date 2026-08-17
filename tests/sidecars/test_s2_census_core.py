@@ -2,8 +2,8 @@ import datetime
 
 import pandas as pd
 
-from data.sidecars.s2_census_core import (predict_status, season_windows,
-                                          stratified_sample)
+from data.sidecars.s2_census_core import (predict_status, search_window,
+                                          season_windows, stratified_sample)
 
 
 def test_stratified_sample_covers_strata_and_size():
@@ -37,3 +37,13 @@ def test_predict_status_thresholds():
     assert out["status"] == "ok" and out["n_valid"] >= 6
     cloudy = [{**i, "cloud": 90.0} for i in items]
     assert predict_status(cloudy, ref, "N", cloud_max=20.0)["status"] == "rejected"
+
+
+def test_search_window_pre_archive_date():
+    # search_window is a pure +/-270d window around whatever anchor it is
+    # given -- it doesn't know about the archive; the pre-archive date just
+    # produces the same standard window shape as any other date.
+    ref = datetime.date(2013, 5, 1)
+    start, end = search_window(ref)
+    assert start == ref - datetime.timedelta(days=270)
+    assert end == ref + datetime.timedelta(days=270)

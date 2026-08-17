@@ -24,28 +24,41 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from data.sidecars.contract import (SIDECAR_ROOT, load_crops, to_dualstack,
                                     wgs84_bbox)
-from data.sidecars.s2_census_core import predict_status, stratified_sample
+from data.sidecars.s2_census_core import (ARCHIVE_START, predict_status,
+                                          search_window, stratified_sample)
 
 STAC = "https://earth-search.aws.element84.com/v1"
 OUT = SIDECAR_ROOT / "s2_census"
 
 
-def census_one(row) -> dict:
-    from pystac_client import Client
-    ref: datetime.date = row.ref_date
-    start = ref - datetime.timedelta(days=270)
-    end = min(ref + datetime.timedelta(days=270),
-              datetime.date.today() - datetime.timedelta(days=7))
-    items = list(Client.open(STAC).search(
+def _search(client, row, ref: datetime.date):
+    start, end = search_window(ref)
+    return list(client.search(
         collections=["sentinel-2-l2a"], bbox=wgs84_bbox(row),
         datetime=f"{start}/{end}", max_items=400).items())
+
+
+def census_one(row) -> dict:
+    from pystac_client import Client
+    client = Client.open(STAC)
+    ref: datetime.date = row.ref_date
+    items = _search(client, row, ref)
+    # Pre-archive HR dates (before global S2 L2A coverage) are expected to
+    # return zero candidates at their true ref_date -- that's archive
+    # physics, not a coverage gap. Re-anchor at ARCHIVE_START and flag it.
+    ref_clamped = False
+    if not items and ref < ARCHIVE_START:
+        ref = ARCHIVE_START
+        items = _search(client, row, ref)
+        ref_clamped = True
     recs = [{"datetime": i.properties["datetime"],
              "cloud": float(i.properties.get("eo:cloud_cover", 100.0))}
             for i in items]
     hrefs = [to_dualstack(i.assets["red"].href) for i in items[:3]]
     out = {"crop_id": row.crop_id, "source_id": row.source_id,
            "precision": row.acquired_precision, "hrefs": hrefs,
-           "ref_is_fallback": bool(row.ref_date_is_fallback)}
+           "ref_is_fallback": bool(row.ref_date_is_fallback),
+           "ref_clamped": ref_clamped}
     for tag, thr in (("opt", 20.0), ("cons", 5.0)):
         p = predict_status(recs, ref, row.hemisphere, cloud_max=thr)
         out.update({f"{k}_{tag}": v for k, v in p.items()})
@@ -77,8 +90,8 @@ def run_deep_dive(source: str, cap: int, workers: int) -> None:
     df, errors = _run_census(sample, workers)
     OUT.mkdir(parents=True, exist_ok=True)
     failing = df[df.status_opt != "ok"][
-        ["crop_id", "status_opt", "n_candidates_opt", "n_clear_opt",
-         "status_cons", "n_candidates_cons", "n_clear_cons"]
+        ["crop_id", "ref_clamped", "status_opt", "n_candidates_opt",
+         "n_clear_opt", "status_cons", "n_candidates_cons", "n_clear_cons"]
     ].to_dict("records")
     deep = {
         "source_id": source, "n_pool": len(sub), "n_sampled": len(sample),
@@ -87,6 +100,7 @@ def run_deep_dive(source: str, cap: int, workers: int) -> None:
         "status_counts_cons": df.status_cons.value_counts().to_dict(),
         "ok_rate_opt": float((df.status_opt == "ok").mean()) if len(df) else None,
         "ok_rate_cons": float((df.status_cons == "ok").mean()) if len(df) else None,
+        "n_clamped": int(df.ref_clamped.sum()) if len(df) else 0,
         "failing_crops": failing,
     }
     (OUT / f"{source}_deep.json").write_text(json.dumps(deep, indent=2))
@@ -128,11 +142,12 @@ def main() -> None:
         "overall_ok_opt": float((df.status_opt == "ok").mean()),
         "overall_ok_cons": float((df.status_cons == "ok").mean()),
         "fallback_share": float(df.ref_is_fallback.mean()),
+        "n_clamped": int(df.ref_clamped.sum()),
     }
     (OUT / "s2_census_summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps({k: summary[k] for k in
                       ("overall_ok_opt", "overall_ok_cons", "n_errors",
-                       "fallback_share")}))
+                       "fallback_share", "n_clamped")}))
 
 
 if __name__ == "__main__":

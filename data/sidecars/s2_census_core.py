@@ -9,6 +9,23 @@ import pandas as pd
 
 _SEASONS_N = {"winter": 12, "spring": 3, "summer": 6, "autumn": 9}
 
+# Global Sentinel-2 L2A coverage begins in 2019; HR reference dates before
+# this are outside the archive by construction (not a coverage gap in the
+# archive itself). The CLI clamps the search anchor to this date when a
+# pre-archive ref_date returns zero candidates.
+ARCHIVE_START = datetime.date(2019, 1, 1)
+
+
+def search_window(ref_date: datetime.date
+                  ) -> tuple[datetime.date, datetime.date]:
+    """The +/-270 day STAC search window around an anchor date, capped so
+    the end never reaches into the last week (fresh scenes may be
+    unprocessed)."""
+    start = ref_date - datetime.timedelta(days=270)
+    end = min(ref_date + datetime.timedelta(days=270),
+              datetime.date.today() - datetime.timedelta(days=7))
+    return start, end
+
 
 def stratified_sample(crops: pd.DataFrame, n: int = 500,
                       seed: int = 0) -> pd.DataFrame:
