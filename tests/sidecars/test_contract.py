@@ -8,21 +8,21 @@ from data.sidecars import contract
 @pytest.fixture()
 def crops_parquet(tmp_path):
     df = pd.DataFrame({
-        "crop_id": ["a", "b", "c"],
-        "source_id": ["si_dof", "nz_linz", "us_naip"],
-        "split": ["train", "train", "val"],
-        "crs": ["EPSG:3794", "EPSG:2193", "EPSG:26910"],
-        "bbox_west": [380928.0, 1749000.0, 500000.0],
-        "bbox_south": [121856.0, 5426000.0, 4649776.0],
-        "bbox_east": [381952.0, 1750024.0, 501024.0],
-        "bbox_north": [122880.0, 5427024.0, 4650800.0],
-        "lon": [13.46, 172.63, -123.0],
-        "lat": [46.23, -43.53, 42.0],
-        "acquired_start": ["2023-01-01", "2022-03-10", "2023-06-01"],
-        "acquired_end": ["2023-12-31", "2022-03-10", "2023-06-30"],
-        "acquired_precision": ["year", "day", "range"],
+        "crop_id": ["a", "b", "c", "d"],
+        "source_id": ["si_dof", "nz_linz", "us_naip", "es_pnoa"],
+        "split": ["train", "train", "val", "train"],
+        "crs": ["EPSG:3794", "EPSG:2193", "EPSG:26910", "EPSG:25830"],
+        "bbox_west": [380928.0, 1749000.0, 500000.0, 400000.0],
+        "bbox_south": [121856.0, 5426000.0, 4649776.0, 4400000.0],
+        "bbox_east": [381952.0, 1750024.0, 501024.0, 401024.0],
+        "bbox_north": [122880.0, 5427024.0, 4650800.0, 4401024.0],
+        "lon": [13.46, 172.63, -123.0, -3.7],
+        "lat": [46.23, -43.53, 42.0, 40.4],
+        "acquired_start": ["2023-01-01", "2022-03-10", "2023-06-01", None],
+        "acquired_end": ["2023-12-31", "2022-03-10", "2023-06-30", None],
+        "acquired_precision": ["year", "day", "range", "range"],
         "cover_proportions": ['{"built_up": 0.4, "tree_cover": 0.6}', "{}",
-                              '{"tree_cover": 1.0}'],
+                              '{"tree_cover": 1.0}', "{}"],
     })
     p = tmp_path / "metadata.parquet"
     df.to_parquet(p)
@@ -31,7 +31,7 @@ def crops_parquet(tmp_path):
 
 def test_load_crops_derived_columns(crops_parquet):
     df = contract.load_crops(crops_parquet)
-    assert len(df) == 3
+    assert len(df) == 4
     # year precision -> midpoint of Jan 1..Dec 31 = Jul 2
     assert df.loc[df.crop_id == "a", "ref_date"].iloc[0] == datetime.date(2023, 7, 2)
     # day precision -> the day itself
@@ -40,6 +40,11 @@ def test_load_crops_derived_columns(crops_parquet):
     assert df.loc[df.crop_id == "a", "hemisphere"].iloc[0] == "N"
     assert df.loc[df.crop_id == "a", "builtup_frac"].iloc[0] == pytest.approx(0.4)
     assert df.loc[df.crop_id == "b", "builtup_frac"].iloc[0] == 0.0
+    # undated crop (missing acquired_start/end) -> fallback ref_date, flagged
+    assert df.loc[df.crop_id == "d", "ref_date"].iloc[0] == datetime.date(2023, 7, 2)
+    assert bool(df.loc[df.crop_id == "d", "ref_date_is_fallback"].iloc[0]) is True
+    # dated rows are not flagged as fallback
+    assert bool(df.loc[df.crop_id == "a", "ref_date_is_fallback"].iloc[0]) is False
 
 
 def test_wgs84_bbox_contains_centre(crops_parquet):

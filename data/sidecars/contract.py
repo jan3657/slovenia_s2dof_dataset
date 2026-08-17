@@ -19,6 +19,11 @@ SIDECAR_ROOT = Path("/ceph/grid/home/jd3099/corpus/sidecars_v1")
 _S3_HOST = "sentinel-cogs.s3.us-west-2.amazonaws.com"
 _S3_DUALSTACK = "sentinel-cogs.s3.dualstack.us-west-2.amazonaws.com"
 
+# Undated crops (acquired_start/acquired_end missing — a valid, documented
+# state, not a data error) anchor on a recent, dense-S2 mid-2023 reference
+# instead of being dropped. ref_date_is_fallback flags rows that used this.
+_FALLBACK_REF_DATE = datetime.date(2023, 7, 2)
+
 
 def _midpoint(start: str, end: str) -> datetime.date:
     a = datetime.date.fromisoformat(start)
@@ -28,8 +33,17 @@ def _midpoint(start: str, end: str) -> datetime.date:
 
 def load_crops(parquet_path: Path | None = None) -> pd.DataFrame:
     df = pd.read_parquet(parquet_path or EXPORT_ROOT / "metadata.parquet")
-    df["ref_date"] = [_midpoint(s, e) for s, e in
-                      zip(df.acquired_start, df.acquired_end)]
+    ref_dates = []
+    is_fallback = []
+    for s, e in zip(df.acquired_start, df.acquired_end):
+        if pd.isna(s) or pd.isna(e):
+            ref_dates.append(_FALLBACK_REF_DATE)
+            is_fallback.append(True)
+        else:
+            ref_dates.append(_midpoint(s, e))
+            is_fallback.append(False)
+    df["ref_date"] = ref_dates
+    df["ref_date_is_fallback"] = is_fallback
     df["hemisphere"] = ["S" if lat < 0 else "N" for lat in df.lat]
     df["builtup_frac"] = [json.loads(c).get("built_up", 0.0)
                           for c in df.cover_proportions]
