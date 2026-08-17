@@ -1,0 +1,53 @@
+"""Pure logic for the Phase 0 S2 availability census (spec §2 selection,
+approximated at scene level: eo:cloud_cover stands in for footprint
+cloud/shadow, so census numbers are predictions, not build results)."""
+from __future__ import annotations
+
+import datetime
+
+import pandas as pd
+
+_SEASONS_N = {"winter": 12, "spring": 3, "summer": 6, "autumn": 9}
+
+
+def stratified_sample(crops: pd.DataFrame, n: int = 500,
+                      seed: int = 0) -> pd.DataFrame:
+    strata = crops.groupby(["source_id", "acquired_precision"], sort=True)
+    take = []
+    for _, grp in strata:
+        k = max(5, round(n * len(grp) / len(crops)))
+        take.append(grp.sample(min(k, len(grp)), random_state=seed))
+    out = pd.concat(take)
+    if len(out) > n:                      # trim deterministically
+        out = out.sample(n, random_state=seed)
+    return out.sort_values("crop_id").reset_index(drop=True)
+
+
+def season_windows(ref_date: datetime.date, hemisphere: str
+                   ) -> dict[str, tuple[datetime.date, datetime.date]]:
+    shift = 6 if hemisphere == "S" else 0
+    out = {}
+    for name, start_month in _SEASONS_N.items():
+        m = (start_month - 1 + shift) % 12 + 1
+        start = datetime.date(ref_date.year - (1 if m == 12 else 0), m, 1)
+        end_m = (m - 1 + 3) % 12 + 1
+        end_y = start.year + (1 if end_m <= m else 0)
+        end = datetime.date(end_y, end_m, 1) - datetime.timedelta(days=1)
+        out[name] = (start, end)
+    return out
+
+
+def predict_status(items: list[dict], ref_date: datetime.date,
+                   hemisphere: str, cloud_max: float) -> dict:
+    clear = [i for i in items if i["cloud"] <= cloud_max]
+    dates = [datetime.date.fromisoformat(i["datetime"][:10]) for i in clear]
+    n_burst = min(6, len(dates))
+    seasons = season_windows(ref_date, hemisphere)
+    n_seasonal_ok = sum(1 for (a, b) in seasons.values()
+                        if any(a <= d <= b for d in dates))
+    n_valid = min(10, n_burst + n_seasonal_ok)
+    status = ("ok" if n_valid >= 6 else
+              "degraded" if n_valid >= 4 else "rejected")
+    return {"n_candidates": len(items), "n_clear": len(clear),
+            "n_burst": n_burst, "n_seasonal_ok": n_seasonal_ok,
+            "n_valid": n_valid, "status": status}
