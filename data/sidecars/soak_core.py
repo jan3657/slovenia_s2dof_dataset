@@ -16,10 +16,14 @@ def pick_range(rng: random.Random, lo: int = MIN_RANGE,
 
 
 def summarize(samples: list[dict], wall_secs: float) -> dict:
+    n = len(samples)
     ok = [s for s in samples if s["ok"]]
     lat = sorted(s["secs"] for s in ok) or [0.0]
-    return {"n": len(samples),
-            "error_rate": (len(samples) - len(ok)) / max(1, len(samples)),
+    # Fail-closed: an empty sample set is not a clean run (error_rate 1.0),
+    # not a 0.0 that would pass Task 6's error_rate < 0.01 gate by accident.
+    error_rate = 1.0 if n == 0 else (n - len(ok)) / n
+    return {"n": n,
+            "error_rate": error_rate,
             "p50_secs": statistics.median(lat),
             "p95_secs": lat[min(len(lat) - 1, int(0.95 * len(lat)))],
             "agg_mb_s": sum(s["bytes"] for s in ok) / 1e6 / max(wall_secs, 1e-9),
