@@ -30,14 +30,28 @@ def search_window(ref_date: datetime.date
 def stratified_sample(crops: pd.DataFrame, n: int = 500,
                       seed: int = 0) -> pd.DataFrame:
     strata = crops.groupby(["source_id", "acquired_precision"], sort=True)
-    take = []
-    for _, grp in strata:
-        k = max(5, round(n * len(grp) / len(crops)))
-        take.append(grp.sample(min(k, len(grp)), random_state=seed))
-    out = pd.concat(take)
-    if len(out) > n:                      # trim deterministically
-        out = out.sample(n, random_state=seed)
-    return out.sort_values("crop_id").reset_index(drop=True)
+    keys, parts, floors = [], {}, {}
+    for key, grp in strata:
+        pool = len(grp)
+        k = max(5, round(n * pool / len(crops)))
+        sampled = grp.sample(min(k, pool), random_state=seed)
+        keys.append(key)
+        parts[key] = list(sampled.index)   # seeded order; tail = trim order
+        floors[key] = min(5, pool)         # this stratum's protected minimum
+    total = sum(len(v) for v in parts.values())
+    while total > n:
+        # Trim only from strata still above their own floor; among those,
+        # the largest stratum first (ties broken by stratum key order), and
+        # within a stratum drop from the tail of its seeded sample -- both
+        # deterministic given the seed.
+        candidates = [k for k in keys if len(parts[k]) > floors[k]]
+        if not candidates:                 # floors alone already exceed n
+            break
+        victim = min(candidates, key=lambda k: (-len(parts[k]), k))
+        parts[victim].pop()
+        total -= 1
+    idx = [i for key in keys for i in parts[key]]
+    return crops.loc[idx].sort_values("crop_id").reset_index(drop=True)
 
 
 def season_windows(ref_date: datetime.date, hemisphere: str

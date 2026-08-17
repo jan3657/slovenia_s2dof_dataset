@@ -20,6 +20,39 @@ def test_stratified_sample_covers_strata_and_size():
     assert list(s.crop_id) == list(s2.crop_id)
 
 
+def test_stratified_sample_preserves_stratum_floor_on_trim():
+    # 9 strata pinned at their pool size (5 rows each, so floor == pool == 5)
+    # plus one big stratum (1000 rows) that gets the large proportional
+    # share. n=50 forces trimming ~43 rows -- enough that a global trim
+    # (the old bug) would very likely cut some 5-row strata below their
+    # floor, while a stratum-respecting trim must only ever cut the big one.
+    small = [pd.DataFrame({
+        "crop_id": [f"s{i}_{j}" for j in range(5)],
+        "source_id": [f"src{i}"] * 5,
+        "acquired_precision": ["day"] * 5,
+    }) for i in range(9)]
+    big = pd.DataFrame({
+        "crop_id": [f"big_{j}" for j in range(1000)],
+        "source_id": ["big_src"] * 1000,
+        "acquired_precision": ["range"] * 1000,
+    })
+    crops = pd.concat(small + [big], ignore_index=True)
+    n = 50
+
+    s = stratified_sample(crops, n=n, seed=0)
+    assert len(s) == n
+
+    pool_sizes = crops.groupby(["source_id", "acquired_precision"]).size()
+    counts = s.groupby(["source_id", "acquired_precision"]).size()
+    for key, pool in pool_sizes.items():
+        floor = min(5, pool)
+        assert counts.get(key, 0) >= floor, (key, counts.get(key, 0), floor)
+
+    # deterministic
+    s2 = stratified_sample(crops, n=n, seed=0)
+    assert list(s.crop_id) == list(s2.crop_id)
+
+
 def test_season_windows_hemisphere_aware():
     ref = datetime.date(2023, 7, 2)
     north = season_windows(ref, "N")

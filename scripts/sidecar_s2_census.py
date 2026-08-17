@@ -40,7 +40,7 @@ def _search(client, row, ref: datetime.date):
 
 def census_one(row) -> dict:
     from pystac_client import Client
-    client = Client.open(STAC)
+    client = Client.open(STAC, timeout=60)
     ref: datetime.date = row.ref_date
     items = _search(client, row, ref)
     # Pre-archive HR dates (before global S2 L2A coverage) are expected to
