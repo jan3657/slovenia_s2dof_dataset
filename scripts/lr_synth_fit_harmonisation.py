@@ -47,7 +47,22 @@ def main(argv=None):
                     default=Path("reports/lr_synth_v2_harmonisation.json"))
     args = ap.parse_args(argv)
 
-    s2 = pd.read_parquet(args.s2stack_root / "index.parquet")
+    ipath = args.s2stack_root / "index.parquet"
+    if ipath.exists():
+        s2 = pd.read_parquet(ipath)
+    else:
+        # pre-census fallback (per ds-s2stack agent): results/{crop_id}.json
+        # carries {"status": ok|degraded|rejected} before the index exists
+        rows = []
+        for p in (args.s2stack_root / "results").glob("*.json"):
+            try:
+                rows.append({"crop_id": p.stem,
+                             "status": json.loads(p.read_text())["status"]})
+            except Exception:
+                continue
+        s2 = pd.DataFrame(rows)
+        print(f"(no index.parquet yet: assembled {len(s2)} statuses from "
+              f"results/)", flush=True)
     s2 = s2[s2.status.isin(["ok", "degraded"])]
     meta = pd.read_parquet(args.metadata,
                            columns=lr_synth_build.META_COLUMNS)
