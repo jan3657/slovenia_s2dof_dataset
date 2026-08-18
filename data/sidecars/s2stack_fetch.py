@@ -52,26 +52,48 @@ def search_range(ref_date: datetime.date
     return start, end
 
 
+def _is_rate_limit(error: Exception) -> bool:
+    text = str(error).lower()
+    return ("rate limit" in text or "429" in text
+            or "does not resolve to a stac object" in text
+            or "too many requests" in text)
+
+
 def search_items(bbox_wgs84, ref_date: datetime.date,
-                 attempts: int = 3) -> list:
-    """STAC search; an empty page set is retried — the API has been seen
-    returning transient empties for windows that hold hundreds of scenes,
-    and a rejection recorded off one of those would be terminal."""
+                 attempts: int = 7) -> list:
+    """STAC search with two retry regimes: rate-limit errors back off long
+    (the 2026-08-18 full-array run lost 59k crops to unhandled 429s at 224
+    workers — under throttle the build must slow down, not fail), and an
+    empty page set is retried briefly (the API has been seen returning
+    transient empties for windows that hold hundreds of scenes)."""
+    import random
+
     import planetary_computer
     import pystac_client
 
     start, end = search_range(ref_date)
+    last: Exception | None = None
     for attempt in range(attempts):
-        client = pystac_client.Client.open(
-            STAC_URL, modifier=planetary_computer.sign_inplace)
-        search = client.search(collections=[COLLECTION],
-                               bbox=list(bbox_wgs84),
-                               datetime=f"{start}/{end}", limit=250)
-        items = list(search.items())
+        try:
+            client = pystac_client.Client.open(
+                STAC_URL, modifier=planetary_computer.sign_inplace)
+            search = client.search(collections=[COLLECTION],
+                                   bbox=list(bbox_wgs84),
+                                   datetime=f"{start}/{end}", limit=250)
+            items = list(search.items())
+        except Exception as error:               # noqa: BLE001
+            if not _is_rate_limit(error) or attempt == attempts - 1:
+                raise
+            last = error
+            time.sleep(min(15.0 * 2 ** attempt, 240.0)
+                       + random.uniform(0, 10))
+            continue
         if items:
             return items
         _debug_empty_search(bbox_wgs84, start, end, attempt)
         time.sleep(3.0 * (attempt + 1))
+    if last is not None:
+        raise last
     return []
 
 
