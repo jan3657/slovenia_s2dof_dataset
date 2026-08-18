@@ -47,9 +47,10 @@ def s2_window(bbox: tuple[float, float, float, float], crop_crs: str,
     """The stored 10 m / 20 m grids for a crop, in the granule's UTM CRS.
 
     Centred on the reprojected crop-footprint centre, origin snapped to the
-    10 m UTM lattice so windowed COG reads are pixel-aligned copies (no
-    resampling). Both grids share the origin; 128 px @10 m == 64 px @20 m
-    == 1280 m, the 1024 m footprint plus the §2.2 context margin.
+    20 m UTM lattice (granule origins are multiples of 60 m, so both the
+    10 m and 20 m stored grids are then pixel-aligned copies of the granule
+    lattices — no resampling). Both grids share the origin; 128 px @10 m ==
+    64 px @20 m == 1280 m, the 1024 m footprint plus the §2.2 margin.
     """
     west, south, east, north = bbox
     cx, cy = (west + east) / 2.0, (south + north) / 2.0
@@ -57,8 +58,8 @@ def s2_window(bbox: tuple[float, float, float, float], crop_crs: str,
         tr = Transformer.from_crs(crop_crs, s2_crs, always_xy=True)
         cx, cy = tr.transform(cx, cy)
     half = GRID10_PX * 10 / 2
-    left = np.floor((cx - half) / 10.0) * 10.0
-    top = np.ceil((cy + half) / 10.0) * 10.0
+    left = np.floor((cx - half) / 20.0) * 20.0
+    top = np.ceil((cy + half) / 20.0) * 20.0
     t10 = Affine(10.0, 0.0, left, 0.0, -10.0, top)
     t20 = Affine(20.0, 0.0, left, 0.0, -20.0, top)
     return t10, t20

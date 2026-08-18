@@ -13,8 +13,9 @@ class TestS2Window:
         t10, t20 = core.s2_window(
             (380928.0, 121856.0, 381952.0, 122880.0),
             "EPSG:3794", "EPSG:32633")
-        # origins snapped to the 10 m lattice and shared between grids
-        assert t10.c % 10 == 0 and t10.f % 10 == 0
+        # origins snapped to the 20 m lattice (so both the 10 m and 20 m
+        # granule lattices are hit exactly) and shared between grids
+        assert t10.c % 20 == 0 and t10.f % 20 == 0
         assert (t20.c, t20.f) == (t10.c, t10.f)
         assert (t10.a, t10.e) == (10.0, -10.0)
         assert (t20.a, t20.e) == (20.0, -20.0)
@@ -25,17 +26,17 @@ class TestS2Window:
         from pyproj import Transformer
         tr = Transformer.from_crs("EPSG:3794", "EPSG:32633", always_xy=True)
         cx, cy = tr.transform((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
-        # centre of the 128x128@10m window is within one snap of the
+        # centre of the 128x128@10m window is within one 20 m snap of the
         # reprojected crop centre
         wx = t10.c + 64 * 10
         wy = t10.f - 64 * 10
-        assert abs(wx - cx) <= 10 and abs(wy - cy) <= 10
+        assert abs(wx - cx) < 20 and abs(wy - cy) < 20
 
     def test_same_crs_passthrough(self):
         t10, _ = core.s2_window((500000.0, 4649776.0, 501024.0, 4650800.0),
                                 "EPSG:32610", "EPSG:32610")
-        assert t10.c == 499870.0        # 500512 - 640 = 499872, snapped down
-        assert t10.f == 4650930.0       # 4650288 + 640, snapped up
+        assert t10.c == 499860.0        # 500512 - 640 = 499872, snapped to 20
+        assert t10.f == 4650940.0       # 4650288 + 640 = 4650928, snapped up
 
 
 class TestCloudStats:
