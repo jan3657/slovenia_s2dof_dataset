@@ -40,6 +40,7 @@ from data.sidecars.s2stack_core import (ANCHOR_MAX_DOY_DIST, BANDS_10M,  # noqa:
 from data.sidecars.s2stack_select import select_frames            # noqa: E402
 
 OUT_ROOT = SIDECAR_ROOT / "s2stack_v1"
+ACCEPT_EMPTY_SEARCH = False
 N_FRAMES = 10
 CLOUDPROB_UNAVAILABLE = 255     # PC exposes no cloud-probability asset
 
@@ -183,6 +184,14 @@ def build_crop(crop: dict) -> dict:
     manifest["n_candidates"] = len(candidates)
     manifest["n_dropped_minority_crs"] = n_dropped_crs
 
+    if not candidates and not crop.get("accept_empty_search"):
+        # Post-epoch land with zero scenes is almost certainly a transient
+        # API empty, not archive truth: fail the crop (no result JSON) so
+        # the next run retries; a mop-up pass with --accept-empty-search
+        # converts persistent empties into terminal rejections.
+        raise RuntimeError(f"empty STAC search for {crop_id} "
+                           f"(ref {ref_date}) after retries")
+
     if not candidates:
         epsg = _utm_epsg_from_lonlat(crop["lon"], crop["lat"])
         t10, t20 = s2_window(crop["bbox"], crop["crs"], f"EPSG:{epsg}")
@@ -279,7 +288,8 @@ def crop_payload(row) -> dict:
             "ref_date": row.ref_date.isoformat(),
             "ref_date_source": row.ref_date_source,
             "ref_date_precision": row.ref_date_precision,
-            "pre_s2_epoch": bool(row.pre_s2_epoch)}
+            "pre_s2_epoch": bool(row.pre_s2_epoch),
+            "accept_empty_search": ACCEPT_EMPTY_SEARCH}
 
 
 def main() -> int:
@@ -290,8 +300,13 @@ def main() -> int:
     ap.add_argument("--crops", type=Path, default=None,
                     help="file of crop_ids (one per line) instead of a shard")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--accept-empty-search", action="store_true",
+                    help="mop-up only: record a persistent empty search as "
+                         "a terminal no_candidates rejection")
     args = ap.parse_args()
 
+    global ACCEPT_EMPTY_SEARCH
+    ACCEPT_EMPTY_SEARCH = args.accept_empty_search
     fetch.apply_gdal_env()
     crops = load_crops().sort_values("crop_id").reset_index(drop=True)
     if args.crops:

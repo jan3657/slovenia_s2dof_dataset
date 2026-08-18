@@ -52,16 +52,49 @@ def search_range(ref_date: datetime.date
     return start, end
 
 
-def search_items(bbox_wgs84, ref_date: datetime.date) -> list:
+def search_items(bbox_wgs84, ref_date: datetime.date,
+                 attempts: int = 3) -> list:
+    """STAC search; an empty page set is retried — the API has been seen
+    returning transient empties for windows that hold hundreds of scenes,
+    and a rejection recorded off one of those would be terminal."""
     import planetary_computer
     import pystac_client
 
-    client = pystac_client.Client.open(
-        STAC_URL, modifier=planetary_computer.sign_inplace)
     start, end = search_range(ref_date)
-    search = client.search(collections=[COLLECTION], bbox=list(bbox_wgs84),
-                           datetime=f"{start}/{end}", limit=250)
-    return list(search.items())
+    for attempt in range(attempts):
+        client = pystac_client.Client.open(
+            STAC_URL, modifier=planetary_computer.sign_inplace)
+        search = client.search(collections=[COLLECTION],
+                               bbox=list(bbox_wgs84),
+                               datetime=f"{start}/{end}", limit=250)
+        items = list(search.items())
+        if items:
+            return items
+        _debug_empty_search(bbox_wgs84, start, end, attempt)
+        time.sleep(3.0 * (attempt + 1))
+    return []
+
+
+def _debug_empty_search(bbox, start, end, attempt) -> None:
+    """Raw POST alongside an empty pystac-client page set, logged to
+    stderr — an empty that the raw API contradicts is a client-side bug."""
+    import sys
+
+    import requests
+    try:
+        resp = requests.post(
+            f"{STAC_URL}/search", timeout=30,
+            json={"collections": [COLLECTION], "bbox": list(bbox),
+                  "datetime": f"{start}T00:00:00Z/{end}T23:59:59Z",
+                  "limit": 3})
+        body = resp.json()
+        n = len(body.get("features", []))
+        print(f"[empty-search debug] attempt={attempt} raw_status="
+              f"{resp.status_code} raw_features={n} bbox={list(bbox)} "
+              f"dt={start}/{end}", file=sys.stderr, flush=True)
+    except Exception as error:                       # noqa: BLE001
+        print(f"[empty-search debug] attempt={attempt} raw probe failed: "
+              f"{error!r}", file=sys.stderr, flush=True)
 
 
 def _epsg(it) -> int:
@@ -76,23 +109,27 @@ def group_candidates(items: list) -> tuple[list[dict], int | None, int]:
 
     One candidate per (solar day, relative orbit); same-key items are the
     granule split across neighbouring MGRS tiles and mosaic into one frame.
+
+    CRS is filtered per item, before grouping: at a UTM zone boundary the
+    same day+orbit delivers tiles in two CRSs, and a mixed group cannot
+    mosaic onto one grid. `dropped` counts minority-CRS items.
     """
+    if not items:
+        return [], None, 0
+    votes = Counter(_epsg(it) for it in items)
+    chosen = votes.most_common(1)[0][0]
+    kept = [it for it in items if _epsg(it) == chosen]
+    dropped = len(items) - len(kept)
+
     groups: dict[tuple[str, int], list] = {}
-    for it in items:
+    for it in kept:
         key = (it.properties["datetime"][:10],
                int(it.properties["sat:relative_orbit"]))
         groups.setdefault(key, []).append(it)
-    if not groups:
-        return [], None, 0
 
-    votes = Counter(_epsg(members[0]) for members in groups.values())
-    chosen = votes.most_common(1)[0][0]
-    candidates, dropped = [], 0
+    candidates = []
     for key in sorted(groups):
         members = sorted(groups[key], key=lambda i: i.id)
-        if _epsg(members[0]) != chosen:
-            dropped += 1
-            continue
         first = members[0]
         candidates.append({
             "key": key,

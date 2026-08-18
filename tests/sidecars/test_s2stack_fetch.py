@@ -56,6 +56,25 @@ class TestGroupCandidates:
         cands, epsg, dropped = fetch.group_candidates(items)
         assert epsg == 32633 and dropped == 1 and len(cands) == 2
 
+    def test_zone_boundary_same_day_mixed_crs(self):
+        # A crop on a UTM zone boundary: every day+orbit delivers one tile
+        # per zone. The majority CRS wins per ITEM; groups still form for
+        # every day and never contain the other zone's tiles. This exact
+        # shape (id-sort putting the minority tile first) used to drop
+        # every candidate.
+        items = []
+        for d in ("01", "06", "11"):
+            items.append(item(f"2023-06-{d}T10:00:00Z", epsg=32759,
+                              tile="59GQM"))
+            items.append(item(f"2023-06-{d}T10:00:10Z", epsg=32760,
+                              tile="60GTU"))
+        items.append(item("2023-06-16T10:00:00Z", epsg=32760, tile="60GTU"))
+        cands, epsg, dropped = fetch.group_candidates(items)
+        assert epsg == 32760 and dropped == 3
+        assert len(cands) == 4
+        assert all(fetch._epsg(it) == 32760
+                   for c in cands for it in c["items"])
+
     def test_empty(self):
         cands, epsg, dropped = fetch.group_candidates([])
         assert cands == [] and epsg is None and dropped == 0
