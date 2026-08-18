@@ -163,7 +163,15 @@ def make_params(*, harmonisation_mode: str = "per_provider_quantile",
         "pad_px": PAD_PX,
         "grid": {"gsd10_m": 10.0, "margin10_m": GRID10_MARGIN_M,
                  "cond_size": 128, "cond_gsd_m": 8.0,
-                 "operator_version": cond_grid.GRID_OPERATOR_VERSION},
+                 "operator_version": cond_grid.GRID_OPERATOR_VERSION,
+                 # canonical shared operator (deploy loader), parity-locked by
+                 # tests/sidecars/test_cond_grid_parity.py
+                 "operator_canonical": {
+                     "repo": "semantic_conditioning@ds/loader",
+                     "file": "semcond/loader/conditioning_grid.py",
+                     "commit": "61d88aaff301931f8abc9153da9350a294c6d3e1",
+                     "sha256": "8582a9c0da5fc667e4fb83dd4d9d84ff026ce344"
+                               "949ed218a525fe99f5830d9f"}},
         "colour_pipeline": COLOUR_PIPELINE,
         "harmonisation": {"mode": harmonisation_mode,
                           "maps": harmonisation},
@@ -178,7 +186,9 @@ def make_params(*, harmonisation_mode: str = "per_provider_quantile",
 
 
 def params_hash(params: dict) -> str:
-    blob = json.dumps(params, sort_keys=True, separators=(",", ":"))
+    # identical to contract.build_config_hash — ONE hash names a build config
+    blob = json.dumps(params, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
