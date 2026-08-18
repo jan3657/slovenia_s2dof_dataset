@@ -69,6 +69,18 @@ class TestChangeSuspect:
         conf = np.full((10, 128, 128), 40, np.uint8)
         assert chg.change_suspect(conf, np.ones(10, bool)) is True
 
+    def test_normal_atmospheric_variation_not_suspect(self):
+        # mean disagreement ~0.24 everywhere (conf ~194) is what stable
+        # scenes measure; no pixel crosses the 0.5 pixel threshold.
+        conf = np.full((10, 128, 128), 194, np.uint8)
+        assert chg.change_suspect(conf, np.ones(10, bool)) is False
+
+    def test_localised_change_suspect(self):
+        # a stable scene except a 20x20 px changed patch (~3.8% of core)
+        conf = np.full((10, 128, 128), 230, np.uint8)
+        conf[:, 50:70, 50:70] = 60
+        assert chg.change_suspect(conf, np.ones(10, bool)) is True
+
     def test_uses_burst_frames_only(self):
         conf = np.full((10, 128, 128), 255, np.uint8)
         conf[6:] = 0                          # terrible anchors, fine burst

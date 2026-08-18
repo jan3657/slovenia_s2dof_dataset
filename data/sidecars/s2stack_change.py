@@ -7,8 +7,10 @@ by the per-frame BOA offset, build the per-pixel median composite over
 valid burst frames, then per frame
     d = mean over the four 10 m bands of |x - ref| / (x + ref + 2000)
     conf = round(255 * (1 - min(1, 4 d)))
-Invalid frames score 0. `change_suspect` is the mean burst disagreement
-(1 - conf/255) over the central 1024 m footprint exceeding 0.15.
+Invalid frames score 0. `change_suspect` flags crops where more than 2%
+of the central-footprint pixels hold a mean burst disagreement
+(1 - conf/255) above 0.5 — stable scenes measure ~0% there while normal
+atmospheric variation keeps the mean well below the pixel threshold.
 """
 from __future__ import annotations
 
@@ -19,7 +21,8 @@ import numpy as np
 _CORE = slice(13, 115)
 _EPS = 2000.0
 _GAIN = 4.0
-SUSPECT_THRESHOLD = 0.15
+SUSPECT_PIXEL_DISAGREEMENT = 0.5
+SUSPECT_AREA_FRACTION = 0.02
 
 
 def change_conf(stack10: np.ndarray, frame_valid: np.ndarray,
@@ -53,5 +56,6 @@ def change_suspect(conf: np.ndarray, burst_valid: np.ndarray) -> bool:
     if not burst_valid.any():
         return False
     core = conf[burst_valid][:, _CORE, _CORE].astype(np.float32)
-    disagreement = float((1.0 - core / 255.0).mean())
-    return bool(disagreement > SUSPECT_THRESHOLD)
+    per_pixel = (1.0 - core / 255.0).mean(axis=0)
+    changed_area = float((per_pixel > SUSPECT_PIXEL_DISAGREEMENT).mean())
+    return bool(changed_area > SUSPECT_AREA_FRACTION)
