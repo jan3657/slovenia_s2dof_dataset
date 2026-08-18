@@ -4,7 +4,8 @@ from types import SimpleNamespace
 from data.sidecars import s2stack_fetch as fetch
 
 
-def item(datetime_iso, orbit=122, epsg=32633, tile="33TVM", baseline="05.10"):
+def item(datetime_iso, orbit=122, epsg=32633, tile="33TVM", baseline="05.10",
+         geometry=None):
     return SimpleNamespace(
         id=f"S2X_{tile}_{datetime_iso[:10]}_{orbit}",
         properties={"datetime": datetime_iso,
@@ -12,7 +13,13 @@ def item(datetime_iso, orbit=122, epsg=32633, tile="33TVM", baseline="05.10"):
                     "proj:code": f"EPSG:{epsg}",
                     "s2:mgrs_tile": tile,
                     "s2:processing_baseline": baseline},
+        geometry=geometry,
         assets={})
+
+
+def square(w, s, e, n):
+    return {"type": "Polygon",
+            "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
 
 
 class TestSearchWindow:
@@ -86,3 +93,29 @@ class TestGroupCandidates:
         assert c["orbit"] == 122 and c["tile_ids"] == ["33TVM"]
         assert c["baseline"] == "05.10"
         assert c["datetime"] == "2023-06-01T10:00:00Z"
+
+
+class TestChooseEpsg:
+    def test_coverage_beats_item_count(self):
+        # crop bbox at a zone boundary: zone 32 has MORE items but its
+        # tiles cover a 41% sliver; zone 31's single tile covers fully.
+        bbox = (6.08, 51.93, 6.10, 51.94)
+        sliver = square(6.087, 51.0, 7.2, 52.9)      # eastern sliver only
+        full = square(5.0, 51.0, 6.4, 52.9)
+        items = []
+        for d in ("01", "06", "11"):
+            items.append(item(f"2023-06-{d}T10:00:00Z", epsg=32631,
+                              tile="31UGT", geometry=full))
+            items.append(item(f"2023-06-{d}T10:00:10Z", epsg=32632,
+                              tile="32ULC", geometry=sliver))
+            items.append(item(f"2023-06-{d}T10:00:20Z", epsg=32632,
+                              tile="32ULB", geometry=sliver))
+        cands, epsg, dropped = fetch.group_candidates(items, bbox)
+        assert epsg == 32631 and dropped == 6 and len(cands) == 3
+
+    def test_no_bbox_falls_back_to_count(self):
+        items = [item("2023-06-01T10:00:00Z"),
+                 item("2023-06-06T10:00:00Z"),
+                 item("2023-06-11T10:00:00Z", epsg=32634, tile="34TCS")]
+        _, epsg, _ = fetch.group_candidates(items)
+        assert epsg == 32633

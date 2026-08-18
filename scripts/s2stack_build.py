@@ -179,8 +179,9 @@ def build_crop(crop: dict) -> dict:
                           bbox_south=crop["bbox"][1],
                           bbox_east=crop["bbox"][2],
                           bbox_north=crop["bbox"][3])
-    items = fetch.search_items(wgs84_bbox(row), ref_date)
-    candidates, epsg, n_dropped_crs = fetch.group_candidates(items)
+    bbox84 = wgs84_bbox(row)
+    items = fetch.search_items(bbox84, ref_date)
+    candidates, epsg, n_dropped_crs = fetch.group_candidates(items, bbox84)
     manifest["n_candidates"] = len(candidates)
     manifest["n_dropped_minority_crs"] = n_dropped_crs
 

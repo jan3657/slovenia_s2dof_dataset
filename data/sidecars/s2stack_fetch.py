@@ -104,7 +104,34 @@ def _epsg(it) -> int:
     return int(it.properties["proj:epsg"])
 
 
-def group_candidates(items: list) -> tuple[list[dict], int | None, int]:
+def _choose_epsg(items: list, bbox_wgs84) -> int:
+    """The CRS whose tiles actually cover the crop, not the one with the
+    most items: at a UTM zone boundary the far zone's tiles can outnumber
+    the near zone's while covering a sliver of the footprint (seen at
+    lon 6.09°: zone 32 had 2 tiles/day at 41% coverage, zone 31 one tile
+    at 100%). Union item footprints per CRS, score by covered fraction,
+    tie-break by item count."""
+    if bbox_wgs84 is None:
+        return Counter(_epsg(it) for it in items).most_common(1)[0][0]
+    from shapely.geometry import box, shape
+    from shapely.ops import unary_union
+
+    target = box(*bbox_wgs84)
+    counts = Counter(_epsg(it) for it in items)
+    best, best_key = None, None
+    for epsg, count in sorted(counts.items()):
+        geoms = [shape(it.geometry) for it in items
+                 if _epsg(it) == epsg and getattr(it, "geometry", None)]
+        frac = (unary_union(geoms).intersection(target).area / target.area
+                if geoms else 0.0)
+        key = (round(frac, 3), count, -epsg)
+        if best_key is None or key > best_key:
+            best, best_key = epsg, key
+    return best
+
+
+def group_candidates(items: list, bbox_wgs84=None
+                     ) -> tuple[list[dict], int | None, int]:
     """(candidates, chosen_epsg, n_dropped_minority_crs).
 
     One candidate per (solar day, relative orbit); same-key items are the
@@ -116,8 +143,7 @@ def group_candidates(items: list) -> tuple[list[dict], int | None, int]:
     """
     if not items:
         return [], None, 0
-    votes = Counter(_epsg(it) for it in items)
-    chosen = votes.most_common(1)[0][0]
+    chosen = _choose_epsg(items, bbox_wgs84)
     kept = [it for it in items if _epsg(it) == chosen]
     dropped = len(items) - len(kept)
 
