@@ -8,7 +8,7 @@
 #SBATCH --account=s26t09-02-users
 #SBATCH --time=2-00:00:00
 #SBATCH --cpus-per-task=32
-#SBATCH --mem=192G
+#SBATCH --mem=126G
 # One GPU, because the scene-family labeller is RemoteCLIP ViT-L/14 and it is
 # the only stage that is not numpy. Measured 12.6 ms/crop on an L40S against
 # 105 ms just to decode and preprocess, so the GPU is not the bottleneck - but
