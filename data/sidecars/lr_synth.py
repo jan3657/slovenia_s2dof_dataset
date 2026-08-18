@@ -27,7 +27,13 @@ from data.sidecars import cond_grid
 VERSION = "lr_synth_v2.0"
 SIGMA_RGB = (7.5, 7.25, 7.25)      # R, G, B on the 1 m grid (spec §4)
 BLUR_TRUNCATE = 2.0                # preserves the v1 kernel_extent/σ ratio
-PAD_PX = 32                        # reflect pad before stage-3 sampling
+PAD_PX = 128                       # reflect pad before stage-3 sampling.
+# The 10 m S2 grid is axis-aligned in UTM while the crop is axis-aligned in
+# its native CRS; grid convergence between the two (worst case ~5°: NZTM far
+# from λ0, or a NAIP UTM zone neighbouring the S2 zone) pushes the UTM grid's
+# corners up to ~75 m outside the footprint. 128 px of reflect padding keeps
+# every 10 m pixel fully supported; padded content only ever reaches 10 m
+# pixels > ~35 m outside the footprint, which stage 4 never samples.
 GRID10_MARGIN_M = 20.0             # 10 m grid margin so stage 4 has full support
 
 # Source-declared colour pipelines (spec §3 "Colour pipeline" controls §4
