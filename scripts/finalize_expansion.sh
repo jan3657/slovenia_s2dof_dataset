@@ -18,7 +18,7 @@
 # Cell discovery now goes through npz_io.pair_paths(), the single place that rule lives. Steps 1 and 2
 # (OSM + S_oracle_core) are new here; they had been run by hand for earlier batches.
 set -uo pipefail
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
 source scripts/_env.sh
 
 CELLS_ARG=${1:-}

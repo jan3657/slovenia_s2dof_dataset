@@ -28,11 +28,11 @@
 #               it only against a measurement.
 #
 # Example:
-#   bash scripts/fetch_on_login_node.sh /ceph/grid/home/jd3099/corpus/pilot50k
+#   bash scripts/fetch_on_login_node.sh /ceph/hpc/data/s26t09-02-users/corpus/pilot50k
 #
 set -uo pipefail
 
-REPO="/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
+REPO="/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset"
 OUT="${1:-}"
 WORKERS="${2:-8}"
 
@@ -45,8 +45,8 @@ fi
 cd "$REPO" || { echo "cannot cd to $REPO" >&2; exit 2; }
 
 if ! python -c "import pyproj" 2>/dev/null; then
-    if [[ -f "/ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate" ]]; then
-        source "/ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate"
+    if [[ -f "/ceph/hpc/home/drolej/venvs/satellite_upscaling/bin/activate" ]]; then
+        source "/ceph/hpc/home/drolej/venvs/satellite_upscaling/bin/activate"
     fi
 fi
 
@@ -59,7 +59,7 @@ if ! python -c "import pyproj, rasterio" 2>/dev/null; then
     echo "FAILED: pyproj/rasterio are not importable, even after trying the venv." >&2
     echo "  python: $(command -v python)" >&2
     echo "  Activate the environment yourself and re-run:" >&2
-    echo "    source /ceph/grid/home/jd3099/venvs/satellite_upscaling/bin/activate" >&2
+    echo "    source /ceph/hpc/home/drolej/venvs/satellite_upscaling/bin/activate" >&2
     exit 2
 fi
 

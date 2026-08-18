@@ -23,10 +23,10 @@
 #   scripts/run_lanes.sh es_pnoa nz_linz       # only these
 set -uo pipefail
 
-PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
-VENV=/ceph/grid/home/jd3099/venvs/satellite_upscaling
-OUT=${AERIAL_STORE:-/ceph/projects/e7/jd3099/s2dof/store/pilot50k}
-LOGDIR=${AERIAL_LOGDIR:-/ceph/projects/e7/jd3099/s2dof/logs}
+PROJECT_DIR=/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
+VENV=/ceph/hpc/home/drolej/venvs/satellite_upscaling
+OUT=${AERIAL_STORE:-/ceph/hpc/data/s26t09-02-users/sd35_v1}
+LOGDIR=${AERIAL_LOGDIR:-/ceph/hpc/data/s26t09-02-users/logs}
 
 # One host per lane. Sources sharing a host must NOT be given separate lanes:
 # the per-host permit is process-local, so two lanes on one host double that

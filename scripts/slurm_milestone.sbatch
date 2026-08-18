@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=s2dof-milestone
-#SBATCH --partition=e7
+#SBATCH --partition=gpu
 # The account is not optional. `fri-users` is the login default and carries
 # effectively no fairshare, so a job charged to it sits at Reason=Priority
 # behind every other group indefinitely - one 200k chain waited on it and never
 # started. `e7` owns this partition and schedules immediately.
-#SBATCH --account=e7
-#SBATCH --time=14-00:00:00
+#SBATCH --account=s26t09-02-users
+#SBATCH --time=2-00:00:00
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=192G
 # One GPU, because the scene-family labeller is RemoteCLIP ViT-L/14 and it is
@@ -15,8 +15,8 @@
 # without one the encode falls back to CPU and competes with QC for the same
 # cores. `label_scene.select_device()` picks cuda when it is there.
 #SBATCH --gres=gpu:1
-#SBATCH --output=/ceph/projects/e7/jd3099/s2dof/logs/%x-%j.out
-#SBATCH --error=/ceph/projects/e7/jd3099/s2dof/logs/%x-%j.out
+#SBATCH --output=/ceph/hpc/data/s26t09-02-users/logs/%x-%j.out
+#SBATCH --error=/ceph/hpc/data/s26t09-02-users/logs/%x-%j.out
 #
 # The milestone chain, owned by the scheduler rather than by a login shell.
 #
@@ -39,14 +39,14 @@
 #   sbatch scripts/slurm_milestone.sbatch 50k        # one milestone
 set -uo pipefail
 
-PROJECT_DIR=/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
-VENV=/ceph/grid/home/jd3099/venvs/satellite_upscaling
-export AERIAL_WORK_ROOT=${AERIAL_WORK_ROOT:-/ceph/projects/e7/jd3099/s2dof}
+PROJECT_DIR=/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
+VENV=/ceph/hpc/home/drolej/venvs/satellite_upscaling
+export AERIAL_WORK_ROOT=${AERIAL_WORK_ROOT:-/ceph/hpc/data/s26t09-02-users}
 # The store lives on the project filesystem, not in home. Home is capped at
 # 2.00 TB by `ceph.quota.max_bytes` and sits at 1.60 TB, which is not enough
 # room for 200k crops, let alone 1M; `/ceph/projects/e7` carries no quota. The
 # `df` figure in BLOCKERS.md is the cluster, not the allowance.
-export AERIAL_STORE=${AERIAL_STORE:-/ceph/projects/e7/jd3099/s2dof/store/pilot50k}
+export AERIAL_STORE=${AERIAL_STORE:-/ceph/hpc/data/s26t09-02-users/sd35_v1}
 
 # Leave two cores for the parent, as `parallel.default_workers` does; setting it
 # explicitly means the value does not change with whatever the scheduler

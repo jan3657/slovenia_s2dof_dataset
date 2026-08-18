@@ -45,8 +45,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-DEFAULT_STORE = Path("/ceph/projects/e7/jd3099/s2dof/store/pilot50k")
-DEFAULT_OUT = Path("/ceph/projects/e7/jd3099/s2dof/exports/sd35_v1")
+DEFAULT_STORE = Path("/ceph/hpc/data/s26t09-02-users/sd35_v1")
+DEFAULT_OUT = Path("/ceph/hpc/data/s26t09-02-users/sd35_v1")
 
 DATASET_CARD = """\
 # SD3.5L Aerial Adaptation Dataset - V1 export

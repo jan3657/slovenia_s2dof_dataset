@@ -19,9 +19,9 @@
 # are not three copies racing, and killing two of them kills the transfer.
 set -uo pipefail
 
-SRC=/ceph/grid/home/jd3099/corpus/pilot50k
-DST=/ceph/projects/e7/jd3099/s2dof/store/pilot50k
-LOG=/ceph/projects/e7/jd3099/s2dof/logs/migrate_then_chain.log
+SRC=/ceph/hpc/data/s26t09-02-users/corpus/pilot50k
+DST=/ceph/hpc/data/s26t09-02-users/sd35_v1
+LOG=/ceph/hpc/data/s26t09-02-users/logs/migrate_then_chain.log
 
 exec >>"$LOG" 2>&1
 echo "=== $(date '+%F %T') waiting for migration ==="
@@ -50,5 +50,5 @@ fi
 # milestone that is mid-fetch is the worst possible moment to delete the only
 # other copy of 68 GB of crops.
 echo "$(date '+%F %T') copy verified byte-for-byte, queueing 200k then 1m"
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset || exit 1
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset || exit 1
 sbatch scripts/slurm_milestone.sbatch 200k 1m

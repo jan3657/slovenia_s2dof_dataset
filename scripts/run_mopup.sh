@@ -12,7 +12,7 @@
 #
 #   ./scripts/run_mopup.sh [MAXROUNDS=2] [CELL_TIMEOUT=300]
 set -uo pipefail
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
 source scripts/_env.sh
 OVN=data/sat_data/slovenia_corpus/overnight
 MAXROUNDS=${1:-2}

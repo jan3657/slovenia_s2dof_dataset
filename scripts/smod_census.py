@@ -17,11 +17,11 @@ from rasterio.features import geometry_mask
 from rasterio.warp import transform_geom
 from rasterio.windows import from_bounds
 
-SMOD = ("/ceph/grid/home/jd3099/.cache/tmp/claude-1977553156/"
+SMOD = ("/ceph/hpc/home/drolej/.cache/tmp/claude-1977553156/"
         "-ceph-grid-home-jd3099-projects-slovenia-s2dof-dataset/"
         "2fd0fb53-74b5-4a77-acf9-3c68c59f6891/scratchpad/smod/"
         "GHS_SMOD_E2020_GLOBE_R2023A_54009_1000_V2_0.tif")
-BOUNDARIES = ("/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset/"
+BOUNDARIES = ("/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset/"
               "data/aerial/corpus/boundaries/admin_ne10m.geojson")
 
 CLASSES = {30: "urban_centre", 23: "dense_urban_cluster", 22: "semi_dense_urban",

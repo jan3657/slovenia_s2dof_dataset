@@ -4,16 +4,16 @@
 # pystac_client, geopandas, shapely, scipy, PIL, SimpleITK, cv2). Make a dedicated venv later if wanted.
 set -eo pipefail   # note: NOT -u — venv activate / shell snapshots reference unset vars
 
-export PROJECT_DIR="/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
-export VENV="/ceph/grid/home/jd3099/venvs/satellite_upscaling"
+export PROJECT_DIR="/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset"
+export VENV="/ceph/hpc/home/drolej/venvs/satellite_upscaling"
 
 # ---- Network & proxy (open OGC/STAC/Overpass/Geofabrik access) ----
-export http_proxy=http://www-proxy.ijs.si:8080
-export https_proxy="$http_proxy"
-export HTTP_PROXY="$http_proxy"; export HTTPS_PROXY="$http_proxy"
-export all_proxy="$http_proxy"; export ALL_PROXY="$http_proxy"
-export NO_PROXY="127.0.0.1,localhost,$(hostname -s 2>/dev/null),$(hostname -f 2>/dev/null)"
-export no_proxy="$NO_PROXY"
+# VEGA(no proxy): export http_proxy=http://www-proxy.ijs.si:8080
+# VEGA(no proxy): export https_proxy="$http_proxy"
+# VEGA(no proxy): export HTTP_PROXY="$http_proxy"; export HTTPS_PROXY="$http_proxy"
+# VEGA(no proxy): export all_proxy="$http_proxy"; export ALL_PROXY="$http_proxy"
+# VEGA(no proxy): export NO_PROXY="127.0.0.1,localhost,$(hostname -s 2>/dev/null),$(hostname -f 2>/dev/null)"
+# VEGA(no proxy): export no_proxy="$NO_PROXY"
 
 export TMPDIR="/ceph/grid/home/${USER:-$(whoami)}/.cache/tmp"; mkdir -p "$TMPDIR"
 

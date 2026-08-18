@@ -4,7 +4,7 @@
 # connection can never hang the run): BUILD → COREG-REUSE → TEMPORAL(4 shards) → OSM.
 # Re-running this script mops up any timed-out / failed cells (idempotent).
 set -uo pipefail
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
 source scripts/_env.sh
 
 MAN=data/sat_data/slovenia_corpus/aoi_manifest_national.csv

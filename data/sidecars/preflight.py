@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-HOME = Path("/ceph/grid/home/jd3099")
+HOME = Path("/ceph/hpc/home/drolej")
 
 
 def quota_free_bytes(path: Path = HOME) -> int:

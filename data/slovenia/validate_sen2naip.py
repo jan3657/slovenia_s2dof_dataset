@@ -32,7 +32,7 @@ from data.slovenia.synthetic_s2_degradation import degrade
 
 log = logging.getLogger("validate_sen2naip")
 
-DEFAULT_TACO = ("/ceph/grid/home/jd3099/projects/satellite_upscaling_new/data/sat_data/"
+DEFAULT_TACO = ("/ceph/hpc/home/drolej/projects/satellite_upscaling_new/data/sat_data/"
                 "sen2naipv2/sen2naipv2-unet.0000.part.taco")
 
 

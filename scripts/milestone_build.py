@@ -40,7 +40,7 @@ from data.aerial.corpus.milestone import (  # noqa: E402
 # their shards) does not fit inside, and discovering that at 28% of a fetch is
 # how a week is lost.
 WORK_ROOT = Path(os.environ.get("AERIAL_WORK_ROOT",
-                                "/ceph/projects/e7/jd3099/s2dof"))
+                                "/ceph/hpc/data/s26t09-02-users"))
 
 # The one shared, content-addressed crop store. Later milestones re-use every
 # crop an earlier one fetched rather than downloading it again: crop filenames
@@ -50,7 +50,7 @@ WORK_ROOT = Path(os.environ.get("AERIAL_WORK_ROOT",
 # `ceph.quota.max_bytes` and already holds 1.60, which does not fit 200k crops.
 # `/ceph/projects/e7` carries no quota.
 STORE = Path(os.environ.get("AERIAL_STORE",
-                            "/ceph/projects/e7/jd3099/s2dof/store/pilot50k"))
+                            "/ceph/hpc/data/s26t09-02-users/sd35_v1"))
 
 MILESTONES = {
     "50k": {"target": 50_000, "dir": "50k"},

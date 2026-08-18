@@ -6,7 +6,7 @@
 # sleep 1 h and retry. Bounded to 24 cycles (≈ one night) then stops, leaving any genuinely
 # unrecoverable cells in overnight/temporal_pending.json. Safe to kill: pkill -f mopup_watch.
 set -uo pipefail
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
 source scripts/_env.sh
 OVN=data/sat_data/slovenia_corpus/overnight
 

@@ -54,8 +54,8 @@ declare -A LANE_WORKERS=(
 DEFAULT_WORKERS=2
 WORKERS="${3:-${LANE_WORKERS[$SOURCE]:-$DEFAULT_WORKERS}}"
 
-PROJECT_DIR="/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
-VENV="/ceph/grid/home/jd3099/venvs/satellite_upscaling"
+PROJECT_DIR="/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset"
+VENV="/ceph/hpc/home/drolej/venvs/satellite_upscaling"
 
 cd "$PROJECT_DIR" || exit 2
 # shellcheck disable=SC1091
