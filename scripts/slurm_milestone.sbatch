@@ -59,6 +59,7 @@ unset NO_PROXY no_proxy
 
 cd "$PROJECT_DIR" || exit 2
 # shellcheck disable=SC1091
+module load Python/3.11.5-GCCcore-13.2.0   # venv python needs module libs (libbz2 etc.)
 source "$VENV/bin/activate" || exit 2
 
 MILESTONES=("${@:-50k 200k 1m}")

@@ -17,6 +17,7 @@ export VENV="/ceph/hpc/home/drolej/venvs/satellite_upscaling"
 
 export TMPDIR="/ceph/hpc/data/s26t09-02-users/tmp"; mkdir -p "$TMPDIR"   # VEGA: project tmp, never NSC home
 
+module load Python/3.11.5-GCCcore-13.2.0 2>/dev/null || true   # venv python needs module libs
 cd "$PROJECT_DIR"
 source "${VENV}/bin/activate"
 echo "[slo-env] PROJECT_DIR=$PROJECT_DIR  venv=$VENV"
