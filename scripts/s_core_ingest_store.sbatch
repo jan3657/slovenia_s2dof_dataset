@@ -30,8 +30,10 @@ case "$SLURM_ARRAY_TASK_ID" in
   2) NAMES="us" ;;
 esac
 
+# "-latest" keeps the match exact: --only us alone would also catch
+# a[us]tria-latest.osm.pbf and race task 0 on the same cells.
 for NAME in $NAMES; do
   python scripts/osm_build_store.py \
-      --pbf "$PBF_DIR" --store "$STORE" --only "$NAME" \
+      --pbf "$PBF_DIR" --store "$STORE" --only "$NAME-latest" \
       --corpus /nonexistent-corpus-cells-cache-exists
 done
