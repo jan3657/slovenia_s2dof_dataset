@@ -13,6 +13,8 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from data.sidecars import contract, lr_synth, lr_synth_build
 
 DEFAULT_OUT = contract.SIDECAR_ROOT / "lr_synth_v2"
