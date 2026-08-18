@@ -101,4 +101,5 @@ def test_constants_match_spec():
     assert core.BANDS_10M == ("B02", "B03", "B04", "B08")
     assert core.BANDS_20M == ("B05", "B06", "B07", "B8A", "B11", "B12")
     assert core.ANCHOR_MMDD == ((1, 15), (4, 15), (7, 15), (10, 15))
+    assert core.ANCHOR_MAX_DOY_DIST == 45
     assert core.S2_EPOCH == datetime.date(2015, 6, 27)
