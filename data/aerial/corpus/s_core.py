@@ -141,6 +141,38 @@ def rasterize_crop(row, elements) -> np.ndarray:
     return arr
 
 
+def build_config() -> dict:
+    """Every constant the raster depends on — the contract's
+    build_config_hash input, so a changed buffer width is a changed build."""
+    return {"version": S_CORE_VERSION, "grid": GRID,
+            "dist_clip_m": DIST_CLIP_M, "query_pad_m": QUERY_PAD_M,
+            "channels": list(CHANNELS), "major_half": MAJOR_HALF,
+            "minor_half": MINOR_HALF, "rail_half": RAIL_HALF,
+            "waterway_half": WATERWAY_HALF,
+            "hidden": ["tunnel=yes", "tunnel=building_passage",
+                       "tunnel=culvert", "covered=yes"]}
+
+
+def write_npz(path, arr: np.ndarray) -> str:
+    """Write the compressed payload atomically; return its sha256.
+
+    np.savez_compressed stamps fixed zip timestamps, so the same array
+    always produces the same bytes — the §15 determinism requirement
+    holds at the file level, and the checksum can double as an identity.
+    """
+    import hashlib
+    from pathlib import Path
+
+    path = Path(path)
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "wb") as handle:
+        np.savez_compressed(handle, s_core=arr,
+                            channels=np.array(CHANNELS))
+    digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    tmp.replace(path)
+    return digest
+
+
 def channel_stats(arr: np.ndarray) -> dict:
     """Per-channel occupied fractions (the index rows the census reads)."""
     return {f"frac_{name}": round(float((arr[i] > 0).mean()), 6)

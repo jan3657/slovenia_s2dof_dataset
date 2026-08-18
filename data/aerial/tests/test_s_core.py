@@ -194,3 +194,18 @@ def test_channel_stats_fractions():
     stats = channel_stats(rasterize_crop(Row(), [el]))
     assert stats["frac_buildings"] == pytest.approx(0.5, abs=0.01)
     assert stats["frac_water"] == 0.0
+
+
+def test_write_npz_roundtrip_and_determinism(tmp_path):
+    from data.aerial.corpus.s_core import write_npz
+
+    el = element({"building": "yes"},
+                 [(10, 10), (20, 10), (20, 20), (10, 20)], close=True)
+    arr = rasterize_crop(Row(), [el])
+    sha_a = write_npz(tmp_path / "a.npz", arr)
+    sha_b = write_npz(tmp_path / "b.npz", arr)
+    assert sha_a == sha_b                        # byte-identical payloads
+    loaded = np.load(tmp_path / "a.npz")
+    assert (loaded["s_core"] == arr).all()
+    assert list(loaded["channels"]) == list(CHANNELS)
+    assert not list(tmp_path.glob("*.tmp"))      # tmp renamed away
