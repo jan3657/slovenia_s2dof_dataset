@@ -15,7 +15,7 @@ export VENV="/ceph/hpc/home/drolej/venvs/satellite_upscaling"
 # VEGA(no proxy): export NO_PROXY="127.0.0.1,localhost,$(hostname -s 2>/dev/null),$(hostname -f 2>/dev/null)"
 # VEGA(no proxy): export no_proxy="$NO_PROXY"
 
-export TMPDIR="/ceph/grid/home/${USER:-$(whoami)}/.cache/tmp"; mkdir -p "$TMPDIR"
+export TMPDIR="/ceph/hpc/data/s26t09-02-users/tmp"; mkdir -p "$TMPDIR"   # VEGA: project tmp, never NSC home
 
 cd "$PROJECT_DIR"
 source "${VENV}/bin/activate"
