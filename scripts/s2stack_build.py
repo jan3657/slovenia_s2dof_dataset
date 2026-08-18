@@ -39,7 +39,7 @@ from data.sidecars.s2stack_core import (ANCHOR_MAX_DOY_DIST, BANDS_10M,  # noqa:
                                         deterministic_savez, s2_window)
 from data.sidecars.s2stack_select import select_frames            # noqa: E402
 
-OUT_ROOT = SIDECAR_ROOT / "s2stack_v1"
+OUT_ROOT = SIDECAR_ROOT / "s2stack_v1"      # --out-root overrides (QC rebuilds)
 ACCEPT_EMPTY_SEARCH = False
 N_FRAMES = 10
 CLOUDPROB_UNAVAILABLE = 255     # PC exposes no cloud-probability asset
@@ -304,10 +304,14 @@ def main() -> int:
     ap.add_argument("--accept-empty-search", action="store_true",
                     help="mop-up only: record a persistent empty search as "
                          "a terminal no_candidates rejection")
+    ap.add_argument("--out-root", type=Path, default=None,
+                    help="build into a different root (determinism checks)")
     args = ap.parse_args()
 
-    global ACCEPT_EMPTY_SEARCH
+    global ACCEPT_EMPTY_SEARCH, OUT_ROOT
     ACCEPT_EMPTY_SEARCH = args.accept_empty_search
+    if args.out_root:
+        OUT_ROOT = args.out_root
     fetch.apply_gdal_env()
     crops = load_crops().sort_values("crop_id").reset_index(drop=True)
     if args.crops:
