@@ -13,8 +13,8 @@ from pathlib import Path
 import pandas as pd
 from pyproj import Transformer
 
-EXPORT_ROOT = Path("/ceph/projects/e7/jd3099/s2dof/exports/sd35_v1")
-SIDECAR_ROOT = Path("/ceph/grid/home/jd3099/corpus/sidecars_v1")
+EXPORT_ROOT = Path("/ceph/hpc/data/s26t09-02-users/sd35_v1")
+SIDECAR_ROOT = Path("/ceph/hpc/data/s26t09-02-users/sidecars")
 
 _S3_HOST = "sentinel-cogs.s3.us-west-2.amazonaws.com"
 _S3_DUALSTACK = "sentinel-cogs.s3.dualstack.us-west-2.amazonaws.com"
