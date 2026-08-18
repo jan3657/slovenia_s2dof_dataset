@@ -13,8 +13,13 @@ from pathlib import Path
 import pandas as pd
 from pyproj import Transformer
 
-EXPORT_ROOT = Path("/ceph/hpc/data/s26t09-02-users/exports/sd35_v1")
-SIDECAR_ROOT = Path("/ceph/hpc/data/s26t09-02-users/corpus/sidecars_v1")
+EXPORT_ROOT = Path("/ceph/hpc/data/s26t09-02-users/sd35_v1")
+SIDECAR_ROOT = Path("/ceph/hpc/data/s26t09-02-users/sidecars")
+
+# Sentinel-2 L2A observations exist only from this date; crops whose
+# resolved reference date precedes it are rejected `pre_s2_epoch` (spec
+# §5.5). The reference date itself is never shifted (spec §5.4).
+S2_EPOCH = datetime.date(2015, 6, 27)
 
 _S3_HOST = "sentinel-cogs.s3.us-west-2.amazonaws.com"
 _S3_DUALSTACK = "sentinel-cogs.s3.dualstack.us-west-2.amazonaws.com"
@@ -44,6 +49,11 @@ def load_crops(parquet_path: Path | None = None) -> pd.DataFrame:
             is_fallback.append(False)
     df["ref_date"] = ref_dates
     df["ref_date_is_fallback"] = is_fallback
+    df["ref_date_source"] = ["system_default" if f else "acquisition_metadata"
+                             for f in is_fallback]
+    df["ref_date_precision"] = ["absent" if f else p for f, p in
+                                zip(is_fallback, df.acquired_precision)]
+    df["pre_s2_epoch"] = [d < S2_EPOCH for d in ref_dates]
     df["hemisphere"] = ["S" if lat < 0 else "N" for lat in df.lat]
     df["builtup_frac"] = [json.loads(c).get("built_up", 0.0)
                           for c in df.cover_proportions]

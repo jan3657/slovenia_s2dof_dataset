@@ -47,6 +47,37 @@ def test_load_crops_derived_columns(crops_parquet):
     assert bool(df.loc[df.crop_id == "a", "ref_date_is_fallback"].iloc[0]) is False
 
 
+def test_load_crops_ref_date_source_and_precision(crops_parquet):
+    df = contract.load_crops(crops_parquet)
+    by_id = df.set_index("crop_id")
+    assert by_id.loc["a", "ref_date_source"] == "acquisition_metadata"
+    assert by_id.loc["b", "ref_date_source"] == "acquisition_metadata"
+    assert by_id.loc["d", "ref_date_source"] == "system_default"
+    assert by_id.loc["a", "ref_date_precision"] == "year"
+    assert by_id.loc["b", "ref_date_precision"] == "day"
+    assert by_id.loc["c", "ref_date_precision"] == "range"
+    # undated rows report 'absent' regardless of the column's nominal value
+    assert by_id.loc["d", "ref_date_precision"] == "absent"
+
+
+def test_load_crops_pre_s2_epoch(tmp_path, crops_parquet):
+    df = pd.read_parquet(crops_parquet)
+    df.loc[df.crop_id == "c", ["acquired_start", "acquired_end"]] = \
+        ["2011-05-01", "2011-05-01"]
+    p = tmp_path / "meta2.parquet"
+    df.to_parquet(p)
+    out = contract.load_crops(p).set_index("crop_id")
+    assert bool(out.loc["c", "pre_s2_epoch"]) is True
+    assert out.loc["c", "ref_date"] == datetime.date(2011, 5, 1)  # never shifted
+    assert not out.loc[["a", "b", "d"], "pre_s2_epoch"].any()
+
+
+def test_vega_paths():
+    assert str(contract.EXPORT_ROOT) == "/ceph/hpc/data/s26t09-02-users/sd35_v1"
+    assert str(contract.SIDECAR_ROOT) == "/ceph/hpc/data/s26t09-02-users/sidecars"
+    assert (contract.EXPORT_ROOT / "metadata.parquet").exists()
+
+
 def test_wgs84_bbox_contains_centre(crops_parquet):
     df = contract.load_crops(crops_parquet)
     row = df[df.crop_id == "a"].iloc[0]
