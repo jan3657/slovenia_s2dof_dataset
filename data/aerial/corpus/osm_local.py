@@ -36,7 +36,7 @@ KEEP_TAGS = ("highway", "railway", "building", "waterway", "natural",
              "landuse", "water", "name", "bridge", "tunnel")
 
 OSM_STORE = Path(os.environ.get(
-    "OSM_STORE", "/ceph/grid/home/jd3099/corpus/osm_store"))
+    "OSM_STORE", "/ceph/hpc/data/s26t09-02-users/corpus/osm_store"))
 
 
 def wanted(tags) -> bool:

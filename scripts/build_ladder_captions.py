@@ -37,7 +37,7 @@ from data.aerial.corpus.deploy_profile import ApprovalRegistry  # noqa: E402
 
 
 def derange(rows, seed):
-    sys.path.insert(0, "/ceph/grid/home/jd3099/projects/semantic_conditioning")
+    sys.path.insert(0, "/ceph/hpc/home/drolej/projects/semantic_conditioning")
     from semcond.eladder.arms import derange_within_blocks, shuffle_dose
 
     assignment = derange_within_blocks(rows, seed=seed)

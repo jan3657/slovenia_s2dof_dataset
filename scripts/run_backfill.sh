@@ -2,7 +2,7 @@
 # scripts/run_backfill.sh — finish the proxy-pending temporal stacks now that the S2 proxy is healthy.
 # nat cells via the bounded mop-up + the 2 v1 stragglers + manifest refresh + final tally. Re-runnable.
 set -uo pipefail
-cd /ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset
+cd /ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset
 source scripts/_env.sh
 echo "===== BACKFILL START $(date '+%H:%M:%S') ====="
 

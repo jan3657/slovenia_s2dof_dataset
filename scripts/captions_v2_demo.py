@@ -67,10 +67,10 @@ from data.aerial.corpus.season import season_for_candidate  # noqa: E402
 from data.aerial.corpus.texture_stats import texture_stats  # noqa: E402
 
 # The pilot corpus is STRICTLY READ-ONLY (a fetch may be appending to it).
-CORPUS_CROPS = Path("/ceph/grid/home/jd3099/corpus/pilot50k/crops")
+CORPUS_CROPS = Path("/ceph/hpc/data/s26t09-02-users/corpus/pilot50k/crops")
 # The worktree checkout holds only the mirror's lockfile; the tiles live in
 # the main checkout (gitignored build artifact, ~11 GB, read-only here).
-DEFAULT_MIRROR = Path("/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
+DEFAULT_MIRROR = Path("/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset"
                       "/data/aerial/corpus/worldcover")
 BLOCKS = ("naip", "si_neighbours", "eu_rest", "southern")
 DERANGEMENT_PAIRS = 500

@@ -82,7 +82,7 @@ from data.aerial.corpus.texture_stats import (         # noqa: E402
 # The worktree checkout holds only the mirror's lockfile; the ~11 GB of tiles
 # live in the main checkout (gitignored build artifact, read-only here) -
 # the same default `scripts/captions_v2_demo.py` used.
-DEFAULT_MIRROR = Path("/ceph/grid/home/jd3099/projects/slovenia_s2dof_dataset"
+DEFAULT_MIRROR = Path("/ceph/hpc/home/drolej/projects/slovenia_s2dof_dataset"
                       "/data/aerial/corpus/worldcover")
 
 PINNED_FILENAME = "pinned_crop_ids.txt"
