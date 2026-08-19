@@ -209,3 +209,49 @@ def test_write_npz_roundtrip_and_determinism(tmp_path):
     assert (loaded["s_core"] == arr).all()
     assert list(loaded["channels"]) == list(CHANNELS)
     assert not list(tmp_path.glob("*.tmp"))      # tmp renamed away
+
+
+def test_coastline_fills_sea_side():
+    # coastline runs south->north at x=300; OSM puts water on the RIGHT of
+    # the direction of travel -> the eastern side of this crop is sea
+    el = element({"natural": "coastline"}, [(300, -50), (300, 1074)])
+    arr = rasterize_crop(Row(), [el])
+    assert (arr[4][:, 320:] == 255).all()
+    assert (arr[4][:, :280] == 0).all()
+    assert arr[:4].sum() == 0                     # sea is water, not structure
+
+
+def test_coastline_reversed_direction_flips_sea():
+    el = element({"natural": "coastline"}, [(300, 1074), (300, -50)])
+    arr = rasterize_crop(Row(), [el])
+    assert (arr[4][:, :280] == 255).all()
+    assert (arr[4][:, 320:] == 0).all()
+
+
+def test_island_ring_is_land_in_sea():
+    # a counter-clockwise closed coastline is an island: land inside,
+    # open sea everywhere outside
+    el = element({"natural": "coastline"},
+                 [(400, 400), (600, 400), (600, 600), (400, 600)], close=True)
+    arr = rasterize_crop(Row(), [el])
+    assert arr[4][512, 512] == 0
+    assert arr[4][100, 100] == 255
+    assert arr[4][900, 900] == 255
+
+
+def test_offshore_crop_with_distant_coastline_fills_fully():
+    # the coastline lies west of the crop entirely; the crop is on its
+    # right (sea) side, so the whole window is water
+    el = element({"natural": "coastline"}, [(-200, -50), (-200, 1074)])
+    arr = rasterize_crop(Row(), [el])
+    assert (arr[4] == 255).all()
+
+
+def test_water_polygon_and_coastline_compose():
+    lake = element({"natural": "water"},
+                   [(100, 100), (200, 100), (200, 200), (100, 200)],
+                   close=True)
+    coast = element({"natural": "coastline"}, [(800, -50), (800, 1074)])
+    arr = rasterize_crop(Row(), [lake, coast])
+    assert (arr[4][rows_for(100, 200), 100:200] == 255).all()
+    assert (arr[4][:, 820:] == 255).all()

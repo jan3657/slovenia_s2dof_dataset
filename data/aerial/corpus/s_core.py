@@ -65,6 +65,55 @@ def query_bbox(row) -> tuple[float, float, float, float]:
     return min(lons), min(lats), max(lons), max(lats)
 
 
+def _nearest_segment(lines, point):
+    """The (a, b) segment of `lines` closest to `point`."""
+    best, best_d = None, float("inf")
+    for line in getattr(lines, "geoms", [lines]):
+        coords = list(line.coords)
+        for a, b in zip(coords, coords[1:]):
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            # distance to the segment, cheap form: point-to-endpoints/midpoint
+            d = min((point.x - a[0]) ** 2 + (point.y - a[1]) ** 2,
+                    (point.x - b[0]) ** 2 + (point.y - b[1]) ** 2,
+                    (point.x - mx) ** 2 + (point.y - my) ** 2)
+            if d < best_d:
+                best, best_d = (a, b), d
+    return best
+
+
+def _sea_side(segment, point) -> bool:
+    """OSM draws coastline with land on the left, water on the right of the
+    digitisation direction — so a negative cross product means sea."""
+    (ax, ay), (bx, by) = segment
+    return (bx - ax) * (point.y - ay) - (by - ay) * (point.x - ax) < 0
+
+
+def _ocean_polygon(coastlines, crop_box):
+    """The sea area a set of coastline ways implies for one crop window.
+
+    The window is split along the coastline into faces and each face is
+    classified by the side rule against its nearest segment. A coastline
+    that misses the window entirely still classifies the whole window
+    (an offshore crop is all sea, a just-inland crop is all land).
+    """
+    from shapely.ops import unary_union
+
+    lines = unary_union(coastlines)
+    clipped = lines.intersection(crop_box.buffer(4.0))
+    if clipped.is_empty:
+        centre = crop_box.centroid
+        seg = _nearest_segment(lines, centre)
+        return crop_box if seg and _sea_side(seg, centre) else None
+    faces = crop_box.difference(clipped.buffer(0.05))
+    water = [face for face in getattr(faces, "geoms", [faces])
+             if _sea_side(_nearest_segment(clipped, face.representative_point()),
+                          face.representative_point())]
+    if not water:
+        return None
+    # re-cover the hairline seam the face split ate along the coastline
+    return unary_union(water).buffer(0.06).intersection(crop_box)
+
+
 def _classify(way) -> tuple[int, object] | None:
     """(channel index, geometry-to-burn) for one projected way, or None."""
     tags, geom = way["tags"] or {}, way["geom"]
@@ -114,16 +163,28 @@ def rasterize_crop(row, elements) -> np.ndarray:
     from rasterio.features import rasterize
     from scipy.ndimage import distance_transform_edt
 
+    from shapely.geometry import box
+
     transform = Affine(1.0, 0.0, float(row.bbox_west),
                        0.0, -1.0, float(row.bbox_north))
     shapes: list[list] = [[] for _ in range(5)]
+    coastlines = []
     for way in to_geometries(elements, row.crs):
+        if (way["tags"] or {}).get("natural") == "coastline":
+            coastlines.append(_as_line(way["geom"]))
+            continue
         hit = _classify(way)
         if hit is None:
             continue
         channel, geom = hit
         if not geom.is_empty:
             shapes[channel].append(geom)
+    if coastlines:
+        ocean = _ocean_polygon(coastlines, box(
+            float(row.bbox_west), float(row.bbox_south),
+            float(row.bbox_east), float(row.bbox_north)))
+        if ocean is not None and not ocean.is_empty:
+            shapes[4].append(ocean)
 
     arr = np.zeros((6, GRID, GRID), dtype=np.uint8)
     for channel, geoms in enumerate(shapes):
@@ -150,7 +211,9 @@ def build_config() -> dict:
             "minor_half": MINOR_HALF, "rail_half": RAIL_HALF,
             "waterway_half": WATERWAY_HALF,
             "hidden": ["tunnel=yes", "tunnel=building_passage",
-                       "tunnel=culvert", "covered=yes"]}
+                       "tunnel=culvert", "covered=yes"],
+            "coastline": "sea filled on the right of natural=coastline "
+                         "ways (OSM convention), window split into faces"}
 
 
 def write_npz(path, arr: np.ndarray) -> str:
