@@ -133,7 +133,21 @@ def main(argv=None):
         if not png.exists():
             continue
         hr = np.asarray(Image.open(png).convert("RGB"))
-        lr, m = lr_synth.degrade_full(hr, dict(row._asdict()), params)
+        # v3: the chain wants the crop's exposure anchor when available
+        anchor = None
+        if (params.get("exposure", {}).get("mode", "none") != "none"
+                and s2_index is not None and row.crop_id in s2_index.index):
+            arow = s2_index.loc[row.crop_id]
+            apath = args.s2stack_root / "npz" / f"{row.crop_id}.npz"
+            if arow.status in ("ok", "degraded") and apath.exists():
+                ep = params["exposure"]
+                with np.load(apath, allow_pickle=False) as z:
+                    anchor = lr_fidelity.exposure_anchor(
+                        z, (row.bbox_west, row.bbox_south, row.bbox_east,
+                            row.bbox_north), row.crs, q_lo=ep["q_lo"],
+                        q_hi=ep["q_hi"], n_q=ep["n_q"])
+        lr, m = lr_synth.degrade_full(hr, dict(row._asdict()), params,
+                                      anchor=anchor)
         sm = crop_metrics(lr)
         synth_metrics.append(sm)
 

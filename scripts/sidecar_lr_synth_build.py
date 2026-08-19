@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.sidecars import contract, lr_synth, lr_synth_build
 
-DEFAULT_OUT = contract.SIDECAR_ROOT / "lr_synth_v2"
+DEFAULT_OUT = contract.SIDECAR_ROOT / "lr_synth_v3"
 DEFAULT_META = contract.EXPORT_ROOT / "metadata.parquet"
 
 
@@ -31,6 +31,8 @@ def main(argv=None):
                    help="fitted quantile-map JSON (from lr_synth_fit_harmonisation)")
     p.add_argument("--noise-sigma", type=float, nargs=3, default=None,
                    metavar=("R", "G", "B"))
+    p.add_argument("--mtf", type=Path, default=None,
+                   help="residual-MTF kernel JSON (from lr_synth_fit_mtf)")
     p.add_argument("--preliminary", action="store_true",
                    help="stages 1-4 only (harmonisation/noise off) — for the "
                         "pilot and fidelity harness, NOT the corpus build")
@@ -43,6 +45,9 @@ def main(argv=None):
     b.add_argument("--shard", type=int, required=True)
     b.add_argument("--num-shards", type=int, required=True)
     b.add_argument("--limit", type=int, default=None)
+    b.add_argument("--s2-root", type=Path, default=None,
+                   help="s2stack root for v3 exposure anchors "
+                        "(default: <SIDECAR_ROOT>/s2stack_v1 when exposure on)")
 
     m = sub.add_parser("merge")
     m.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -68,13 +73,16 @@ def main(argv=None):
             params = lr_synth.make_params(harmonisation_mode="none",
                                           noise_mode="none")
         elif harmonisation is not None and "noise" in harmonisation:
-            # v2.1 fit JSON carries the noise model (correlated
+            # the fit JSON carries the noise model (correlated
             # signal-dependent); the map payload is the fit minus that block
             noise = harmonisation["noise"]
+            mtf_kernel = (json.loads(args.mtf.read_text())["kernel"]
+                          if args.mtf else None)
             params = lr_synth.make_params(
                 harmonisation=harmonisation,
                 noise_mode=noise["mode"],
-                noise_var_a=noise["var_a"], noise_var_b=noise["var_b"])
+                noise_var_a=noise["var_a"], noise_var_b=noise["var_b"],
+                mtf_kernel=mtf_kernel)
         else:
             params = lr_synth.make_params(
                 harmonisation=harmonisation,
@@ -87,7 +95,8 @@ def main(argv=None):
     elif args.cmd == "build":
         n = lr_synth_build.build_shard(
             args.metadata, args.export_root, args.out,
-            shard=args.shard, num_shards=args.num_shards, limit=args.limit)
+            shard=args.shard, num_shards=args.num_shards, limit=args.limit,
+            s2_root=args.s2_root)
         print(f"shard {args.shard}: {n} rows")
 
     elif args.cmd == "merge":
@@ -106,12 +115,20 @@ def main(argv=None):
         meta = pd.read_parquet(args.metadata, columns=lr_synth_build.META_COLUMNS)
         meta = meta.set_index("crop_id", drop=False)
         import tempfile
+        s2_root = None
+        s2_sha = {}
+        if params.get("exposure", {}).get("mode", "none") != "none":
+            s2_root = contract.SIDECAR_ROOT / "s2stack_v1"
+            s2i = pd.read_parquet(s2_root / "index.parquet",
+                                  columns=["crop_id", "payload_sha256"])
+            s2_sha = dict(zip(s2i.crop_id, s2i.payload_sha256))
         bad = []
         with tempfile.TemporaryDirectory(dir=args.out) as td:
             for _, r in pick.iterrows():
                 row = meta.loc[r.crop_id]
                 fresh = lr_synth_build.build_one(
-                    row, args.export_root, Path(td), params, phash)
+                    row, args.export_root, Path(td), params, phash,
+                    s2_root=s2_root, s2_sha=s2_sha)
                 if fresh["checksum"] != r.checksum:
                     bad.append(r.crop_id)
                 print(f"{r.crop_id}: "

@@ -24,17 +24,17 @@ from scipy.ndimage import gaussian_filter
 
 from data.sidecars import cond_grid
 
-VERSION = "lr_synth_v2.1"
+VERSION = "lr_synth_v3.0"
 SIGMA_RGB = (7.5, 7.25, 7.25)      # R, G, B on the 1 m grid (spec §4)
 BLUR_TRUNCATE = 2.0                # preserves the v1 kernel_extent/σ ratio
-PAD_PX = 128                       # reflect pad before stage-3 sampling.
+PAD_PX = 192                       # reflect pad before stage-3 sampling.
 # The 10 m S2 grid is axis-aligned in UTM while the crop is axis-aligned in
 # its native CRS; grid convergence between the two (worst case ~5°: NZTM far
 # from λ0, or a NAIP UTM zone neighbouring the S2 zone) pushes the UTM grid's
 # corners up to ~75 m outside the footprint. 128 px of reflect padding keeps
 # every 10 m pixel fully supported; padded content only ever reaches 10 m
 # pixels > ~35 m outside the footprint, which stage 4 never samples.
-GRID10_MARGIN_M = 20.0             # 10 m grid margin so stage 4 has full support
+GRID10_MARGIN_M = 60.0             # 10 m margin: stage-4 support + 9x9 MTF kernel
 
 # Source-declared colour pipelines (spec §3 "Colour pipeline" controls §4
 # stage 1). The frozen export has no machine-readable declaration, so it is
@@ -69,7 +69,7 @@ def srgb_to_linear(x, mode: str = "srgb") -> np.ndarray:
 # ── stages 2–4 ───────────────────────────────────────────────────────────────
 def degrade_stage14(hr_u8, bbox, crs, source_id, *, sigma_rgb=SIGMA_RGB,
                     blur_truncate=BLUR_TRUNCATE, pad_px=PAD_PX,
-                    grid10_margin_m=GRID10_MARGIN_M) -> dict:
+                    grid10_margin_m=GRID10_MARGIN_M, mtf_kernel=None) -> dict:
     """Linearise → blur → true-10 m-grid → conditioning grid for ONE crop.
 
     hr_u8: [1024,1024,3] uint8 RGB. bbox: (west, south, east, north) in ``crs``.
@@ -99,6 +99,16 @@ def degrade_stage14(hr_u8, bbox, crs, source_id, *, sigma_rgb=SIGMA_RGB,
         padded, t_pad, t10, src_crs=crs, dst_crs=epsg10, dst_shape=shape10)
     if not v10.all():
         raise RuntimeError(f"stage 3 left invalid 10 m pixels ({(~v10).sum()})")
+
+    if mtf_kernel is not None:                                          # (3b)
+        # residual-MTF FIR measured from paired real/synth spectra (v3):
+        # models the S2 MTF + orthorectification resampling the Gaussian
+        # blur alone does not carry. Applied on the native 10 m grid.
+        from scipy.ndimage import convolve
+        k = np.asarray(mtf_kernel, np.float64)
+        g10 = np.stack([convolve(g10[c].astype(np.float64), k,
+                                 mode="nearest")
+                        for c in range(3)]).astype(np.float32)
 
     t_cond = cond_grid.conditioning_transform(west, north)               # (4)
     cond, vc = cond_grid.resample_bilinear(
@@ -139,6 +149,45 @@ class QuantileMap:
     def to_dict(self) -> dict:
         return {"src_q": [q.tolist() for q in self.src_q],
                 "dst_q": [q.tolist() for q in self.dst_q]}
+
+
+# ── stage 5b: per-crop exposure normalization (v3) ───────────────────────────
+def fit_exposure_affine(x_chw, anchor, exposure_params):
+    """Bounded per-band affine anchoring the crop's radiometric level on its
+    OWN clean real S2 burst quantiles (deploy-safe data).
+
+    anchor: {"real_q": [3][K] quantiles at ``levels``, "land": [H,W] bool,
+    "n_clean_px": int}. Fit is least-squares over the mid-body quantiles
+    only (tails excluded so snow/cloud/roof CONTENT cannot masquerade as
+    exposure); gain/offset are clamped so the correction can fix exposure
+    but never morph content. Returns (gain [3], offset [3]) or None when
+    the anchor has insufficient support.
+    """
+    ep = exposure_params
+    if anchor is None or anchor.get("n_clean_px", 0) < ep["min_clean_px"]:
+        return None
+    levels = np.linspace(ep["q_lo"], ep["q_hi"], ep["n_q"])
+    land = np.asarray(anchor["land"], bool)
+    if land.sum() < ep["min_clean_px"]:
+        return None
+    g_lo, g_hi = ep["gain_bounds"]
+    o_lo, o_hi = ep["offset_bounds"]
+    gains, offsets = [], []
+    for c in range(3):
+        sq = np.quantile(np.asarray(x_chw[c], np.float64)[land], levels)
+        rq = np.asarray(anchor["real_q"][c], np.float64)
+        A = np.stack([sq, np.ones_like(sq)], axis=1)
+        (g, o), *_ = np.linalg.lstsq(A, rq, rcond=None)
+        gains.append(float(np.clip(g, g_lo, g_hi)))
+        offsets.append(float(np.clip(o, o_lo, o_hi)))
+    return gains, offsets
+
+
+def apply_exposure_affine(x_chw, gains, offsets):
+    x = np.asarray(x_chw, np.float32)
+    out = np.stack([x[c] * np.float32(gains[c]) + np.float32(offsets[c])
+                    for c in range(3)])
+    return np.clip(out, 0.0, None).astype(np.float32)
 
 
 # ── stage 6: noise ───────────────────────────────────────────────────────────
@@ -185,6 +234,7 @@ def make_params(*, harmonisation_mode: str = "per_provider_quantile",
                 harmonisation: dict | None = None,
                 noise_mode: str = "correlated_signal_dependent",
                 noise_sigma=None, noise_var_a=None, noise_var_b=None,
+                mtf_kernel=None, exposure_mode: str = "per_crop_affine",
                 seed_base: int = 20260818) -> dict:
     return {
         "version": VERSION,
@@ -210,6 +260,11 @@ def make_params(*, harmonisation_mode: str = "per_provider_quantile",
                   "var_a": None if noise_var_a is None else [float(v) for v in noise_var_a],
                   "var_b": None if noise_var_b is None else [float(v) for v in noise_var_b],
                   "seed_base": int(seed_base)},
+        "mtf": {"mode": "none" if mtf_kernel is None else "residual_fir",
+                "kernel": mtf_kernel},
+        "exposure": {"mode": exposure_mode, "q_lo": 0.10, "q_hi": 0.90,
+                     "n_q": 33, "gain_bounds": [0.6, 1.6],
+                     "offset_bounds": [-0.04, 0.04], "min_clean_px": 3000},
         "bands": ["B04", "B03", "B02"],   # lr channel order is R,G,B
         "libs": {"numpy": np.__version__, "scipy": scipy.__version__,
                  "pyproj": pyproj.__version__,
@@ -225,8 +280,11 @@ def params_hash(params: dict) -> str:
 
 
 # ── full chain ───────────────────────────────────────────────────────────────
-def degrade_full(hr_u8, row, params: dict):
-    """Run the complete §4 chain for one crop. Returns (lr f32 [3,128,128], meta)."""
+def degrade_full(hr_u8, row, params: dict, anchor=None):
+    """Run the complete chain for one crop. Returns (lr f32 [3,128,128], meta).
+
+    ``anchor`` (v3): per-crop exposure anchor from the crop's own s2stack
+    payload (lr_fidelity.exposure_anchor); None → identity (recorded)."""
     source_id = row["source_id"]
     if source_id not in params["colour_pipeline"]:
         raise KeyError(f"source {source_id!r} has no colour-pipeline declaration")
@@ -236,7 +294,8 @@ def degrade_full(hr_u8, row, params: dict):
     st = degrade_stage14(
         hr_u8, bbox, crs, source_id,
         sigma_rgb=params["sigma_rgb"], blur_truncate=params["blur_truncate"],
-        pad_px=params["pad_px"], grid10_margin_m=params["grid"]["margin10_m"])
+        pad_px=params["pad_px"], grid10_margin_m=params["grid"]["margin10_m"],
+        mtf_kernel=params.get("mtf", {}).get("kernel"))
     x = st["cond_linear"]
 
     hmode = params["harmonisation"]["mode"]                             # (5)
@@ -247,6 +306,20 @@ def degrade_full(hr_u8, row, params: dict):
         x = QuantileMap(maps["providers"][source_id]).apply(x)
     elif hmode != "none":
         raise ValueError(f"unknown harmonisation mode {hmode!r}")
+
+    exp_meta = {"mode": "none", "gain": None, "offset": None}
+    emode = params.get("exposure", {}).get("mode", "none")              # (5b)
+    if emode == "per_crop_affine":
+        fit = fit_exposure_affine(x, anchor, params["exposure"])
+        if fit is not None:
+            gains, offsets = fit
+            x = apply_exposure_affine(x, gains, offsets)
+            exp_meta = {"mode": "s2_anchor", "gain": gains, "offset": offsets}
+        else:
+            exp_meta = {"mode": "identity_no_anchor", "gain": None,
+                        "offset": None}
+    elif emode != "none":
+        raise ValueError(f"unknown exposure mode {emode!r}")
 
     phash = params_hash(params)
     nmode = params["noise"]["mode"]                                     # (6)
@@ -276,5 +349,7 @@ def degrade_full(hr_u8, row, params: dict):
                    "shape": list(st["grid10"]["shape"])},
         "bands": params["bands"],
         "grid_operator_version": cond_grid.GRID_OPERATOR_VERSION,
+        "exposure": exp_meta,
+        "s2_anchor_sha256": None if anchor is None else anchor.get("payload_sha256"),
     }
     return x.astype(np.float32), meta

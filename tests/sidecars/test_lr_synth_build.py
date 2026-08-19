@@ -39,7 +39,8 @@ def corpus(tmp_path_factory):
     meta = export / "metadata.parquet"
     pd.DataFrame(rows).to_parquet(meta)
     out = root / "sidecars" / "lr_synth_v2"
-    params = lr_synth.make_params(harmonisation_mode="none", noise_mode="none")
+    params = lr_synth.make_params(harmonisation_mode="none", noise_mode="none",
+                                  exposure_mode="none")  # hermetic: no s2 anchors
     out.mkdir(parents=True)
     (out / "degrade_params.json").write_text(json.dumps(params, indent=1))
     return {"export": export, "meta": meta, "out": out, "params": params}
@@ -63,7 +64,7 @@ def test_shard_build_and_merge(corpus):
         with np.load(p) as z:
             assert z["lr"].shape == (3, 128, 128) and z["lr"].dtype == np.float32
             m = json.loads(str(z["meta"]))
-            assert m["version"] == "lr_synth_v2.1"
+            assert m["version"] == "lr_synth_v3.0"
             assert m["params_hash"] == lr_synth.params_hash(corpus["params"])
     # census over the fixture corpus
     report = contract.census(pd.read_parquet(corpus["meta"]).crop_id,

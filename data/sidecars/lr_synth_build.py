@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from data.sidecars import contract, lr_synth
+from data.sidecars import contract, lr_fidelity, lr_synth
 
 META_COLUMNS = ["crop_id", "source_id", "crs", "bbox_west", "bbox_south",
                 "bbox_east", "bbox_north", "block", "split_block_id", "split"]
@@ -57,18 +57,47 @@ def _existing_matches(npz_path: Path, phash: str) -> bool:
         return False
 
 
+def load_anchor(row, params: dict, s2_root: Path | None, s2_sha: dict):
+    """v3 per-crop exposure anchor from the crop's s2stack payload."""
+    if (s2_root is None
+            or params.get("exposure", {}).get("mode", "none") == "none"):
+        return None
+    npz_path = Path(s2_root) / "npz" / f"{row.crop_id}.npz"
+    if not npz_path.exists():
+        return None
+    ep = params["exposure"]
+    bbox = (row.bbox_west, row.bbox_south, row.bbox_east, row.bbox_north)
+    with np.load(npz_path, allow_pickle=False) as z:
+        return lr_fidelity.exposure_anchor(
+            z, bbox, row.crs, q_lo=ep["q_lo"], q_hi=ep["q_hi"],
+            n_q=ep["n_q"], payload_sha256=s2_sha.get(row.crop_id))
+
+
 def build_one(row, export_root: Path, npz_dir: Path, params: dict,
-              phash: str) -> dict:
+              phash: str, s2_root: Path | None = None,
+              s2_sha: dict | None = None) -> dict:
     """Build one crop; returns its index row."""
     base = {"crop_id": row.crop_id, "status": "usable", "reason": None,
             "version": lr_synth.VERSION, "checksum": None,
             "build_config_hash": phash, "source_id": row.source_id,
-            "split": row.split}
+            "split": row.split, "exposure_mode": None,
+            "exp_gain_r": None, "exp_gain_g": None, "exp_gain_b": None,
+            "s2_anchor_sha256": None}
     png = crop_png_path(export_root, row)
     out = npz_dir / f"{row.crop_id}.npz"
 
     if out.exists() and _existing_matches(out, phash):
         base["checksum"] = contract.sha256_file(out)
+        try:
+            with np.load(out) as z:
+                m = json.loads(str(z["meta"]))
+            base["exposure_mode"] = m.get("exposure", {}).get("mode")
+            g = m.get("exposure", {}).get("gain")
+            if g:
+                base.update(exp_gain_r=g[0], exp_gain_g=g[1], exp_gain_b=g[2])
+            base["s2_anchor_sha256"] = m.get("s2_anchor_sha256")
+        except Exception:
+            pass
         return base
 
     if not png.exists():
@@ -81,8 +110,15 @@ def build_one(row, export_root: Path, npz_dir: Path, params: dict,
     except Exception:
         return {**base, "status": "missing", "reason": "hr_png_unreadable"}
 
+    anchor = load_anchor(row, params, s2_root, s2_sha or {})
     lr, meta = lr_synth.degrade_full(hr, row._asdict() if hasattr(row, "_asdict")
-                                     else dict(row), params)
+                                     else dict(row), params, anchor=anchor)
+    base["exposure_mode"] = meta["exposure"]["mode"]
+    if meta["exposure"]["gain"]:
+        base.update(exp_gain_r=meta["exposure"]["gain"][0],
+                    exp_gain_g=meta["exposure"]["gain"][1],
+                    exp_gain_b=meta["exposure"]["gain"][2])
+    base["s2_anchor_sha256"] = meta["s2_anchor_sha256"]
     tmp = out.with_name(out.name + f".tmp{os.getpid()}")
     with open(tmp, "wb") as fh:
         np.savez_compressed(
@@ -98,11 +134,20 @@ def build_one(row, export_root: Path, npz_dir: Path, params: dict,
 
 def build_shard(metadata_path: Path, export_root: Path, out_root: Path, *,
                 shard: int, num_shards: int, limit: int | None = None,
-                crop_ids: list[str] | None = None, log_every: int = 25) -> int:
+                crop_ids: list[str] | None = None, log_every: int = 25,
+                s2_root: Path | None = None) -> int:
     """Build one shard; writes npz payloads + a shard index parquet."""
     out_root = Path(out_root)
     params = load_params(out_root)
     phash = lr_synth.params_hash(params)
+    s2_sha: dict = {}
+    if (s2_root is None
+            and params.get("exposure", {}).get("mode", "none") != "none"):
+        s2_root = contract.SIDECAR_ROOT / "s2stack_v1"
+    if s2_root is not None and (Path(s2_root) / "index.parquet").exists():
+        s2i = pd.read_parquet(Path(s2_root) / "index.parquet",
+                              columns=["crop_id", "payload_sha256"])
+        s2_sha = dict(zip(s2i.crop_id, s2i.payload_sha256))
     meta = pd.read_parquet(metadata_path, columns=META_COLUMNS)
     if crop_ids is not None:
         meta = meta[meta.crop_id.isin(set(crop_ids))]
@@ -117,7 +162,8 @@ def build_shard(metadata_path: Path, export_root: Path, out_root: Path, *,
 
     out_rows = []
     for i, row in enumerate(rows.itertuples(index=False)):
-        out_rows.append(build_one(row, export_root, npz_dir, params, phash))
+        out_rows.append(build_one(row, export_root, npz_dir, params, phash,
+                                  s2_root=s2_root, s2_sha=s2_sha))
         if log_every and (i + 1) % log_every == 0:
             print(f"[shard {shard}/{num_shards}] {i + 1}/{len(rows)}", flush=True)
 
@@ -129,7 +175,7 @@ def build_shard(metadata_path: Path, export_root: Path, out_root: Path, *,
 
 
 def merge_index(metadata_path: Path, out_root: Path,
-                write: bool = True) -> pd.DataFrame:
+                write: bool = True, name: str | None = None) -> pd.DataFrame:
     """Concatenate shard indexes, validate, census-check, write index.parquet."""
     out_root = Path(out_root)
     shards = sorted((out_root / "index_shards").glob("shard_*.parquet"))
@@ -144,9 +190,10 @@ def merge_index(metadata_path: Path, out_root: Path,
     if write:
         contract.write_index(df, out_root / "index.parquet")
         crop_ids = pd.read_parquet(metadata_path, columns=["crop_id"]).crop_id
-        report = contract.census(crop_ids, {"lr_synth_v2": df})
+        name = name or Path(out_root).name
+        report = contract.census(crop_ids, {name: df})
         (out_root / "census.json").write_text(json.dumps(report, indent=2))
-        print(json.dumps(report["sidecars"]["lr_synth_v2"]
-                         ["status_counts"], indent=None))
+        print(json.dumps(report["sidecars"][name]["status_counts"],
+                         indent=None))
         print("all_accounted:", report["all_accounted"])
     return df

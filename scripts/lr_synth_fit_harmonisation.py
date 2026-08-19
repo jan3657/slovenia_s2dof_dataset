@@ -57,8 +57,11 @@ def main(argv=None):
                     help="per-bin percentile across frame pairs; low = "
                          "noise-floor-seeking (temporal micro-change is "
                          "content, not sensor noise)")
+    ap.add_argument("--mtf", type=Path, default=None,
+                    help="residual-MTF kernel JSON — REQUIRED for a v3 fit "
+                         "so the maps see the kernel-filtered distribution")
     ap.add_argument("--out", type=Path,
-                    default=Path("reports/lr_synth_v2.1_harmonisation.json"))
+                    default=Path("reports/lr_synth_v3_harmonisation.json"))
     args = ap.parse_args(argv)
 
     s2 = pd.read_parquet(args.s2stack_root / "index.parquet")
@@ -72,7 +75,10 @@ def main(argv=None):
         sys.exit("no usable train-split s2stack payloads yet")
 
     rng = np.random.default_rng(args.seed)
-    params = lr_synth.make_params(harmonisation_mode="none", noise_mode="none")
+    mtf_kernel = (json.loads(args.mtf.read_text())["kernel"]
+                  if args.mtf else None)
+    params = lr_synth.make_params(harmonisation_mode="none", noise_mode="none",
+                                  exposure_mode="none", mtf_kernel=mtf_kernel)
 
     synth_px: dict[str, list] = {}
     target_px: dict[str, list] = {}
@@ -193,6 +199,7 @@ def main(argv=None):
         "scl_cloudprob_masked": True,
         "cloudprob_max": args.cloudprob_max,
         "water_snow_excluded_both_sides": True,
+        "mtf_kernel_active": mtf_kernel is not None,
         "mean_masked_frame_fraction": float(np.mean(masked_frac)),
         "counts": counts,
     }

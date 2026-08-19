@@ -182,3 +182,39 @@ def burst_masks_cond(npz: dict, bbox, crs, cloudprob_max: int = 30):
         return z, np.zeros((128, 128), bool), z
     land = np.mean(np.stack(land_votes), axis=0) >= 0.5
     return np.stack(clean), land, np.stack(clean_any)
+
+
+def exposure_anchor(npz: dict, bbox, crs, *, q_lo=0.10, q_hi=0.90, n_q=33,
+                    cloudprob_max: int = 30, payload_sha256=None):
+    """v3 per-crop exposure anchor from the crop's own s2stack payload.
+
+    Pools SCL-clean burst pixels — water INCLUDED (the fit is per-crop and
+    content-local, so matching the crop's own water level is desired; the
+    bounded gain protects land), snow/cloud/shadow excluded. Returns the
+    per-band mid-body quantiles plus the majority clean mask applied to the
+    synthetic side. None when no usable burst frames.
+    """
+    frames, valid = s2_burst_to_cond(npz, bbox, crs)
+    if not frames.shape[0]:
+        return None
+    _, _, clean_any = burst_masks_cond(npz, bbox, crs,
+                                       cloudprob_max=cloudprob_max)
+    levels = np.linspace(q_lo, q_hi, n_q)
+    px = [[], [], []]
+    votes = []
+    for fi in range(frames.shape[0]):
+        v = valid[fi] & clean_any[fi]
+        if v.sum() < 500:
+            continue
+        votes.append(v)
+        for c in range(3):
+            px[c].append(frames[fi][c][v])
+    if not px[0]:
+        return None
+    pooled = [np.concatenate(b) for b in px]
+    maj = np.mean(np.stack(votes), axis=0) >= 0.5
+    return {"real_q": [np.quantile(b.astype(np.float64), levels).tolist()
+                       for b in pooled],
+            "land": maj,
+            "n_clean_px": int(min(len(b) for b in pooled)),
+            "payload_sha256": payload_sha256}

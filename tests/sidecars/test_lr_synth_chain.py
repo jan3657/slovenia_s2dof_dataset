@@ -123,7 +123,7 @@ class TestFullChain:
         lr, meta = lr_synth.degrade_full(random_hr, make_row(), params)
         ref = lr_synth.degrade_stage14(random_hr, BBOX, CRS, "si_dof")["cond_linear"]
         np.testing.assert_array_equal(lr, ref)
-        assert meta["version"] == "lr_synth_v2.1"
+        assert meta["version"] == "lr_synth_v3.0"
         assert meta["params_hash"] == lr_synth.params_hash(params)
 
     def test_full_deterministic_with_noise(self, random_hr):
