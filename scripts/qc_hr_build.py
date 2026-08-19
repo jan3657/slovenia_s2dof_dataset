@@ -3,8 +3,9 @@
 registration scores for every crop, evaluation-only.
 
 Local reads only (HR PNGs + stored s2stack NPZs, no network). Every
-sd35_v1 crop gets an explicit row: `scored`, or `skipped` with a reason
-(rejected stack / no valid burst frame). The output directory is the §14
+sd35_v1 crop gets an explicit row in the shared sidecar vocabulary
+(spec §1): `usable`, or `missing` with a reason (rejected stack / no
+valid burst frame). The output directory is the §14
 firewall boundary — deployment-equivalent loaders never join this file.
 
     python scripts/qc_hr_build.py --workers 32
@@ -50,14 +51,14 @@ def qc_one(crop: dict) -> dict:
             "evaluation_only": True}
     npz_path = STACK_ROOT / "npz" / f"{crop_id}.npz"
     if crop["stack_status"] == "rejected":
-        return {**base, "status": "skipped", "reason": "stack_rejected",
+        return {**base, "status": "missing", "reason": "stack_rejected",
                 "best_frame_index": None, "best_frame_datetime": "",
                 "registration_score": None, "shift_east_m": None,
                 "shift_north_m": None, "abs_shift_m": None}
     z = np.load(npz_path, allow_pickle=False)
     i = best_burst_index(z)
     if i is None:
-        return {**base, "status": "skipped", "reason": "no_valid_burst",
+        return {**base, "status": "missing", "reason": "no_valid_burst",
                 "best_frame_index": None, "best_frame_datetime": "",
                 "registration_score": None, "shift_east_m": None,
                 "shift_north_m": None, "abs_shift_m": None}
@@ -78,7 +79,7 @@ def qc_one(crop: dict) -> dict:
                + float(z["boa_add_offset"][i])).mean(axis=0)
     patch = visible[row0:row0 + CORE, col0:col0 + CORE]
     if patch.shape != (CORE, CORE):
-        return {**base, "status": "skipped", "reason": "window_out_of_stack",
+        return {**base, "status": "missing", "reason": "window_out_of_stack",
                 "best_frame_index": int(i),
                 "best_frame_datetime": str(z["acq_datetime"][i]),
                 "registration_score": None, "shift_east_m": None,
@@ -86,7 +87,7 @@ def qc_one(crop: dict) -> dict:
     dy, dx, score = phase_correlate(hr, patch)
     east = (dx - exp_dx) * 10.0
     north = -(dy - exp_dy) * 10.0
-    return {**base, "status": "scored", "reason": "",
+    return {**base, "status": "usable", "reason": "",
             "best_frame_index": int(i),
             "best_frame_datetime": str(z["acq_datetime"][i]),
             "registration_score": round(score, 4),
@@ -140,16 +141,16 @@ def main() -> int:
     assert len(index) == len(crops), "census: row count mismatch"
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     index.to_parquet(OUT_ROOT / "index.parquet", index=False)
-    scored = index[index.status == "scored"]
+    scored = index[index.status == "usable"]
     report = {
         "version": VERSION,
         "built_at": datetime.datetime.now(datetime.timezone.utc)
                     .isoformat(timespec="seconds"),
         "n_crops": len(index),
-        "n_scored": int((index.status == "scored").sum()),
-        "n_skipped": int((index.status == "skipped").sum()),
-        "skip_reasons": index[index.status == "skipped"]
-                        .reason.value_counts().to_dict(),
+        "n_usable": int((index.status == "usable").sum()),
+        "n_missing": int((index.status == "missing").sum()),
+        "missing_reasons": index[index.status == "missing"]
+                           .reason.value_counts().to_dict(),
         "score_p50": round(float(scored.registration_score.median()), 4)
                      if len(scored) else None,
         "abs_shift_m_p50": round(float(scored.abs_shift_m.median()), 2)
