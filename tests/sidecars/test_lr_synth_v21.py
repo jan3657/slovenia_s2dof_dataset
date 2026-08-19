@@ -61,6 +61,13 @@ class TestBurstMasks:
                                                 cloudprob_max=30)
         assert not clean[0].any()
 
+    def test_cloudprob_sentinel_255_is_ignored(self):
+        # 255 = product unavailable; SCL alone decides
+        npz = synthetic_stack(lambda s: s, cloudprob=255)
+        clean, _ = lr_fidelity.burst_masks_cond(npz, BBOX, CRS,
+                                                cloudprob_max=30)
+        assert clean[0].mean() > 0.98
+
 
 class TestCorrelatedNoise:
     GRID10 = None

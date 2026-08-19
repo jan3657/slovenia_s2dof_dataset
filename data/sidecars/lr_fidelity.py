@@ -167,7 +167,10 @@ def burst_masks_cond(npz: dict, bbox, crs, cloudprob_max: int = 30):
     for i in range(len(slot)):
         if slot[i] != "near" or not fval[i]:
             continue
-        bad = np.isin(scl[i], SCL_BAD) | (cp[i] > cloudprob_max)
+        # cloudprob 255 = product-unavailable sentinel (spec §2.2 "where
+        # available") — the threshold applies only to real 0-100 values
+        bad = np.isin(scl[i], SCL_BAD) | ((cp[i] <= 100)
+                                          & (cp[i] > cloudprob_max))
         wet = np.isin(scl[i], SCL_WATER_SNOW)
         clean.append(_mask20_to_cond(~bad & ~wet, t20, crs20, bbox, crs))
         land_votes.append(_mask20_to_cond(~wet, t20, crs20, bbox, crs))
