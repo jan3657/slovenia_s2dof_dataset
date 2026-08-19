@@ -146,16 +146,24 @@ def main(argv=None):
                 with np.load(npz_path, allow_pickle=False) as z:
                     frames, fvalid = lr_fidelity.s2_burst_to_cond(
                         z, bbox, row.crs)
+                    cleanm, land, _ = lr_fidelity.burst_masks_cond(
+                        z, bbox, row.crs)
+                # radiometric pixel metrics are masked on BOTH sides so the
+                # comparison excludes clouds/snow/water everywhere; spectra
+                # and edge energy stay full-frame (both sides, symmetric)
+                if land.mean() >= 0.1:
+                    sm = crop_metrics(lr, valid=land)
+                    synth_metrics[-1] = sm
                 if "s2_crs" in s2row.index and str(s2row.s2_crs) != m["grid10"]["epsg"]:
                     mismatch_zone += 1
                 for fi in range(frames.shape[0]):
-                    if fvalid[fi].mean() < 0.99:
+                    v = fvalid[fi] & cleanm[fi]
+                    if fvalid[fi].mean() < 0.99 or v.mean() < 0.6:
                         continue
-                    rm = crop_metrics(frames[fi], valid=fvalid[fi])
+                    rm = crop_metrics(frames[fi], valid=v)
                     real_metrics.append(rm)
                 if frames.shape[0]:
                     n_real_crops += 1
-                    pairs.append((sm, crop_metrics(frames[0], valid=fvalid[0])))
         if (i + 1) % 25 == 0:
             print(f"{i + 1}/{len(sample)}", flush=True)
 
