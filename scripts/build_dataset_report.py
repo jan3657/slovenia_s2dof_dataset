@@ -10,6 +10,12 @@ re-run only the sections whose inputs changed, then `assemble`.
 
 Sections: census, geometry, determinism, nonmutation, stats, assemble.
 Everything is read-only on the export and on every sidecar payload.
+
+The lr_synth determinism rebuild must run the builder AT THE PUBLISHED
+SIDECAR'S VERSION: point LR_SYNTH_WORKTREE at a checkout of the last
+lr_synth_v2.1 commit (b53ca2e), e.g.
+``git worktree add /tmp/lr21 b53ca2e``. The builder's own load_params
+version guard aborts loudly on a mismatched checkout.
 """
 from __future__ import annotations
 
@@ -193,14 +199,17 @@ def section_geometry() -> dict:
 
 # ---------------------------------------------------------------------------
 _LR_DRIVER = r"""
-import json, sys, tempfile, shutil
+import inspect, json, sys, tempfile, shutil
 from pathlib import Path
-sys.path.insert(0, sys.argv[1])          # ds-lr-synth worktree
-import pandas as pd
+sys.path.insert(0, sys.argv[1])          # lr_synth checkout at the
+import pandas as pd                      # published sidecar's version
 from data.sidecars import contract, lr_synth_build
 
 crop_ids = json.loads(sys.argv[2])
 real_root = contract.SIDECAR_ROOT / "lr_synth_v2"
+kwargs = {}
+if "s2_root" in inspect.signature(lr_synth_build.build_shard).parameters:
+    kwargs["s2_root"] = contract.SIDECAR_ROOT / "s2stack_v1"
 with tempfile.TemporaryDirectory(dir=sys.argv[3]) as tmp:
     out_root = Path(tmp) / "lr_synth_v2"
     out_root.mkdir()
@@ -209,7 +218,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[3]) as tmp:
     lr_synth_build.build_shard(
         contract.EXPORT_ROOT / "metadata.parquet", contract.EXPORT_ROOT,
         out_root, shard=0, num_shards=1, crop_ids=crop_ids, log_every=0,
-        s2_root=contract.SIDECAR_ROOT / "s2stack_v1")
+        **kwargs)
     shard = pd.read_parquet(out_root / "index_shards/shard_0000.parquet")
     print(json.dumps({"rebuilt": dict(zip(shard.crop_id, shard.checksum)),
                       "statuses": dict(zip(shard.crop_id, shard.status))}))
