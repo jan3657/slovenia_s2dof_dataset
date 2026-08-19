@@ -293,8 +293,13 @@ def build_crop(crop: dict) -> dict:
     else:
         raise RuntimeError(f"asset reads kept failing for {crop_id} after "
                            f"excluding {sorted(excluded)}")
-    manifest["n_probe_failed"] = len(probe_failed)
-    manifest["n_excluded_dead_assets"] = len(excluded)
+    # Only recorded when nonzero: the bulk of the corpus was built before
+    # these counters existed, and a zero-valued key would break §15
+    # checksum reproduction for every clean payload.
+    if probe_failed:
+        manifest["n_probe_failed"] = len(probe_failed)
+    if excluded:
+        manifest["n_excluded_dead_assets"] = len(excluded)
 
     burst = np.array([s.slot_type == "near" for s in slots])
     arrays["change_conf_cond"] = change_conf(

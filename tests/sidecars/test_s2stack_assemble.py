@@ -62,6 +62,8 @@ class TestAssemble:
         assert report["reasons"] == {"partial_stack": 1, "pre_s2_epoch": 1}
         assert report["build_passed"] is False        # 75% < 80% hard floor
         assert report["meets_target"] is False
+        # keys are SOURCES, values their ok rate — not statuses
+        assert report["by_source_ok_rate"] == {"s": pytest.approx(0.75)}
 
     def test_gates(self, build_dir, crops):
         _, report = asm.assemble(build_dir, crops)

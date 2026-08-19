@@ -34,10 +34,14 @@ def assemble(build_root: Path, crops: pd.DataFrame
              ) -> tuple[pd.DataFrame, dict]:
     """(index, report) from build_root/results/*.json joined against the
     export's crop table (crop_id, source_id, ref_date columns)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    paths = sorted((Path(build_root) / "results").glob("*.json"))
     results = {}
-    for path in sorted((Path(build_root) / "results").glob("*.json")):
-        rec = json.loads(path.read_text())
-        results[rec["crop_id"]] = rec
+    with ThreadPoolExecutor(32) as pool:   # ceph metadata latency dominates
+        for rec in pool.map(lambda p: json.loads(p.read_text()), paths,
+                            chunksize=64):
+            results[rec["crop_id"]] = rec
 
     wanted = list(crops.crop_id)
     missing = sorted(set(wanted) - set(results))
@@ -97,8 +101,8 @@ def assemble(build_root: Path, crops: pd.DataFrame
         "build_passed": ok_rate >= OK_RATE_FLOOR,
         "meets_target": ok_rate >= OK_RATE_TARGET,
         "reasons": reasons,
-        "by_source_ok_rate": {s: round(v.get("ok", 0.0), 4)
-                              for s, v in pd.DataFrame(by_source).T.iterrows()}
+        "by_source_ok_rate": {s: round(float(v.get("ok", 0.0)), 4)
+                              for s, v in pd.DataFrame(by_source).iterrows()}
                              if len(index) else {},
         "change_suspect_rate": round(float(index.change_suspect.mean()), 4),
         "total_payload_bytes": int(index.payload_bytes.sum()),
