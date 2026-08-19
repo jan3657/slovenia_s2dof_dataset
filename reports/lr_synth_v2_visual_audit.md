@@ -106,3 +106,34 @@ tight), PSF scale, overall radiometric level for clean providers
    post-refit HF ratios; it interacts with the harmonisation fit order.
 4. Version bump to lr_synth_v2.1, rebuild (≈9 min of array time), re-run
    determinism + fidelity + this audit.
+
+---
+
+# v2.1 outcome (2026-08-19, params 53e1b790, rebuilt corpus)
+
+Same 25-crop contact sheets re-rendered (`visaudit_v21/`), same metrics.
+
+**Finding 1 (contaminated targets) — FIXED.** Targets refit with SCL masks
+(mean masked frame fraction 8.9%; swisstopo's snow gone). Visually: the
+magenta urban cast and blown white-violet buildings are gone on every
+sheet; NZ pasture's olive cast resolved; alpine scree renders as plausible
+bright grey instead of snow-white mush. Audit p99 synth/real ratios:
+B 1.77→1.35, G 1.60→1.21, R 1.53→1.13. Per-crop MAD down ~13%.
+
+**Finding 2 (noise) — FIXED.** Estimator replaced twice: single-frame flat
+residuals proved texture-limited, so the final calibration uses HP-filtered
+TEMPORAL differences of co-gridded pairs (static texture cancels exactly)
+at per-bin p5 over ~11k pairs; injection is a unit field on the true 10 m
+grid through the shared operator. Flat-water check: HF residual std
+0.00088/0.00072/0.00091 (was 0.0032-0.0033) vs real 0.00035-0.00059;
+lag-1 autocorrelation +0.29..0.31 (was −0.05) vs real +0.43-0.46. The
+gritty speckle is visually gone; water is smooth like real S2.
+
+**Verified intact:** census 64,626/64,626 usable, determinism 50/50 on a
+different node class, geometry unchanged.
+
+**Remaining (documented, v3 candidates):** per-crop exposure variance
+within a provider (dark NZ / grey NAIP desert crops stay dark); mild hue
+coupling in shadows; bright small-roof peaks still exceed real S2 (the
+sharpness/tail physics of finding 5 — residual-MTF kernel is the lever);
+water radiometry approximate; temporal content mismatch inherent.
