@@ -32,7 +32,7 @@ def synthetic_stack(scl_pattern, cloudprob=0):
 class TestBurstMasks:
     def test_clean_scene_all_land(self):
         npz = synthetic_stack(lambda s: s)
-        clean, land = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
+        clean, land, clean_any = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
         assert clean.shape == (1, 128, 128)
         assert clean.mean() > 0.98 and land.mean() > 0.98
 
@@ -41,7 +41,7 @@ class TestBurstMasks:
             s[: s.shape[0] // 2, : s.shape[1] // 2] = 9  # cloud
             return s
         npz = synthetic_stack(pat)
-        clean, land = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
+        clean, land, clean_any = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
         assert 0.15 < (~clean[0]).mean() < 0.4   # ~a quadrant of the window
         assert land.mean() > 0.98                # clouds are not water/snow
 
@@ -51,21 +51,32 @@ class TestBurstMasks:
             s[: s.shape[0] // 4, :] = 11          # snow strip
             return s
         npz = synthetic_stack(pat)
-        clean, land = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
+        clean, land, clean_any = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
         assert (~land).mean() > 0.4
         assert not clean[0][~land].any()
 
     def test_cloudprob_threshold(self):
         npz = synthetic_stack(lambda s: s, cloudprob=80)
-        clean, _ = lr_fidelity.burst_masks_cond(npz, BBOX, CRS,
-                                                cloudprob_max=30)
+        clean, _, _ = lr_fidelity.burst_masks_cond(npz, BBOX, CRS,
+                                                   cloudprob_max=30)
         assert not clean[0].any()
+
+    def test_clean_any_keeps_water_drops_cloud(self):
+        def pat(s):
+            s[:, : s.shape[1] // 2] = 6           # water half
+            s[: s.shape[0] // 4, :] = 9           # cloud strip
+            return s
+        npz = synthetic_stack(pat)
+        clean, _, clean_any = lr_fidelity.burst_masks_cond(npz, BBOX, CRS)
+        assert clean_any[0][80, 10]               # water kept for noise
+        assert not clean[0][80, 10]               # ...but not for radiometry
+        assert not clean_any[0][5, 64]            # cloud dropped everywhere
 
     def test_cloudprob_sentinel_255_is_ignored(self):
         # 255 = product unavailable; SCL alone decides
         npz = synthetic_stack(lambda s: s, cloudprob=255)
-        clean, _ = lr_fidelity.burst_masks_cond(npz, BBOX, CRS,
-                                                cloudprob_max=30)
+        clean, _, _ = lr_fidelity.burst_masks_cond(npz, BBOX, CRS,
+                                                   cloudprob_max=30)
         assert clean[0].mean() > 0.98
 
 
@@ -134,6 +145,22 @@ class TestSpatialNoiseFit:
                 pred = a_fit[c] + b_fit[c] * s
                 true = a_true + b_true * s
                 assert 0.6 * true < pred < 1.5 * true, (s, pred, true)
+
+    def test_pair_profile_cancels_static_texture(self):
+        # heavy static texture + tiny noise: the single-frame estimator is
+        # texture-limited, the temporal-pair estimator recovers the noise
+        rng = np.random.default_rng(7)
+        sigma_true = 5e-4
+        base = np.clip(rng.normal(0.15, 0.2, (128, 128)), 0.01, 0.6)
+        f1 = np.stack([base + rng.normal(0, sigma_true, base.shape)] * 3)
+        f2 = np.stack([base + rng.normal(0, sigma_true, base.shape)] * 3)
+        prof = lr_harmonize.hp_pair_var_profile(
+            f1, f2, np.ones((128, 128), bool))
+        a, b = lr_harmonize.fit_signal_dependent_noise([prof],
+                                                       agg_percentile=50)
+        for c in range(3):
+            pred = np.sqrt(a[c] + b[c] * 0.15)
+            assert 0.6 * sigma_true < pred < 1.6 * sigma_true, pred
 
     def test_hp_shrink_white_vs_smooth(self):
         rng = np.random.default_rng(6)

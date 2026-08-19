@@ -6,10 +6,12 @@ TRAIN-split crops only. v2.1 (audit fixes):
   saturated and water pixels never enter the fit (fix 1).
 - The synthetic side is masked by the same crop's majority land mask
   (water/snow excluded on both sides).
-- Noise is calibrated from SPATIAL flat-region HP residuals of real frames
-  (signal-dependent var = a' + b'·signal), converted by the measured HP
-  shrink of the correlated injection field (fix 2) — the temporal-difference
-  calibration measured surface change, not sensor noise, and is gone.
+- Noise is calibrated from HP-filtered TEMPORAL differences of co-gridded
+  burst-frame pairs (static texture cancels exactly, the HP filter removes
+  smooth temporal change), aggregated at a low per-bin percentile so the
+  estimate approaches the sensor-noise floor; converted by the measured HP
+  shrink of the correlated injection field (fix 2). Water stays IN the
+  noise mask (flattest anchor) while staying OUT of the radiometric fit.
 
   python scripts/lr_synth_fit_harmonisation.py \
       --crops-per-provider 300 --out reports/lr_synth_v2.1_harmonisation.json
@@ -51,6 +53,10 @@ def main(argv=None):
     ap.add_argument("--n-quantiles", type=int, default=1001)
     ap.add_argument("--n0-pixels", type=float, default=5e6)
     ap.add_argument("--cloudprob-max", type=int, default=30)
+    ap.add_argument("--noise-percentile", type=float, default=5.0,
+                    help="per-bin percentile across frame pairs; low = "
+                         "noise-floor-seeking (temporal micro-change is "
+                         "content, not sensor noise)")
     ap.add_argument("--out", type=Path,
                     default=Path("reports/lr_synth_v2.1_harmonisation.json"))
     args = ap.parse_args(argv)
@@ -89,7 +95,7 @@ def main(argv=None):
             bbox = (row.bbox_west, row.bbox_south, row.bbox_east, row.bbox_north)
             with np.load(npz_path, allow_pickle=False) as z:
                 frames, fvalid = lr_fidelity.s2_burst_to_cond(z, bbox, row.crs)
-                cleanm, land = lr_fidelity.burst_masks_cond(
+                cleanm, land, clean_any = lr_fidelity.burst_masks_cond(
                     z, bbox, row.crs, cloudprob_max=args.cloudprob_max)
             if not frames.shape[0] or land.sum() < 2000:
                 continue
@@ -108,9 +114,13 @@ def main(argv=None):
                     if len(px) > MAX_TARGET_PX_PER_FRAME:
                         px = px[:: len(px) // MAX_TARGET_PX_PER_FRAME + 1]
                     t_bands[c].append(px)
-                noise_profiles.append(
-                    lr_harmonize.hp_var_profile(frames[fi], v))
                 used_t += 1
+            for fi in range(frames.shape[0] - 1):
+                vn = (fvalid[fi] & fvalid[fi + 1]
+                      & clean_any[fi] & clean_any[fi + 1])
+                if vn.sum() >= 2000:
+                    noise_profiles.append(lr_harmonize.hp_pair_var_profile(
+                        frames[fi], frames[fi + 1], vn))
             if ci % SHRINK_EVERY == 0:
                 epsg10, t10, shape10 = cond_grid.s2_utm_grid_for_bbox(
                     bbox, row.crs)
@@ -162,13 +172,16 @@ def main(argv=None):
         synth_px, target_px, n_quantiles=args.n_quantiles,
         n0_pixels=args.n0_pixels)
 
-    a_hp, b_hp = lr_harmonize.fit_signal_dependent_noise(noise_profiles)
+    a_hp, b_hp = lr_harmonize.fit_signal_dependent_noise(
+        noise_profiles, agg_percentile=args.noise_percentile)
     c = float(np.mean(shrinks))
     fit["noise"] = {
         "mode": "correlated_signal_dependent",
         "var_a": [v / (c * c) for v in a_hp],
         "var_b": [v / (c * c) for v in b_hp],
         "hp_var_a": a_hp, "hp_var_b": b_hp, "hp_shrink_c": c,
+        "estimator": "hp_pair_temporal_diff",
+        "agg_percentile": args.noise_percentile,
         "n_profiles": len(noise_profiles),
         "bin_edges": list(lr_harmonize.NOISE_BIN_EDGES),
     }

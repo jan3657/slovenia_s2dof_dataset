@@ -202,3 +202,29 @@ def hp_shrink_of_unit_field(w_cond):
     """HP-residual std of an (already unit-std) injected correlated field."""
     hp, _ = hp_residual(w_cond)
     return float(hp[3:-3, 3:-3].std())
+
+
+def hp_pair_var_profile(f1, f2, mask, *, edges=NOISE_BIN_EDGES):
+    """Binned variance of the HP-filtered TEMPORAL difference of two
+    co-gridded frames — static scene texture cancels exactly, the HP filter
+    removes smooth temporal change (BRDF, illumination, phenology), so the
+    estimate approaches the sensor-noise floor. Returns var [3, nbins]
+    (per-frame units: the /2 for the two-frame difference is applied)."""
+    edges = np.asarray(edges, np.float64)
+    nb = len(edges) - 1
+    out = np.full((BANDS, nb), np.nan)
+    mask = np.asarray(mask, bool).copy()
+    mask[:3, :] = mask[-3:, :] = mask[:, :3] = mask[:, -3:] = False
+    if mask.sum() < 500:
+        return out
+    for c in range(BANDS):
+        hp1, m5 = hp_residual(np.asarray(f1[c], np.float64))
+        hp2, _ = hp_residual(np.asarray(f2[c], np.float64))
+        d = (hp1 - hp2)[mask] / np.sqrt(2.0)
+        idx = np.digitize(m5[mask], edges) - 1
+        for b in range(nb):
+            v = d[idx == b]
+            if len(v) >= 300:
+                mad = np.median(np.abs(v - np.median(v)))
+                out[c, b] = (1.4826 * mad) ** 2
+    return out
