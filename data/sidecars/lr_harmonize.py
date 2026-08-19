@@ -76,26 +76,44 @@ def calibrate_noise_sigma(crops: list, *, flat_frac: float = 0.5,
     """
     per_band: list[list[float]] = [[] for _ in range(BANDS)]
     for f1, f2, valid in crops:
-        f1 = np.asarray(f1, np.float64)
-        f2 = np.asarray(f2, np.float64)
-        valid = np.asarray(valid, bool)
+        est = noise_sigma_from_pair(f1, f2, valid, flat_frac=flat_frac)
         for c in range(BANDS):
-            gy, gx = np.gradient(f1[c])
-            grad = np.hypot(gy, gx)
-            thresh = np.quantile(grad[valid], flat_frac)
-            sel = valid & (grad <= thresh)
-            if sel.sum() < 100:
-                continue
-            d = (f1[c][sel] - f2[c][sel]) / np.sqrt(2.0)
-            # two-pass: MAD scale, then trim genuine content change (>4σ0)
-            # and take the std of what survives
-            mad = np.median(np.abs(d - np.median(d)))
-            sigma0 = 1.4826 * float(mad)
-            if sigma0 <= 0:
-                continue
-            core = d[np.abs(d - np.median(d)) < 4.0 * sigma0]
-            if len(core) < 100:
-                continue
-            per_band[c].append(float(core.std()))
+            if est[c] is not None:
+                per_band[c].append(est[c])
+    return aggregate_noise_sigma(per_band, agg_percentile=agg_percentile)
+
+
+def noise_sigma_from_pair(f1, f2, valid, *, flat_frac: float = 0.5):
+    """Per-band σ estimates for ONE frame pair (None where unusable).
+
+    Streaming building block for the corpus-scale fit: callers keep only the
+    3 floats per pair, never the frames."""
+    f1 = np.asarray(f1, np.float64)
+    f2 = np.asarray(f2, np.float64)
+    valid = np.asarray(valid, bool)
+    out: list[float | None] = []
+    for c in range(BANDS):
+        gy, gx = np.gradient(f1[c])
+        grad = np.hypot(gy, gx)
+        thresh = np.quantile(grad[valid], flat_frac)
+        sel = valid & (grad <= thresh)
+        if sel.sum() < 100:
+            out.append(None)
+            continue
+        d = (f1[c][sel] - f2[c][sel]) / np.sqrt(2.0)
+        # two-pass: MAD scale, then trim genuine content change (>4σ0)
+        # and take the std of what survives
+        mad = np.median(np.abs(d - np.median(d)))
+        sigma0 = 1.4826 * float(mad)
+        if sigma0 <= 0:
+            out.append(None)
+            continue
+        core = d[np.abs(d - np.median(d)) < 4.0 * sigma0]
+        out.append(float(core.std()) if len(core) >= 100 else None)
+    return out
+
+
+def aggregate_noise_sigma(per_band: list[list[float]],
+                          agg_percentile: float = 25.0) -> list[float]:
     return [float(np.percentile(v, agg_percentile)) if v else 0.0
             for v in per_band]

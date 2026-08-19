@@ -28,8 +28,8 @@ from PIL import Image
 
 from data.sidecars import contract, lr_fidelity, lr_harmonize, lr_synth, lr_synth_build
 
-MAX_SYNTH_PX_PER_CROP = 16384      # all of 128²
-MAX_TARGET_PX_PER_FRAME = 16384
+MAX_SYNTH_PX_PER_CROP = 8192       # of 128² = 16384
+MAX_TARGET_PX_PER_FRAME = 6000
 
 
 def main(argv=None):
@@ -78,7 +78,8 @@ def main(argv=None):
 
     synth_px: dict[str, list] = {}
     target_px: dict[str, list] = {}
-    noise_pairs = []
+    noise_ests = [[], [], []]
+    n_noise_pairs = 0
     counts: dict[str, dict] = {}
 
     for sid, g in joined.groupby("source_id"):
@@ -100,7 +101,7 @@ def main(argv=None):
             hr = np.asarray(Image.open(png).convert("RGB"))
             lr, _ = lr_synth.degrade_full(hr, row._asdict(), params)
             for c in range(3):
-                s_bands[c].append(lr[c].ravel()[:MAX_SYNTH_PX_PER_CROP])
+                s_bands[c].append(lr[c].ravel()[::16384 // MAX_SYNTH_PX_PER_CROP])
             used_s += 1
             for fi in range(frames.shape[0]):
                 v = fvalid[fi]
@@ -115,7 +116,12 @@ def main(argv=None):
             for fi in range(frames.shape[0] - 1):
                 v = fvalid[fi] & fvalid[fi + 1]
                 if v.sum() >= 5000:
-                    noise_pairs.append((frames[fi], frames[fi + 1], v))
+                    est = lr_harmonize.noise_sigma_from_pair(
+                        frames[fi], frames[fi + 1], v)
+                    for c in range(3):
+                        if est[c] is not None:
+                            noise_ests[c].append(est[c])
+                    n_noise_pairs += 1
         if s_bands[0]:
             synth_px[sid] = [np.concatenate(b) for b in s_bands]
         if t_bands[0]:
@@ -141,7 +147,7 @@ def main(argv=None):
             hr = np.asarray(Image.open(png).convert("RGB"))
             lr, _ = lr_synth.degrade_full(hr, row._asdict(), params)
             for c in range(3):
-                s_bands[c].append(lr[c].ravel()[:MAX_SYNTH_PX_PER_CROP])
+                s_bands[c].append(lr[c].ravel()[::16384 // MAX_SYNTH_PX_PER_CROP])
             used += 1
         if s_bands[0]:
             synth_px[sid] = [np.concatenate(b) for b in s_bands]
@@ -155,10 +161,10 @@ def main(argv=None):
     fit = lr_harmonize.fit_quantile_maps(
         synth_px, target_px, n_quantiles=args.n_quantiles,
         n0_pixels=args.n0_pixels)
-    sigma = lr_harmonize.calibrate_noise_sigma(noise_pairs)
+    sigma = lr_harmonize.aggregate_noise_sigma(noise_ests)
 
     fit["noise_sigma_refl"] = sigma
-    fit["n_noise_pairs"] = len(noise_pairs)
+    fit["n_noise_pairs"] = n_noise_pairs
     fit["fit_inputs"] = {
         "s2stack_index": str(args.s2stack_root / "index.parquet"),
         "crops_per_provider": args.crops_per_provider,
