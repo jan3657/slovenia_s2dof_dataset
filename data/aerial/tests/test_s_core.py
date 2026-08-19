@@ -255,3 +255,32 @@ def test_water_polygon_and_coastline_compose():
     arr = rasterize_crop(Row(), [lake, coast])
     assert (arr[4][rows_for(100, 200), 100:200] == 255).all()
     assert (arr[4][:, 820:] == 255).all()
+
+
+def test_relation_water_outer_ring_fills():
+    el = element({"natural": "water", "s_core_ring": "outer"},
+                 [(200, 200), (600, 200), (600, 600), (200, 600)], close=True)
+    arr = rasterize_crop(Row(), [el])
+    assert (arr[4][rows_for(250, 550), 250:550] == 255).all()
+
+
+def test_relation_water_inner_ring_carves_island():
+    outer = element({"natural": "water", "s_core_ring": "outer"},
+                    [(200, 200), (600, 200), (600, 600), (200, 600)],
+                    close=True)
+    inner = element({"s_core_ring": "inner"},
+                    [(350, 350), (450, 350), (450, 450), (350, 450)],
+                    close=True)
+    arr = rasterize_crop(Row(), [outer, inner])
+    assert (arr[4][rows_for(360, 440), 360:440] == 0).all()   # the island
+    assert arr[4][rows_for(210, 211), 400][0] == 255          # still water
+    # the island is land, so distance grows away from the water's edge
+    assert arr[5][rows_for(399, 401), 400][0] > 0
+
+
+def test_inner_ring_alone_is_nothing():
+    inner = element({"s_core_ring": "inner"},
+                    [(350, 350), (450, 350), (450, 450), (350, 450)],
+                    close=True)
+    arr = rasterize_crop(Row(), [inner])
+    assert arr[:5].sum() == 0

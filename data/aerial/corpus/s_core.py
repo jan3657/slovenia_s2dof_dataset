@@ -169,9 +169,16 @@ def rasterize_crop(row, elements) -> np.ndarray:
                        0.0, -1.0, float(row.bbox_north))
     shapes: list[list] = [[] for _ in range(5)]
     coastlines = []
+    holes = []
     for way in to_geometries(elements, row.crs):
-        if (way["tags"] or {}).get("natural") == "coastline":
+        tags = way["tags"] or {}
+        if tags.get("natural") == "coastline":
             coastlines.append(_as_line(way["geom"]))
+            continue
+        # inner rings of relation-assembled water: islands carved back out
+        if tags.get("s_core_ring") == "inner":
+            if way["geom"].geom_type in ("Polygon", "MultiPolygon"):
+                holes.append(way["geom"])
             continue
         hit = _classify(way)
         if hit is None:
@@ -192,6 +199,10 @@ def rasterize_crop(row, elements) -> np.ndarray:
             arr[channel] = rasterize(
                 [(g, 255) for g in geoms], out_shape=(GRID, GRID),
                 transform=transform, fill=0, dtype="uint8")
+    if holes:
+        island = rasterize([(g, 1) for g in holes], out_shape=(GRID, GRID),
+                           transform=transform, fill=0, dtype="uint8")
+        arr[4][island > 0] = 0
 
     structure = arr[:5].max(axis=0) > 0
     if structure.any():
@@ -213,7 +224,10 @@ def build_config() -> dict:
             "hidden": ["tunnel=yes", "tunnel=building_passage",
                        "tunnel=culvert", "covered=yes"],
             "coastline": "sea filled on the right of natural=coastline "
-                         "ways (OSM convention), window split into faces"}
+                         "ways (OSM convention), window split into faces",
+            "relation_water": "relation-assembled water rings from the "
+                              "store: s_core_ring=outer fills, inner "
+                              "carves islands"}
 
 
 def write_npz(path, arr: np.ndarray) -> str:
