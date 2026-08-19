@@ -1,26 +1,26 @@
 {
-  "store": "/ceph/hpc/data/s26t09-02-users/corpus/osm_store",
+  "store": "/ceph/hpc/data/s26t09-02-users/corpus/osm_store_v2",
   "n_crops": 64626,
-  "n_present_cells": 71233,
-  "n_planned_cells": 152745,
+  "n_present_cells": 125019,
+  "n_planned_cells": 125601,
   "per_source": {
     "ch_swisstopo": {
       "n_crops": 4099,
       "cells_per_crop": 2.46,
-      "planned_frac": 0.9952,
-      "present_frac": 0.9936,
-      "crops_all_cells_present": 4043,
-      "crops_zero_cells_present": 27,
-      "crops_with_unplanned_cells": 43
+      "planned_frac": 1.0,
+      "present_frac": 0.998,
+      "crops_all_cells_present": 4082,
+      "crops_zero_cells_present": 3,
+      "crops_with_unplanned_cells": 0
     },
     "de_niedersachsen": {
       "n_crops": 3078,
       "cells_per_crop": 2.64,
-      "planned_frac": 0.908,
-      "present_frac": 0.9078,
-      "crops_all_cells_present": 2558,
-      "crops_zero_cells_present": 498,
-      "crops_with_unplanned_cells": 518
+      "planned_frac": 1.0,
+      "present_frac": 0.9998,
+      "crops_all_cells_present": 3076,
+      "crops_zero_cells_present": 0,
+      "crops_with_unplanned_cells": 0
     },
     "es_pnoa": {
       "n_crops": 12115,
@@ -34,20 +34,20 @@
     "it_fvg": {
       "n_crops": 2322,
       "cells_per_crop": 2.42,
-      "planned_frac": 0.9988,
-      "present_frac": 0.9988,
-      "crops_all_cells_present": 2316,
-      "crops_zero_cells_present": 3,
-      "crops_with_unplanned_cells": 6
+      "planned_frac": 1.0,
+      "present_frac": 1.0,
+      "crops_all_cells_present": 2322,
+      "crops_zero_cells_present": 0,
+      "crops_with_unplanned_cells": 0
     },
     "nl_pdok": {
       "n_crops": 3864,
       "cells_per_crop": 2.57,
-      "planned_frac": 0.9777,
-      "present_frac": 0.9764,
-      "crops_all_cells_present": 3671,
-      "crops_zero_cells_present": 117,
-      "crops_with_unplanned_cells": 185
+      "planned_frac": 1.0,
+      "present_frac": 0.9983,
+      "crops_all_cells_present": 3853,
+      "crops_zero_cells_present": 4,
+      "crops_with_unplanned_cells": 0
     },
     "nz_linz": {
       "n_crops": 1127,
@@ -61,20 +61,20 @@
     "si_dof": {
       "n_crops": 2186,
       "cells_per_crop": 2.45,
-      "planned_frac": 0.9922,
-      "present_frac": 0.9925,
-      "crops_all_cells_present": 2155,
-      "crops_zero_cells_present": 20,
-      "crops_with_unplanned_cells": 32
+      "planned_frac": 1.0,
+      "present_frac": 1.0,
+      "crops_all_cells_present": 2186,
+      "crops_zero_cells_present": 0,
+      "crops_with_unplanned_cells": 0
     },
     "us_naip": {
       "n_crops": 35835,
       "cells_per_crop": 2.37,
-      "planned_frac": 0.9958,
-      "present_frac": 0.1278,
-      "crops_all_cells_present": 3867,
-      "crops_zero_cells_present": 30182,
-      "crops_with_unplanned_cells": 260
+      "planned_frac": 1.0,
+      "present_frac": 0.9953,
+      "crops_all_cells_present": 35585,
+      "crops_zero_cells_present": 109,
+      "crops_with_unplanned_cells": 0
     }
   }
 }
