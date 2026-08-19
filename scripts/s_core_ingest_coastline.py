@@ -54,11 +54,15 @@ def main() -> int:
         started = time.time()
         buckets = defaultdict(list)
         kept = 0
+        # TagFilter runs in C++: only coastline ways ever reach Python. The
+        # KeyFilter("natural") variant handed over every forest and scrub way
+        # on the continent and turned the US pass into a >27 h projection.
         processor = (osmium.FileProcessor(str(pbf),
                                           osmium.osm.NODE | osmium.osm.WAY)
                      .with_locations()
                      .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-                     .with_filter(osmium.filter.KeyFilter("natural")))
+                     .with_filter(osmium.filter.TagFilter(("natural",
+                                                           "coastline"))))
         for way in processor:
             tags = dict(way.tags)
             if tags.get("natural") != "coastline":
