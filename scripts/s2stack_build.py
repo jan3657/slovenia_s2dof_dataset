@@ -146,6 +146,63 @@ def _masked_frame_meta(slot_type: str) -> dict:
             "boa_add_offset": 0, "cloud_frac": None, "coverage_frac": None}
 
 
+class _FrameAssetError(RuntimeError):
+    """A chosen frame's band assets are unreadable; carries the candidate
+    key so the caller can exclude it and reselect."""
+
+    def __init__(self, key):
+        super().__init__(f"unreadable assets for candidate {key}")
+        self.key = key
+
+
+def _read_frames(slots, t10, t20, epsg: int, ref_date, scl_cache: dict
+                 ) -> tuple[dict, list]:
+    """Fill the payload arrays for the selected slots."""
+    arrays = _empty_arrays(t10, t20, epsg)
+    frames_meta = []
+    for i, slot in enumerate(slots):
+        arrays["slot_type"][i] = slot.slot_type
+        if not slot.frame_valid:
+            frames_meta.append(_masked_frame_meta(slot.slot_type))
+            continue
+        c = slot.candidate
+        try:
+            for b, band in enumerate(BANDS_10M):
+                arrays["b10"][i, b] = fetch.mosaic_window(
+                    c["items"], band, t10, GRID10_PX, GRID10_PX)
+            for b, band in enumerate(BANDS_20M):
+                arrays["b20"][i, b] = fetch.mosaic_window(
+                    c["items"], band, t20, GRID20_PX, GRID20_PX)
+        except Exception as error:           # noqa: BLE001 — already retried
+            raise _FrameAssetError(c["key"]) from error
+        arrays["scl"][i] = scl_cache[c["key"]]
+        arrays["coverage_10m"][i] = (arrays["b10"][i].max(axis=0) > 0
+                                     ).astype(np.uint8)
+        offset = boa_offset(c["baseline"])
+        date = c["date"]
+        arrays["frame_valid"][i] = True
+        arrays["days_from_reference"][i] = (date - ref_date).days
+        arrays["doy"][i] = date.timetuple().tm_yday
+        arrays["orbit"][i] = c["orbit"]
+        arrays["boa_add_offset"][i] = offset
+        arrays["cloud_frac"][i] = slot.cloud_frac
+        arrays["coverage_frac"][i] = slot.coverage
+        arrays["scene_id"][i] = c["items"][0].id
+        arrays["acq_datetime"][i] = c["datetime"]
+        arrays["tile_id"][i] = c["tile_ids"][0]
+        arrays["processing_baseline"][i] = c["baseline"]
+        frames_meta.append({
+            "slot_type": slot.slot_type, "frame_valid": True,
+            "scene_ids": [it.id for it in c["items"]],
+            "datetime": c["datetime"], "orbit": c["orbit"],
+            "tile_ids": c["tile_ids"], "doy": int(arrays["doy"][i]),
+            "days_from_reference": int(arrays["days_from_reference"][i]),
+            "processing_baseline": c["baseline"], "boa_add_offset": offset,
+            "cloud_frac": round(float(slot.cloud_frac), 4),
+            "coverage_frac": round(float(slot.coverage), 4)})
+    return arrays, frames_meta
+
+
 def build_crop(crop: dict) -> dict:
     """Worker entry point, one crop per process."""
     fetch.apply_gdal_env()
@@ -208,54 +265,36 @@ def build_crop(crop: dict) -> dict:
 
     t10, t20 = s2_window(crop["bbox"], crop["crs"], f"EPSG:{epsg}")
     scl_cache: dict = {}
+    probe_failed: set = set()
 
     def probe(candidate: dict) -> tuple[float, float]:
-        scl = fetch.mosaic_window(candidate["items"], "SCL", t20,
-                                  GRID20_PX, GRID20_PX, np.uint8)
+        try:
+            scl = fetch.mosaic_window(candidate["items"], "SCL", t20,
+                                      GRID20_PX, GRID20_PX, np.uint8)
+        except Exception:                    # noqa: BLE001 — already retried
+            probe_failed.add(candidate["key"])
+            return 1.0, 0.0                  # unreadable ⇒ inadmissible
         scl_cache[candidate["key"]] = scl
         return cloud_stats(scl)
 
-    slots = select_frames(candidates, ref_date, probe)
-
-    arrays = _empty_arrays(t10, t20, epsg)
-    frames_meta = []
-    for i, slot in enumerate(slots):
-        arrays["slot_type"][i] = slot.slot_type
-        if not slot.frame_valid:
-            frames_meta.append(_masked_frame_meta(slot.slot_type))
-            continue
-        c = slot.candidate
-        for b, band in enumerate(BANDS_10M):
-            arrays["b10"][i, b] = fetch.mosaic_window(
-                c["items"], band, t10, GRID10_PX, GRID10_PX)
-        for b, band in enumerate(BANDS_20M):
-            arrays["b20"][i, b] = fetch.mosaic_window(
-                c["items"], band, t20, GRID20_PX, GRID20_PX)
-        arrays["scl"][i] = scl_cache[c["key"]]
-        arrays["coverage_10m"][i] = (arrays["b10"][i].max(axis=0) > 0
-                                     ).astype(np.uint8)
-        offset = boa_offset(c["baseline"])
-        date = c["date"]
-        arrays["frame_valid"][i] = True
-        arrays["days_from_reference"][i] = (date - ref_date).days
-        arrays["doy"][i] = date.timetuple().tm_yday
-        arrays["orbit"][i] = c["orbit"]
-        arrays["boa_add_offset"][i] = offset
-        arrays["cloud_frac"][i] = slot.cloud_frac
-        arrays["coverage_frac"][i] = slot.coverage
-        arrays["scene_id"][i] = c["items"][0].id
-        arrays["acq_datetime"][i] = c["datetime"]
-        arrays["tile_id"][i] = c["tile_ids"][0]
-        arrays["processing_baseline"][i] = c["baseline"]
-        frames_meta.append({
-            "slot_type": slot.slot_type, "frame_valid": True,
-            "scene_ids": [it.id for it in c["items"]],
-            "datetime": c["datetime"], "orbit": c["orbit"],
-            "tile_ids": c["tile_ids"], "doy": int(arrays["doy"][i]),
-            "days_from_reference": int(arrays["days_from_reference"][i]),
-            "processing_baseline": c["baseline"], "boa_add_offset": offset,
-            "cloud_frac": round(float(slot.cloud_frac), 4),
-            "coverage_frac": round(float(slot.coverage), 4)})
+    # A candidate whose SCL read but whose band COGs 404 (PC occasionally
+    # holds items with missing assets) is excluded and selection reruns —
+    # a dead scene must cost a slot pick, not the whole crop.
+    excluded: set = set()
+    for _ in range(4):
+        usable = [c for c in candidates if c["key"] not in excluded]
+        slots = select_frames(usable, ref_date, probe)
+        try:
+            arrays, frames_meta = _read_frames(slots, t10, t20, epsg,
+                                               ref_date, scl_cache)
+            break
+        except _FrameAssetError as err:
+            excluded.add(err.key)
+    else:
+        raise RuntimeError(f"asset reads kept failing for {crop_id} after "
+                           f"excluding {sorted(excluded)}")
+    manifest["n_probe_failed"] = len(probe_failed)
+    manifest["n_excluded_dead_assets"] = len(excluded)
 
     burst = np.array([s.slot_type == "near" for s in slots])
     arrays["change_conf_cond"] = change_conf(
