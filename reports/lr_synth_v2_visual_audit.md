@@ -132,6 +132,15 @@ gritty speckle is visually gone; water is smooth like real S2.
 **Verified intact:** census 64,626/64,626 usable, determinism 50/50 on a
 different node class, geometry unchanged.
 
+**Final fidelity (masked both-sides harness, 401 crops vs 2,231 clean
+burst frames):** W1 0.0036/0.0037/0.0047 R/G/B; means match within 1%;
+the §4 excess-HF-above-0.4 measurement is at parity (1.10/0.74/1.10×,
+was 19.4/10.1/12.8× in v2.0 — the white-noise floor dominated that band).
+Residual: synth std ~10-30% above real (spatial sharpness/tails,
+finding 5). Note the harness itself was fixed alongside: it now excludes
+cloud/snow/water on BOTH comparison sides — the v2.0 W1 ≈ 0.003 was a
+contaminated-vs-contaminated coincidence.
+
 **Remaining (documented, v3 candidates):** per-crop exposure variance
 within a provider (dark NZ / grey NAIP desert crops stay dark); mild hue
 coupling in shadows; bright small-roof peaks still exceed real S2 (the
