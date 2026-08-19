@@ -25,7 +25,8 @@ import numpy as np
 
 from data.aerial.corpus import osm_local
 from data.aerial.corpus.s_core import (
-    CHANNELS, build_config, channel_stats, query_bbox, rasterize_crop,
+    CHANNELS, RAIL_HALF, build_config, channel_stats, query_bbox,
+    rasterize_crop,
 )
 from data.sidecars.contract import EXPORT_ROOT, load_crops
 
@@ -79,7 +80,20 @@ def pick_crops(crops, store: Path) -> list[tuple[str, str]]:
             elements = osm_local.load_elements(query_bbox(row), store=store)
         except Exception:
             continue
-        if any(e["tags"].get("railway") for e in elements):
+        rails = [e for e in elements
+                 if e["tags"].get("railway") in RAIL_HALF
+                 and e["tags"].get("tunnel") is None]
+        if not rails:
+            continue
+        # the store prefilters by way-extent bbox, so a distant mainline can
+        # ride along — only a geometric hit makes this crop a rail example
+        from shapely.geometry import box as _box
+
+        from data.aerial.corpus.osm_vectors import to_geometries
+        crop_poly = _box(row.bbox_west, row.bbox_south,
+                         row.bbox_east, row.bbox_north)
+        if any(g["geom"].intersects(crop_poly)
+               for g in to_geometries(rails, row.crs)):
             add(row.crop_id, "railway present (probed)")
             break
 

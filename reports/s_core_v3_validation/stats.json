@@ -1,0 +1,211 @@
+[
+  {
+    "crop_id": "swissimage_dop10__epsg2056__2618_1219",
+    "why": "ch_swisstopo: densest built-up (0.94)",
+    "source_id": "ch_swisstopo",
+    "n_elements": 2587,
+    "frac_buildings": 0.21729,
+    "frac_roads_major": 0.060597,
+    "frac_roads_minor": 0.180495,
+    "frac_railways": 0.242059,
+    "frac_water": 0.0
+  },
+  {
+    "crop_id": "swissimage_dop10__epsg2056__2555_1197",
+    "why": "ch_swisstopo: median built-up (0.07)",
+    "source_id": "ch_swisstopo",
+    "n_elements": 351,
+    "frac_buildings": 0.019297,
+    "frac_roads_major": 0.007089,
+    "frac_roads_minor": 0.054077,
+    "frac_railways": 0.0,
+    "frac_water": 0.001404
+  },
+  {
+    "crop_id": "dop20__epsg25832__606_5674",
+    "why": "de_niedersachsen: densest built-up (0.90)",
+    "source_id": "de_niedersachsen",
+    "n_elements": 640,
+    "frac_buildings": 0.585292,
+    "frac_roads_major": 0.0,
+    "frac_roads_minor": 0.091792,
+    "frac_railways": 0.057333,
+    "frac_water": 0.007932
+  },
+  {
+    "crop_id": "dop20__epsg25832__512_5674",
+    "why": "de_niedersachsen: median built-up (0.03)",
+    "source_id": "de_niedersachsen",
+    "n_elements": 233,
+    "frac_buildings": 0.011539,
+    "frac_roads_major": 0.0,
+    "frac_roads_minor": 0.038623,
+    "frac_railways": 0.0,
+    "frac_water": 0.000707
+  },
+  {
+    "crop_id": "pnoa_ma__epsg25830__427_4357",
+    "why": "es_pnoa: densest built-up (0.98)",
+    "source_id": "es_pnoa",
+    "n_elements": 2267,
+    "frac_buildings": 0.428807,
+    "frac_roads_major": 0.004229,
+    "frac_roads_minor": 0.227086,
+    "frac_railways": 0.0,
+    "frac_water": 0.000178
+  },
+  {
+    "crop_id": "pnoa_ma__epsg25830__882_4554",
+    "why": "es_pnoa: median built-up (0.08)",
+    "source_id": "es_pnoa",
+    "n_elements": 144,
+    "frac_buildings": 0.004949,
+    "frac_roads_major": 0.035912,
+    "frac_roads_minor": 0.043019,
+    "frac_railways": 0.0,
+    "frac_water": 0.00125
+  },
+  {
+    "crop_id": "trueorto_1720__epsg32633__395_4937",
+    "why": "it_fvg: densest built-up (0.89)",
+    "source_id": "it_fvg",
+    "n_elements": 1582,
+    "frac_buildings": 0.11673,
+    "frac_roads_major": 0.082286,
+    "frac_roads_minor": 0.253127,
+    "frac_railways": 0.000377,
+    "frac_water": 0.0
+  },
+  {
+    "crop_id": "trueorto_1720__epsg32633__346_4988",
+    "why": "it_fvg: median built-up (0.05)",
+    "source_id": "it_fvg",
+    "n_elements": 292,
+    "frac_buildings": 0.026155,
+    "frac_roads_major": 0.00266,
+    "frac_roads_minor": 0.05205,
+    "frac_railways": 0.0,
+    "frac_water": 0.004415
+  },
+  {
+    "crop_id": "ortho25__epsg28992__77_443",
+    "why": "nl_pdok: densest built-up (0.93)",
+    "source_id": "nl_pdok",
+    "n_elements": 5566,
+    "frac_buildings": 0.391951,
+    "frac_roads_major": 0.032717,
+    "frac_roads_minor": 0.226539,
+    "frac_railways": 0.033894,
+    "frac_water": 0.000122
+  },
+  {
+    "crop_id": "ortho25__epsg28992__244_461",
+    "why": "nl_pdok: median built-up (0.28)",
+    "source_id": "nl_pdok",
+    "n_elements": 252,
+    "frac_buildings": 0.057676,
+    "frac_roads_major": 0.029269,
+    "frac_roads_minor": 0.067962,
+    "frac_railways": 0.0,
+    "frac_water": 0.008801
+  },
+  {
+    "crop_id": "nz_imagery__epsg2193__1710_5775",
+    "why": "nz_linz: densest built-up (0.65)",
+    "source_id": "nz_linz",
+    "n_elements": 2277,
+    "frac_buildings": 0.225668,
+    "frac_roads_major": 0.037725,
+    "frac_roads_minor": 0.11872,
+    "frac_railways": 0.006352,
+    "frac_water": 0.002111
+  },
+  {
+    "crop_id": "nz_imagery__epsg2193__1609_5176",
+    "why": "nz_linz: median built-up (0.00)",
+    "source_id": "nz_linz",
+    "n_elements": 20,
+    "frac_buildings": 0.0,
+    "frac_roads_major": 0.026235,
+    "frac_roads_minor": 0.0,
+    "frac_railways": 0.001185,
+    "frac_water": 0.0
+  },
+  {
+    "crop_id": "dof050__epsg3794__453_100",
+    "why": "si_dof: densest built-up (0.92)",
+    "source_id": "si_dof",
+    "n_elements": 1889,
+    "frac_buildings": 0.29075,
+    "frac_roads_major": 0.046001,
+    "frac_roads_minor": 0.209285,
+    "frac_railways": 0.003752,
+    "frac_water": 0.0
+  },
+  {
+    "crop_id": "dof050__epsg3794__523_127",
+    "why": "si_dof: median built-up (0.04)",
+    "source_id": "si_dof",
+    "n_elements": 229,
+    "frac_buildings": 0.019071,
+    "frac_roads_major": 0.020859,
+    "frac_roads_minor": 0.034687,
+    "frac_railways": 0.0,
+    "frac_water": 0.002794
+  },
+  {
+    "crop_id": "naip_pc__epsg26910__538_4084",
+    "why": "us_naip: densest built-up (0.99)",
+    "source_id": "us_naip",
+    "n_elements": 2698,
+    "frac_buildings": 0.516571,
+    "frac_roads_major": 0.084237,
+    "frac_roads_minor": 0.18399,
+    "frac_railways": 0.011191,
+    "frac_water": 0.0
+  },
+  {
+    "crop_id": "naip_pc__epsg26918__433_4295",
+    "why": "us_naip: median built-up (0.17)",
+    "source_id": "us_naip",
+    "n_elements": 224,
+    "frac_buildings": 0.019702,
+    "frac_roads_major": 0.0,
+    "frac_roads_minor": 0.090201,
+    "frac_railways": 0.0,
+    "frac_water": 0.0015
+  },
+  {
+    "crop_id": "dop20__epsg25832__424_5756",
+    "why": "most water (1.00)",
+    "source_id": "de_niedersachsen",
+    "n_elements": 12,
+    "frac_buildings": 0.0,
+    "frac_roads_major": 0.0,
+    "frac_roads_minor": 0.0,
+    "frac_railways": 0.0,
+    "frac_water": 1.0
+  },
+  {
+    "crop_id": "dop20__epsg25832__592_5653",
+    "why": "railway present (probed)",
+    "source_id": "de_niedersachsen",
+    "n_elements": 1373,
+    "frac_buildings": 0.095111,
+    "frac_roads_major": 0.025583,
+    "frac_roads_minor": 0.092282,
+    "frac_railways": 0.000774,
+    "frac_water": 0.002909
+  },
+  {
+    "crop_id": "naip_pc__epsg26910__480_4236",
+    "why": "no present store cells (expected empty)",
+    "source_id": "us_naip",
+    "n_elements": 0,
+    "frac_buildings": 0.0,
+    "frac_roads_major": 0.0,
+    "frac_roads_minor": 0.0,
+    "frac_railways": 0.0,
+    "frac_water": 0.0
+  }
+]
