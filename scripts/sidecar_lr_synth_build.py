@@ -67,9 +67,18 @@ def main(argv=None):
         if args.preliminary:
             params = lr_synth.make_params(harmonisation_mode="none",
                                           noise_mode="none")
+        elif harmonisation is not None and "noise" in harmonisation:
+            # v2.1 fit JSON carries the noise model (correlated
+            # signal-dependent); the map payload is the fit minus that block
+            noise = harmonisation["noise"]
+            params = lr_synth.make_params(
+                harmonisation=harmonisation,
+                noise_mode=noise["mode"],
+                noise_var_a=noise["var_a"], noise_var_b=noise["var_b"])
         else:
             params = lr_synth.make_params(
                 harmonisation=harmonisation,
+                noise_mode="calibrated_gaussian",
                 noise_sigma=args.noise_sigma)
         args.out.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(params, indent=1))

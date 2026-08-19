@@ -1,17 +1,22 @@
 #!/usr/bin/env python
-"""Fit lr_synth_v2 harmonisation maps + noise σ from s2stack_v1 (spec §4.5-4.6).
+"""Fit lr_synth_v2.1 harmonisation maps + noise model from s2stack_v1 (§4.5-4.6).
 
-TRAIN-split crops only; real S2 burst frames ("near" slots), valid pixels
-only, BOA offset applied — brought to the conditioning grid with the shared
-operator. Synthetic side is the stage-1..4 chain output on the same crops.
+TRAIN-split crops only. v2.1 (audit fixes):
+- Target pixels are SCL/cloudprob-masked: cloud, shadow, cirrus, snow,
+  saturated and water pixels never enter the fit (fix 1).
+- The synthetic side is masked by the same crop's majority land mask
+  (water/snow excluded on both sides).
+- Noise is calibrated from SPATIAL flat-region HP residuals of real frames
+  (signal-dependent var = a' + b'·signal), converted by the measured HP
+  shrink of the correlated injection field (fix 2) — the temporal-difference
+  calibration measured surface change, not sensor noise, and is gone.
 
   python scripts/lr_synth_fit_harmonisation.py \
-      --crops-per-provider 300 --out reports/lr_synth_v2_harmonisation.json
+      --crops-per-provider 300 --out reports/lr_synth_v2.1_harmonisation.json
 
-Then freeze into the build params:
-  python scripts/sidecar_lr_synth_build.py params \
-      --harmonisation reports/lr_synth_v2_harmonisation.json \
-      --noise-sigma <r g b from the fit output>
+Then: python scripts/sidecar_lr_synth_build.py params \
+      --harmonisation reports/lr_synth_v2.1_harmonisation.json --force
+(noise var_a/var_b are read from the fit JSON automatically).
 """
 from __future__ import annotations
 
@@ -26,10 +31,12 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from data.sidecars import contract, lr_fidelity, lr_harmonize, lr_synth, lr_synth_build
+from data.sidecars import (cond_grid, contract, lr_fidelity, lr_harmonize,
+                           lr_synth, lr_synth_build)
 
-MAX_SYNTH_PX_PER_CROP = 8192       # of 128² = 16384
+SYNTH_STRIDE = 2                   # every 2nd cond pixel of the land mask
 MAX_TARGET_PX_PER_FRAME = 6000
+SHRINK_EVERY = 10                  # measure the HP shrink on every 10th crop
 
 
 def main(argv=None):
@@ -40,32 +47,17 @@ def main(argv=None):
     ap.add_argument("--s2stack-root", type=Path,
                     default=contract.SIDECAR_ROOT / "s2stack_v1")
     ap.add_argument("--crops-per-provider", type=int, default=300)
-    ap.add_argument("--seed", type=int, default=20260818)
+    ap.add_argument("--seed", type=int, default=20260819)
     ap.add_argument("--n-quantiles", type=int, default=1001)
     ap.add_argument("--n0-pixels", type=float, default=5e6)
+    ap.add_argument("--cloudprob-max", type=int, default=30)
     ap.add_argument("--out", type=Path,
-                    default=Path("reports/lr_synth_v2_harmonisation.json"))
+                    default=Path("reports/lr_synth_v2.1_harmonisation.json"))
     args = ap.parse_args(argv)
 
-    ipath = args.s2stack_root / "index.parquet"
-    if ipath.exists():
-        s2 = pd.read_parquet(ipath)
-    else:
-        # pre-census fallback (per ds-s2stack agent): results/{crop_id}.json
-        # carries {"status": ok|degraded|rejected} before the index exists
-        rows = []
-        for p in (args.s2stack_root / "results").glob("*.json"):
-            try:
-                rows.append({"crop_id": p.stem,
-                             "status": json.loads(p.read_text())["status"]})
-            except Exception:
-                continue
-        s2 = pd.DataFrame(rows)
-        print(f"(no index.parquet yet: assembled {len(s2)} statuses from "
-              f"results/)", flush=True)
+    s2 = pd.read_parquet(args.s2stack_root / "index.parquet")
     s2 = s2[s2.status.isin(["ok", "degraded"])]
-    meta = pd.read_parquet(args.metadata,
-                           columns=lr_synth_build.META_COLUMNS)
+    meta = pd.read_parquet(args.metadata, columns=lr_synth_build.META_COLUMNS)
     train = meta[meta.split == "train"]
     joined = train.merge(s2[["crop_id"]], on="crop_id")
     print(f"train crops with usable stacks: {len(joined)} / {len(train)}",
@@ -78,9 +70,10 @@ def main(argv=None):
 
     synth_px: dict[str, list] = {}
     target_px: dict[str, list] = {}
-    noise_ests = [[], [], []]
-    n_noise_pairs = 0
+    noise_profiles = []
+    shrinks = []
     counts: dict[str, dict] = {}
+    masked_frac = []
 
     for sid, g in joined.groupby("source_id"):
         k = min(args.crops_per_provider, len(g))
@@ -88,7 +81,7 @@ def main(argv=None):
         s_bands = [[], [], []]
         t_bands = [[], [], []]
         used_s = used_t = 0
-        for row in pick.itertuples(index=False):
+        for ci, row in enumerate(pick.itertuples(index=False)):
             npz_path = args.s2stack_root / "npz" / f"{row.crop_id}.npz"
             png = lr_synth_build.crop_png_path(args.export_root, row)
             if not npz_path.exists() or not png.exists():
@@ -96,15 +89,18 @@ def main(argv=None):
             bbox = (row.bbox_west, row.bbox_south, row.bbox_east, row.bbox_north)
             with np.load(npz_path, allow_pickle=False) as z:
                 frames, fvalid = lr_fidelity.s2_burst_to_cond(z, bbox, row.crs)
-            if not frames.shape[0]:
+                cleanm, land = lr_fidelity.burst_masks_cond(
+                    z, bbox, row.crs, cloudprob_max=args.cloudprob_max)
+            if not frames.shape[0] or land.sum() < 2000:
                 continue
             hr = np.asarray(Image.open(png).convert("RGB"))
             lr, _ = lr_synth.degrade_full(hr, row._asdict(), params)
             for c in range(3):
-                s_bands[c].append(lr[c].ravel()[::16384 // MAX_SYNTH_PX_PER_CROP])
+                s_bands[c].append(lr[c][land][::SYNTH_STRIDE])
             used_s += 1
             for fi in range(frames.shape[0]):
-                v = fvalid[fi]
+                v = fvalid[fi] & cleanm[fi]
+                masked_frac.append(1.0 - v.sum() / max(fvalid[fi].sum(), 1))
                 if v.sum() < 1000:
                     continue
                 for c in range(3):
@@ -112,27 +108,31 @@ def main(argv=None):
                     if len(px) > MAX_TARGET_PX_PER_FRAME:
                         px = px[:: len(px) // MAX_TARGET_PX_PER_FRAME + 1]
                     t_bands[c].append(px)
+                noise_profiles.append(
+                    lr_harmonize.hp_var_profile(frames[fi], v))
                 used_t += 1
-            for fi in range(frames.shape[0] - 1):
-                v = fvalid[fi] & fvalid[fi + 1]
-                if v.sum() >= 5000:
-                    est = lr_harmonize.noise_sigma_from_pair(
-                        frames[fi], frames[fi + 1], v)
-                    for c in range(3):
-                        if est[c] is not None:
-                            noise_ests[c].append(est[c])
-                    n_noise_pairs += 1
+            if ci % SHRINK_EVERY == 0:
+                epsg10, t10, shape10 = cond_grid.s2_utm_grid_for_bbox(
+                    bbox, row.crs)
+                eps = np.random.default_rng(1000 + ci).normal(
+                    0.0, 1.0, shape10).astype(np.float32)
+                t_cond = cond_grid.conditioning_transform(bbox[0], bbox[3])
+                w, _ = cond_grid.resample_bilinear(
+                    eps, t10, t_cond, src_crs=epsg10, dst_crs=row.crs,
+                    dst_shape=(128, 128))
+                sd = float(w.std())
+                if sd > 0:
+                    shrinks.append(
+                        lr_harmonize.hp_shrink_of_unit_field(w / sd))
         if s_bands[0]:
             synth_px[sid] = [np.concatenate(b) for b in s_bands]
         if t_bands[0]:
             target_px[sid] = [np.concatenate(b) for b in t_bands]
         counts[sid] = {"crops_sampled": int(k), "crops_used": used_s,
                        "frames_used": used_t}
-        print(f"{sid}: {used_s} crops, {used_t} burst frames", flush=True)
+        print(f"{sid}: {used_s} crops, {used_t} clean burst frames", flush=True)
 
-    # a provider with no usable stacks still needs a (fully pooled) map:
-    # collect its synthetic side from plain train crops so every source_id
-    # in the corpus appears in the fit
+    # providers with no usable stacks still get a (fully pooled) map
     for sid, g in train.groupby("source_id"):
         if sid in synth_px:
             continue
@@ -147,7 +147,7 @@ def main(argv=None):
             hr = np.asarray(Image.open(png).convert("RGB"))
             lr, _ = lr_synth.degrade_full(hr, row._asdict(), params)
             for c in range(3):
-                s_bands[c].append(lr[c].ravel()[::16384 // MAX_SYNTH_PX_PER_CROP])
+                s_bands[c].append(lr[c].ravel()[::SYNTH_STRIDE * 8])
             used += 1
         if s_bands[0]:
             synth_px[sid] = [np.concatenate(b) for b in s_bands]
@@ -155,27 +155,41 @@ def main(argv=None):
                        "frames_used": 0, "no_stacks": True}
         print(f"{sid}: {used} crops (synth only, no usable stacks)", flush=True)
 
-    if not synth_px:
-        sys.exit("no synth/target pairs collected")
+    if not synth_px or not target_px:
+        sys.exit("no synth/target pixels collected")
 
     fit = lr_harmonize.fit_quantile_maps(
         synth_px, target_px, n_quantiles=args.n_quantiles,
         n0_pixels=args.n0_pixels)
-    sigma = lr_harmonize.aggregate_noise_sigma(noise_ests)
 
-    fit["noise_sigma_refl"] = sigma
-    fit["n_noise_pairs"] = n_noise_pairs
+    a_hp, b_hp = lr_harmonize.fit_signal_dependent_noise(noise_profiles)
+    c = float(np.mean(shrinks))
+    fit["noise"] = {
+        "mode": "correlated_signal_dependent",
+        "var_a": [v / (c * c) for v in a_hp],
+        "var_b": [v / (c * c) for v in b_hp],
+        "hp_var_a": a_hp, "hp_var_b": b_hp, "hp_shrink_c": c,
+        "n_profiles": len(noise_profiles),
+        "bin_edges": list(lr_harmonize.NOISE_BIN_EDGES),
+    }
     fit["fit_inputs"] = {
         "s2stack_index": str(args.s2stack_root / "index.parquet"),
         "crops_per_provider": args.crops_per_provider,
         "seed": args.seed, "split": "train",
-        "boa_offset_applied": True, "valid_pixels_only": True,
+        "boa_offset_applied": True,
+        "scl_cloudprob_masked": True,
+        "cloudprob_max": args.cloudprob_max,
+        "water_snow_excluded_both_sides": True,
+        "mean_masked_frame_fraction": float(np.mean(masked_frac)),
         "counts": counts,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(fit))
     print(f"wrote {args.out}")
-    print("noise sigma (R,G,B):", sigma)
+    print("noise var_a:", fit["noise"]["var_a"])
+    print("noise var_b:", fit["noise"]["var_b"])
+    print("hp shrink c:", c, "| mean masked fraction:",
+          round(fit["fit_inputs"]["mean_masked_frame_fraction"], 4))
     print(json.dumps(fit["support"], indent=2))
 
 

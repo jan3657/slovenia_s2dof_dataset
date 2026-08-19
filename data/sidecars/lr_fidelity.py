@@ -129,3 +129,50 @@ def s2_burst_to_cond(npz: dict, bbox, crs):
         return (np.zeros((0, 3, 128, 128), np.float32),
                 np.zeros((0, 128, 128), bool))
     return np.stack(frames), np.stack(valids)
+
+
+# SCL classes: 0 nodata, 1 saturated, 3 cloud shadow, 8/9 cloud, 10 cirrus,
+# 11 snow — excluded from any radiometric fit; 6 water handled separately.
+SCL_BAD = (0, 1, 3, 8, 9, 10, 11)
+SCL_WATER_SNOW = (6, 11)
+
+
+def _mask20_to_cond(mask20, t20, crs20, bbox, crs):
+    """20 m bool mask → conditioning grid (bilinear on {0,1}, ≥0.5)."""
+    t_cond = cond_grid.conditioning_transform(bbox[0], bbox[3])
+    out, v = cond_grid.resample_bilinear(
+        mask20.astype(np.float32), t20, t_cond, src_crs=crs20, dst_crs=crs,
+        dst_shape=(128, 128))
+    return (out >= 0.5) & v
+
+
+def burst_masks_cond(npz: dict, bbox, crs, cloudprob_max: int = 30):
+    """Per-burst-frame fit masks on the conditioning grid (audit fix 1).
+
+    Returns (clean [F,128,128] bool, land [128,128] bool) aligned with the
+    frames from ``s2_burst_to_cond``: ``clean[f]`` drops that frame's SCL
+    cloud/shadow/cirrus/snow/saturated pixels and cloudprob > threshold,
+    plus water; ``land`` is the majority vote over frames that a pixel is
+    neither water nor snow (applies to the synthetic side of a fit, where
+    clouds do not exist but water/snow radiometry must not be learned).
+    """
+    slot = np.asarray(npz["slot_type"]).astype(str)
+    fval = np.asarray(npz["frame_valid"]).astype(bool)
+    scl = np.asarray(npz["scl"])
+    cp = np.asarray(npz["cloudprob"])
+    t20 = tuple(float(v) for v in np.asarray(npz["transform_20m"]))
+    crs20 = str(npz["crs_20m"])
+
+    clean, land_votes = [], []
+    for i in range(len(slot)):
+        if slot[i] != "near" or not fval[i]:
+            continue
+        bad = np.isin(scl[i], SCL_BAD) | (cp[i] > cloudprob_max)
+        wet = np.isin(scl[i], SCL_WATER_SNOW)
+        clean.append(_mask20_to_cond(~bad & ~wet, t20, crs20, bbox, crs))
+        land_votes.append(_mask20_to_cond(~wet, t20, crs20, bbox, crs))
+    if not clean:
+        z = np.zeros((0, 128, 128), bool)
+        return z, np.zeros((128, 128), bool)
+    land = np.mean(np.stack(land_votes), axis=0) >= 0.5
+    return np.stack(clean), land

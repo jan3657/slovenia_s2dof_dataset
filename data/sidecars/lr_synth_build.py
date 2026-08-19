@@ -37,6 +37,10 @@ def load_params(out_root: Path) -> dict:
     if (params["noise"]["mode"] == "calibrated_gaussian"
             and params["noise"]["sigma_refl"] is None):
         raise RuntimeError("noise sigma not fitted yet (blocked on s2stack)")
+    if (params["noise"]["mode"] == "correlated_signal_dependent"
+            and (params["noise"].get("var_a") is None
+                 or params["noise"].get("var_b") is None)):
+        raise RuntimeError("noise var_a/var_b not fitted yet")
     return params
 
 

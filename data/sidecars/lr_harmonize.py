@@ -117,3 +117,88 @@ def aggregate_noise_sigma(per_band: list[list[float]],
                           agg_percentile: float = 25.0) -> list[float]:
     return [float(np.percentile(v, agg_percentile)) if v else 0.0
             for v in per_band]
+
+
+# ── v2.1 noise calibration: spatial flat-region residuals ────────────────────
+# HP-residual variance of real burst frames on the conditioning grid is
+# noise-dominated on clean flat pixels; fit varHP(signal) = a' + b'·signal,
+# then divide by the measured HP shrink c² of the injected correlated unit
+# field so that build-time σ(x) = sqrt(a + b·x) reproduces the real HP
+# statistics after the stage-4 resample.
+
+NOISE_BIN_EDGES = [0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.14, 0.18,
+                   0.25, 0.35, 0.60]
+
+
+def hp_residual(img, size: int = 5):
+    from scipy.ndimage import uniform_filter
+    f = np.asarray(img, np.float64)
+    return f - uniform_filter(f, size), uniform_filter(f, size)
+
+
+def hp_var_profile(frame, mask, *, edges=NOISE_BIN_EDGES, flat_frac=0.3):
+    """Per-band binned robust HP-residual variance for ONE real frame.
+
+    Returns var [3, nbins] (NaN where support < 300 px). Robust scale =
+    (1.4826·MAD)² so residual scene texture inflates it minimally.
+    """
+    edges = np.asarray(edges, np.float64)
+    nb = len(edges) - 1
+    out = np.full((BANDS, nb), np.nan)
+    mask = np.asarray(mask, bool).copy()
+    mask[:3, :] = mask[-3:, :] = mask[:, :3] = mask[:, -3:] = False
+    for c in range(BANDS):
+        hp, m5 = hp_residual(frame[c])
+        gy, gx = np.gradient(np.asarray(frame[c], np.float64))
+        grad = np.hypot(gy, gx)
+        if mask.sum() < 500:
+            continue
+        sel = mask & (grad <= np.quantile(grad[mask], flat_frac))
+        idx = np.digitize(m5[sel], edges) - 1
+        r = hp[sel]
+        for b in range(nb):
+            v = r[idx == b]
+            if len(v) >= 300:
+                mad = np.median(np.abs(v - np.median(v)))
+                out[c, b] = (1.4826 * mad) ** 2
+    return out
+
+
+def fit_signal_dependent_noise(profiles, *, edges=NOISE_BIN_EDGES,
+                               agg_percentile=25.0):
+    """profiles: [N,3,nbins] per-frame binned variances → (a', b') per band.
+
+    Per bin, the ``agg_percentile``-th percentile across frames (conservative,
+    noise-floor-seeking), then weighted non-negative least squares of
+    var = a' + b'·center.
+    """
+    P = np.asarray(profiles, np.float64)
+    edges = np.asarray(edges, np.float64)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    a_out, b_out = [], []
+    for c in range(BANDS):
+        with np.errstate(all="ignore"):
+            var = np.nanpercentile(P[:, c, :], agg_percentile, axis=0)
+            wgt = np.sum(~np.isnan(P[:, c, :]), axis=0).astype(np.float64)
+        ok = ~np.isnan(var) & (wgt > 0)
+        x, y, w = centers[ok], var[ok], wgt[ok]
+        if len(x) < 2:
+            a_out.append(float(np.nansum(var * wgt) / max(wgt.sum(), 1)))
+            b_out.append(0.0)
+            continue
+        W = w.sum()
+        mx = (w * x).sum() / W
+        my = (w * y).sum() / W
+        cov = (w * (x - mx) * (y - my)).sum()
+        varx = (w * (x - mx) ** 2).sum()
+        b = max(cov / varx, 0.0) if varx > 0 else 0.0
+        a = max(my - b * mx, 0.0)
+        a_out.append(float(a))
+        b_out.append(float(b))
+    return a_out, b_out
+
+
+def hp_shrink_of_unit_field(w_cond):
+    """HP-residual std of an (already unit-std) injected correlated field."""
+    hp, _ = hp_residual(w_cond)
+    return float(hp[3:-3, 3:-3].std())

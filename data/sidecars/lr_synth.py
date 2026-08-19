@@ -24,7 +24,7 @@ from scipy.ndimage import gaussian_filter
 
 from data.sidecars import cond_grid
 
-VERSION = "lr_synth_v2.0"
+VERSION = "lr_synth_v2.1"
 SIGMA_RGB = (7.5, 7.25, 7.25)      # R, G, B on the 1 m grid (spec §4)
 BLUR_TRUNCATE = 2.0                # preserves the v1 kernel_extent/σ ratio
 PAD_PX = 128                       # reflect pad before stage-3 sampling.
@@ -142,6 +142,29 @@ class QuantileMap:
 
 
 # ── stage 6: noise ───────────────────────────────────────────────────────────
+def add_noise_correlated(x_cond, a, b, rng: np.random.Generator, *,
+                         grid10, t_cond, crs) -> np.ndarray:
+    """v2.1 noise (audit fix 2): signal-dependent Gaussian injected as a
+    white field on the crop's true 10 m grid and passed through the SAME
+    stage-4 operator, so its amplitude AND spatial correlation on the
+    conditioning grid match real S2 noise. Per band:
+    noise = sqrt(a + b·x) ⊙ w,  w = stage4(N(0,1) on 10 m) / std(w).
+    a, b are fitted on real flat-region spatial residuals (lr_harmonize)."""
+    x = np.asarray(x_cond, np.float32)
+    h10, w10 = grid10["shape"]
+    out = np.empty_like(x)
+    for c in range(x.shape[0]):
+        eps = rng.normal(0.0, 1.0, (int(h10), int(w10))).astype(np.float32)
+        w, _ = cond_grid.resample_bilinear(
+            eps, grid10["transform"], t_cond, src_crs=grid10["epsg"],
+            dst_crs=crs, dst_shape=(x.shape[1], x.shape[2]))
+        sd = float(w.std())
+        w = w / sd if sd > 0 else w
+        sig = np.sqrt(np.clip(float(a[c]) + float(b[c]) * x[c], 0.0, None))
+        out[c] = x[c] + sig * w
+    return np.clip(out, 0.0, None).astype(np.float32)
+
+
 def add_noise(img_chw, sigmas, rng: np.random.Generator) -> np.ndarray:
     """Additive per-band Gaussian in reflectance units, clipped at 0."""
     img = np.asarray(img_chw, np.float32)
@@ -160,8 +183,9 @@ def rng_for(crop_id: str, params_hash_: str, seed_base: int) -> np.random.Genera
 # ── parameters ───────────────────────────────────────────────────────────────
 def make_params(*, harmonisation_mode: str = "per_provider_quantile",
                 harmonisation: dict | None = None,
-                noise_mode: str = "calibrated_gaussian",
-                noise_sigma=None, seed_base: int = 20260818) -> dict:
+                noise_mode: str = "correlated_signal_dependent",
+                noise_sigma=None, noise_var_a=None, noise_var_b=None,
+                seed_base: int = 20260818) -> dict:
     return {
         "version": VERSION,
         "sigma_rgb": list(SIGMA_RGB),
@@ -183,6 +207,8 @@ def make_params(*, harmonisation_mode: str = "per_provider_quantile",
                           "maps": harmonisation},
         "noise": {"mode": noise_mode,
                   "sigma_refl": None if noise_sigma is None else [float(s) for s in noise_sigma],
+                  "var_a": None if noise_var_a is None else [float(v) for v in noise_var_a],
+                  "var_b": None if noise_var_b is None else [float(v) for v in noise_var_b],
                   "seed_base": int(seed_base)},
         "bands": ["B04", "B03", "B02"],   # lr channel order is R,G,B
         "libs": {"numpy": np.__version__, "scipy": scipy.__version__,
@@ -225,7 +251,12 @@ def degrade_full(hr_u8, row, params: dict):
     phash = params_hash(params)
     nmode = params["noise"]["mode"]                                     # (6)
     seed_base = params["noise"]["seed_base"]
-    if nmode == "calibrated_gaussian":
+    if nmode == "correlated_signal_dependent":
+        rng = rng_for(row["crop_id"], phash, seed_base)
+        x = add_noise_correlated(
+            x, params["noise"]["var_a"], params["noise"]["var_b"], rng,
+            grid10=st["grid10"], t_cond=st["transform_cond"], crs=crs)
+    elif nmode == "calibrated_gaussian":
         rng = rng_for(row["crop_id"], phash, seed_base)
         x = add_noise(x, params["noise"]["sigma_refl"], rng)
     elif nmode != "none":
