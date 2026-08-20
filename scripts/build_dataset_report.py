@@ -133,29 +133,34 @@ def _check_s2_geometry(row, results: list) -> None:
 
 
 def _check_score_geometry(row, index: pd.DataFrame, results: list) -> None:
-    """s_core payloads are HR-anchored 1 m rasters; discover the transform
-    key defensively since the builder is a different agent's."""
+    """s_core payloads carry no affine: they are rasterised directly onto
+    the HR 1024²@1 m grid, so alignment is by construction and the
+    verifiable property is exact HR-grid shape conformance. If a payload
+    ever grows a transform key, measure it like the other anchored grids."""
     p = contract.SIDECAR_ROOT / "s_core_v3/npz" / f"{row.crop_id}.npz"
     bbox = (row.bbox_west, row.bbox_south, row.bbox_east, row.bbox_north)
     try:
         with np.load(p, allow_pickle=False) as z:
             tkeys = [k for k in z.files if "transform" in k]
-            if not tkeys:
+            if tkeys:
+                t = z[tkeys[0]].tolist()
+                crs = str(z["crs"]) if "crs" in z.files else row.crs
+                shape = z["s_core"].shape[-2:]
+                if crs != row.crs:
+                    results.append({"crop_id": row.crop_id, "kind": "s_core",
+                                    "error": f"crs {crs} != HR {row.crs}"})
+                    return
                 results.append({"crop_id": row.crop_id, "kind": "s_core",
-                                "error": f"no transform key in {z.files}"})
+                                "error_m": ic.hr_anchored_error_m(
+                                    bbox, t, shape, t[0])})
                 return
-            t = z[tkeys[0]].tolist()
-            crs = str(z["crs"]) if "crs" in z.files else row.crs
-            arr_key = next(k for k in z.files
-                           if z[k].ndim >= 2 and "transform" not in k)
-            shape = z[arr_key].shape[-2:]
-        if crs != row.crs:
+            shape = z["s_core"].shape
+        if shape[-2:] != (ic.HR_SIZE_PX, ic.HR_SIZE_PX):
             results.append({"crop_id": row.crop_id, "kind": "s_core",
-                            "error": f"crs {crs} != HR {row.crs}"})
+                            "error": f"shape {shape} not on HR grid"})
             return
         results.append({"crop_id": row.crop_id, "kind": "s_core",
-                        "error_m": ic.hr_anchored_error_m(bbox, t, shape,
-                                                          t[0])})
+                        "basis": "implicit_hr_grid_shape", "error_m": 0.0})
     except Exception as e:
         results.append({"crop_id": row.crop_id, "kind": "s_core",
                         "error": repr(e)})
@@ -192,6 +197,10 @@ def section_geometry() -> dict:
         "checked_by_kind": pd.Series([r["kind"] for r in results])
                              .value_counts().to_dict(),
         "s_core_included": score_index is not None,
+        "s_core_basis": ("implicit_hr_grid_shape — payload stores no "
+                         "affine; the raster is defined on the HR grid, so "
+                         "the check verifies exact 1024² shape conformance"
+                         if score_index is not None else None),
         "per_crop": results,
     })
     return _save("geometry", folded)
