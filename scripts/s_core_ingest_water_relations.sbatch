@@ -26,5 +26,5 @@ case "$SLURM_ARRAY_TASK_ID" in
 esac
 
 for NAME in $NAMES; do
-  python scripts/s_core_ingest_water_relations.py --only "$NAME-latest"
+  python scripts/s_core_water_relations_shapely.py --only "$NAME-latest"
 done
