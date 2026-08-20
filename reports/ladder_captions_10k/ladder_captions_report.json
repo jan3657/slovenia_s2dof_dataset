@@ -1,0 +1,48 @@
+{
+ "n": 10000,
+ "seed": 0,
+ "caption_policy_version": "captions_v3.0",
+ "slot_coverage": {
+  "cover_proportions": 10000,
+  "hr_texture": 10000,
+  "season_calendar": 10000,
+  "settlement": 10000,
+  "terrain": 10000,
+  "roads": 10000,
+  "buildings": 10000,
+  "water_vector": 10000,
+  "orientation_morphology": 10000
+ },
+ "distinct_canonical_tuples": 9382,
+ "canonical_entropy_bits": 13.0478,
+ "distinct_e1_strings": 9381,
+ "distinct_e2_strings": 9988,
+ "shuffle_dose": 0.9996,
+ "mean_words_e1": 44.18,
+ "mean_words_hr": 45.07,
+ "mean_words_deploy": 38.45,
+ "empty_deploy_captions": 0,
+ "shuffled_donor_is_self": 0,
+ "blocks": {
+  "si_neighbours": 3164,
+  "eu_rest": 3165,
+  "naip": 3164,
+  "southern": 507
+ },
+ "determinism": {
+  "rechecked": 50,
+  "identical": 50,
+  "ok": true
+ },
+ "slot_coverage_fraction": {
+  "cover_proportions": 1.0,
+  "hr_texture": 1.0,
+  "season_calendar": 1.0,
+  "settlement": 1.0,
+  "terrain": 1.0,
+  "roads": 1.0,
+  "buildings": 1.0,
+  "water_vector": 1.0,
+  "orientation_morphology": 1.0
+ }
+}
