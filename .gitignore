@@ -67,3 +67,8 @@ data/aerial/corpus/item_index/*
 !data/aerial/corpus/item_index/SOURCES.lock.json
 data/aerial/corpus_smoke/crops/
 data/aerial/corpus_smoke/release/
+
+# s_core_v3: bulk generated renders stay out of git — payloads live in
+# $VEGA_DATA (mirrored to NSC); manifests/reports stay tracked
+reports/s_core_v3_signoff/*.png
+reports/s_core_v3_validation/*.png

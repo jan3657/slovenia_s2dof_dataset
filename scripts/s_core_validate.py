@@ -97,6 +97,23 @@ def pick_crops(crops, store: Path) -> list[tuple[str, str]]:
             add(row.crop_id, "railway present (probed)")
             break
 
+    # two coastal crops: the coastline-fill path must be seen working
+    coastal = crops[crops.cover_proportions.map(water_frac) > 0.2]
+    found_sources: set[str] = set()
+    for row in coastal.sample(min(300, len(coastal)),
+                              random_state=SEED).itertuples(index=False):
+        if row.crop_id in chosen or row.source_id in found_sources:
+            continue
+        try:
+            elements = osm_local.load_elements(query_bbox(row), store=store)
+        except Exception:
+            continue
+        if any(e["tags"].get("natural") == "coastline" for e in elements):
+            add(row.crop_id, "coastline present (probed)")
+            found_sources.add(row.source_id)
+            if len(found_sources) == 2:
+                break
+
     # one crop with no present cells — the honest-empty raster
     for row in crops.sort_values("crop_id").itertuples(index=False):
         cells = osm_local.cells_for(query_bbox(row))
