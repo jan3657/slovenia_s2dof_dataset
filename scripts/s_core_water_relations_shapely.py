@@ -54,9 +54,10 @@ def assemble(outer_coords, inner_coords):
                     and len(part.coords) >= 4:
                 ring = Polygon(part)
                 if not ring.is_valid:
-                    ring = ring.buffer(0)
-                if not ring.is_empty:
-                    out.append(ring)
+                    ring = ring.buffer(0)      # may split into a MultiPolygon
+                for piece in getattr(ring, "geoms", [ring]):
+                    if piece.geom_type == "Polygon" and not piece.is_empty:
+                        out.append(piece)
         return out
 
     outers = rings(outer_coords)
@@ -70,9 +71,17 @@ def assemble(outer_coords, inner_coords):
         for inner in inners:
             if ready.contains(inner.representative_point()):
                 holes.append(inner)
-        poly = outer
-        for hole in holes:
-            poly = poly.difference(hole)
+        if holes:
+            # construct the holed polygon directly — subtracting thousands
+            # of island holes one difference at a time is what burned hours
+            # on NHD lakes (Lake of the Woods has ~14k islands)
+            poly = Polygon(outer.exterior.coords,
+                           [list(h.exterior.coords) for h in holes])
+            if not poly.is_valid:
+                from shapely import make_valid
+                poly = make_valid(poly)
+        else:
+            poly = outer
         parts = getattr(poly, "geoms", [poly])
         result.extend(p for p in parts if p.geom_type == "Polygon"
                       and not p.is_empty)
@@ -151,11 +160,16 @@ def main() -> int:
                      if role in ("outer", "") and r in way_coords]
             inner = [way_coords[r] for role, r in members
                      if role == "inner" and r in way_coords]
+            t0 = time.time()
             try:
                 polys = assemble(outer, inner)
             except Exception:
                 broken += 1
                 continue
+            if time.time() - t0 > 30:
+                print(f"  slow relation {rel_id}: "
+                      f"{time.time() - t0:.0f}s, {len(members)} members",
+                      flush=True)
             if not polys:
                 broken += 1
                 continue
