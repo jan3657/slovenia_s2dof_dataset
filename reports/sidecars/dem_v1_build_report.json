@@ -1,0 +1,42 @@
+{
+  "generated_utc": "2026-08-18T19:49:55.897230+00:00",
+  "build_config": {
+    "builder": "scripts/build_dem_v1_index.py",
+    "builder_version": 1,
+    "version": "dem_v1.0",
+    "source_dir": "/ceph/hpc/data/s26t09-02-users/corpus/enrichment_64k_dem",
+    "source_product": "copernicus_glo30",
+    "spec": "dataset_spec_v4.md \u00a77",
+    "slope_bins_deg": [
+      2.5,
+      8.0,
+      14.5
+    ],
+    "elevation_field": "elevation_p50_m"
+  },
+  "build_config_hash": "e543f0ab4c010142dd08c33a71dcd56c93a1d57b133d9a0f928df5c3fc619716",
+  "n_crops": 64626,
+  "status_counts": {
+    "usable": 64621,
+    "rejected": 5
+  },
+  "reason_counts": {
+    "no_measurement": 5
+  },
+  "terrain_class_counts": {
+    "flat": 29601,
+    "rolling": 20512,
+    "steep": 8434,
+    "hilly": 6074
+  },
+  "n_terrain_bin_mismatch": 0,
+  "terrain_bin_mismatch_sample": [],
+  "elevation_m_range": [
+    -71.5,
+    3899.51
+  ],
+  "slope_p50_deg_range": [
+    0.0,
+    51.14
+  ]
+}

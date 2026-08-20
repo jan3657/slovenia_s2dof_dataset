@@ -1,0 +1,30 @@
+{
+  "n_crops": 64626,
+  "sidecars": {
+    "dem_v1": {
+      "n_rows": 64626,
+      "status_counts": {
+        "usable": 64621,
+        "rejected": 5
+      },
+      "n_unaccounted": 0,
+      "unaccounted_sample": [],
+      "n_extraneous": 0,
+      "extraneous_sample": [],
+      "all_accounted": true
+    },
+    "screen_v1": {
+      "n_rows": 64626,
+      "status_counts": {
+        "usable": 64626
+      },
+      "n_unaccounted": 0,
+      "unaccounted_sample": [],
+      "n_extraneous": 0,
+      "extraneous_sample": [],
+      "all_accounted": true
+    }
+  },
+  "all_accounted": true,
+  "metadata": "/ceph/hpc/data/s26t09-02-users/sd35_v1/metadata.parquet"
+}

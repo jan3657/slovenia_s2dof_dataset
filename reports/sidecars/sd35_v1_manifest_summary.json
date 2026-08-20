@@ -1,0 +1,20 @@
+{
+  "generated_utc": "2026-08-18T19:49:12.292054+00:00",
+  "export_root": "/ceph/hpc/data/s26t09-02-users/sd35_v1",
+  "n_png": 64626,
+  "total_png_bytes": 126562280508,
+  "png_manifest": "/ceph/hpc/data/s26t09-02-users/sidecars/sd35_v1_manifest/png_manifest.parquet",
+  "png_manifest_sha256": "40601bbc8bef7ce713c504ab0eac164d579d08f6f39e9468d6534d0fea996a30",
+  "file_sha256": {
+    "metadata.parquet": "15e7af6079bef976cc1b2e54bd6687a2a5521ccca8a681e6a65cdb8b28816da7",
+    "export_report.json": "0b1634eda6e82925510b059a6911264bb93a89ba2cae43302f680b380e601c95",
+    "attribution.json": "c320da2184ef2ef38c0c25636ce01c14ba2de15e67b1bdc0c8b10d0e793893cb",
+    "licences.json": "3bf02da57ca399395fe1052d365df53f473e85aa0c2ffef2297169496fd5053d",
+    "DATASET_CARD.md": "7b7e580206a2f198232d53b5841d95d28aec8e3326f7b428b589b1ecca2eacd3"
+  },
+  "excluded": [
+    "crops/**/*.json (relocatable build-generated sidecars)",
+    ".crop_index.json (regenerated index)",
+    "_work/ (build workspace)"
+  ]
+}

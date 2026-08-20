@@ -67,3 +67,14 @@ data/aerial/corpus/item_index/*
 !data/aerial/corpus/item_index/SOURCES.lock.json
 data/aerial/corpus_smoke/crops/
 data/aerial/corpus_smoke/release/
+
+# Sidecar bulk outputs (spec v4 §13): payloads live under $VEGA_DATA/sidecars
+# on Vega (mirrored to NSC), never in git. If a builder is ever pointed at a
+# path inside the repo, these patterns keep the bulk out. The small build /
+# census / certification reports ARE tracked under reports/sidecars/.
+/sidecars/
+index_shards/
+npz/
+observer_raw/
+enrichment_64k*/
+.crop_index.json
